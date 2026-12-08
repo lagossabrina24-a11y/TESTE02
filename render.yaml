@@ -1,0 +1,47 @@
+# Blueprint do Render — TESTE PÚBLICO SEM DOMÍNIO (autorizado pela Sabrina).
+# Serviço web gratuito + Postgres gratuito, endereço temporário *.onrender.com.
+#
+# Limites honestos do gratuito:
+# - o serviço web dorme após ~15 min sem uso (primeiro acesso demora);
+# - o Postgres gratuito expira em 30 dias;
+# - o runtime do teste usa SQLite em /tmp (disco efêmero): a cada reinício o
+#   seed é reaplicado e os dados de teste resetam. O Postgres abaixo fica
+#   provisionado e pronto para o adaptador (ver README, seção Banco de dados);
+#   DATABASE_URL não é ligada ao serviço enquanto o adaptador não existir,
+#   para o deploy não quebrar. Se preferir preservar os 30 dias do Postgres
+#   gratuito, remova o bloco "databases" antes do primeiro deploy.
+# Para produção paga sempre ligada: plan "starter" + disco persistente em
+# /data com DB_PATH=/data/cardapio.db (ver README).
+services:
+  - type: web
+    name: cardapio-digital-teste
+    runtime: node
+    plan: free
+    buildCommand: "echo 'sem dependencias para instalar'"
+    startCommand: "node server.js"
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: SERVICE_MODE
+        value: single
+      - key: PUBLIC_TEST
+        value: "true"
+      - key: DB_PATH
+        value: /tmp/cardapio.db
+      - key: TZ_NAME
+        value: America/Sao_Paulo
+      - key: COOKIE_SECURE
+        value: "true"
+      # Tokens gerados pelo Render; a Sabrina lê os valores no painel do Render
+      # (Environment) — nunca passam pelo chat nem pelo código.
+      - key: SETUP_TOKEN
+        generateValue: true
+      - key: PLATFORM_ADMIN_TOKEN
+        generateValue: true
+
+databases:
+  - name: cardapio-db
+    plan: free
+    databaseName: cardapio
+    user: cardapio

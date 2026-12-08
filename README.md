@@ -1,0 +1,249 @@
+# Cardápio Digital — versão externa implantável
+
+Plataforma multi-tenant de cardápio digital para hamburguerias, pizzarias e
+restaurantes: cardápio do cliente com adicionais em quantidade, checkout e
+acompanhamento; painel do dono separado com pedidos, financeiro, estoque e
+lista de mercado; API que recalcula todo preço no servidor.
+
+Esta versão foi construída para publicar **sem depender do Muse**, primeiro
+em endereço temporário de hospedagem (teste público sem domínio) e depois nos
+2 links públicos com domínio próprio. Nada aqui registra domínio, contrata
+hospedagem ou gasta dinheiro por si só.
+
+## Arquitetura — dois modos, mesmo código
+
+**Modo serviço único (teste público sem domínio)** — `SERVICE_MODE=single`
+Um endereço só (ex.: `cardapio-digital-teste.onrender.com`) serve tudo:
+
+| Endereço | Quem usa |
+|---|---|
+| `/loja/<slug>` | Cliente da loja (só cardápio, pedido e acompanhamento) |
+| `/painel/` | Dono (login obrigatório, fora dos buscadores — `noindex`) |
+| `/api/*` | API que valida tudo |
+
+O app do cliente (`public/cliente/`) é um conjunto de arquivos separado e
+não contém código, rota nem referência ao painel. O painel
+(`public/painel/`) é outro app, servido só na rota dele.
+
+**Modo subdomínios (depois do domínio)** — `SERVICE_MODE=auto` + `BASE_DOMAIN=seudominio.com.br`
+
+| Endereço | Quem usa |
+|---|---|
+| `cardapio.seudominio.com.br/loja/<slug>` | Cliente |
+| `painel.seudominio.com.br` | Dono (`noindex`, `robots.txt` bloqueado) |
+| `api.seudominio.com.br` | API |
+
+Nesse modo o servidor separa pelo Host: quem chega pelo endereço do cliente
+recebe 404 em qualquer caminho do painel.
+
+## Segurança
+
+- **Preço sempre no servidor:** o navegador manda só produto, adicional e
+  quantidade. Qualquer preço enviado pelo cliente é ignorado (testado).
+- **Senha do dono com hash forte:** scrypt (`node:crypto`), nunca em texto puro.
+- **Sessão com expiração** (12 h por padrão), cookie `HttpOnly`, token com
+  hash guardado no banco.
+- **Bloqueio por tentativas:** 5 senhas erradas em 15 min bloqueiam o login
+  daquela loja naquele IP (HTTP 429), inclusive para a senha certa.
+- **Isolamento multi-tenant:** a sessão de uma loja recebe 403 ao tentar ler
+  ou alterar dados de outra loja, em todas as rotas do dono.
+- **Acompanhamento com código:** o cliente acompanha com código aleatório
+  (`XXXX-XXXX`), nunca só pelo número do pedido.
+- **Auditoria:** mudanças de preço, status e dados da loja ficam registradas.
+
+### Modo PUBLIC_TEST (teste público)
+
+Com `PUBLIC_TEST=true` (já definido no `render.yaml`):
+
+- A loja **teste.01** entra no seed com a senha de teste em hash, pronta
+  para qualquer pessoa testar o painel: loja `teste.01`, senha `teste00`
+  (senha só de teste — trocar antes de qualquer uso real).
+- A **Brasa Burger (exemplo)** entra no seed só com o cardápio público e
+  **sem senha definida — e a definição inicial fica bloqueada para
+  estranhos**: o primeiro acesso exige o `SETUP_TOKEN` (comparação em tempo
+  constante). Sem token, ou com token errado, o servidor responde 403 e
+  conta a tentativa no bloqueio. Sem `SETUP_TOKEN` configurado, a definição
+  fica totalmente bloqueada (fail-closed).
+- Criar lojas novas também exige token (`PLATFORM_ADMIN_TOKEN` ou o
+  `SETUP_TOKEN`).
+
+**Escolha documentada:** a Brasa foi incluída no seed público (é a vitrine
+do cardápio) com a definição de senha protegida por `SETUP_TOKEN`, em vez de
+ficar fora do seed. O Render gera o `SETUP_TOKEN` automaticamente
+(`generateValue`); a Sabrina lê o valor no painel do Render
+(serviço → Environment) e usa uma única vez, no campo "Token de
+configuração" do primeiro acesso da Brasa, para definir a senha dela.
+Nenhum token passa pelo código nem pelo chat.
+
+## Rodar localmente
+
+Requer Node.js 22.5+ (usa o SQLite embutido `node:sqlite`; zero dependências).
+
+```bash
+cp .env.example .env   # opcional; os padrões já funcionam
+npm start              # http://localhost:3000  (cliente) · /painel/ (dono)
+npm test               # testes HTTP automatizados (sobe servidores temporários)
+npm run seed:reset     # apaga o banco local e reaplica o seed
+```
+
+Na primeira execução o seed cria as lojas **Brasa Burger (exemplo)**
+(cardápio público; primeiro acesso define a senha) e **teste.01**
+(senha de teste `teste00`), com o Pedido de teste já no painel
+(código de acompanhamento `TEST-0010`).
+
+## Teste público sem domínio (Render)
+
+Caminho para outras pessoas acessarem o original com painel, sem registrar
+domínio. A Sabrina autorizou publicar esse teste; os passos abaixo são os
+que faltam executar com a conta dela.
+
+### Gratuito (para testar)
+
+1. Enviar este projeto ao repositório **lagossabrina24-a11y/TESTE02**
+   (criado pela Sabrina em 08/12/2026, público e vazio; envio autorizado
+   por ela no mesmo dia). O envio vai como snapshot de arquivos de texto:
+   as fotos `.jpg` viajam embutidas em base64 em `src/assets-data.js` e o
+   servidor as entrega em `/assets/<nome>` — o repositório não recebe
+   arquivos binários, mas o site publicado mostra as fotos normalmente.
+2. No Render: **New → Blueprint**, conectar o repositório. O `render.yaml`
+   cria o serviço web gratuito e o Postgres gratuito, com health check em
+   `/api/health` e as variáveis já definidas (`PUBLIC_TEST=true`,
+   `SETUP_TOKEN` e `PLATFORM_ADMIN_TOKEN` gerados).
+3. Aguardar o deploy e abrir o endereço temporário
+   `https://cardapio-digital-teste.onrender.com`:
+   - cliente: `/loja/teste-01` e `/loja/brasa-burger`;
+   - painel: `/painel/` com `teste.01` / `teste00`.
+4. Ler o `SETUP_TOKEN` em Environment e definir a senha da Brasa no
+   primeiro acesso dela.
+
+**Limites honestos do gratuito:** o serviço dorme após ~15 min sem uso
+(o primeiro acesso depois disso demora); o Postgres gratuito expira em
+30 dias; o banco do teste roda em SQLite no disco efêmero (`/tmp`), então
+**os dados de teste resetam a cada reinício** (o seed reaplica as lojas e o
+pedido de teste). É um ambiente de demonstração, não de venda.
+
+### Pago sempre ligado (para vender)
+
+- Serviço web **Starter** (US$ 7/mês, sempre ligado) + **disco persistente**
+  montado em `/data` com `DB_PATH=/data/cardapio.db`: o SQLite fica durável
+  sem mudar código. Preço do disco é por GB — conferir no painel do Render.
+- Alternativa: Postgres pago (a partir de US$ 6/mês + armazenamento) depois
+  que o adaptador Postgres for implementado e testado (ver "Banco de dados").
+- Custo de referência do plano já aprovado: Render fixo em torno de
+  US$ 13,30/mês ≈ R$ 75,58 (cotação de 08/12/2026).
+
+### Railway (alternativa)
+
+O `railway.json` já aponta para o `Dockerfile`. No Railway: New Project →
+Deploy from GitHub repo; adicionar um **Volume** em `/data` e definir
+`DB_PATH=/data/cardapio.db`, `SERVICE_MODE=single`, `PUBLIC_TEST=true`,
+`SETUP_TOKEN` e `PLATFORM_ADMIN_TOKEN` (valores gerados por você, guardados
+só no painel do Railway). Health check: `/api/health`.
+
+## Depois: os 2 links públicos com domínio
+
+1. Registrar o domínio (decisão pendente da Sabrina) e apontar o DNS:
+   - `cardapio` → CNAME para o serviço (Render/Railway);
+   - `painel` → CNAME para o mesmo serviço;
+   - `api` → CNAME para o mesmo serviço.
+   (Nos dois provedores, adicionar os 3 domínios personalizados no serviço;
+   o HTTPS é emitido automaticamente.)
+2. Definir `BASE_DOMAIN=seudominio.com.br` e `SERVICE_MODE=auto`.
+3. Testar: cliente em `cardapio.../loja/<slug>`, dono em `painel...`,
+   `cardapio.../painel` respondendo 404.
+4. Entregar a cada dono só o link do cardápio da loja dele para divulgar;
+   o link do painel e a senha vão só para ele.
+
+## Banco de dados
+
+- **Hoje:** SQLite via `node:sqlite` (embutido, sem instalar nada), arquivo
+  em `DB_PATH`. Todo o SQL está em `src/db.js` e `src/api.js`.
+- **Postgres:** o blueprint do Render já provisiona o Postgres gratuito,
+  mas o adaptador ainda **não** está implementado — por isso `DATABASE_URL`
+  não é ligada ao serviço (o servidor avisa com erro claro se ela apontar
+  para Postgres). A migração é trocar a camada em `src/db.js` por um
+  adaptador `pg` com a mesma interface e adaptar o DDL
+  (`INTEGER PRIMARY KEY` → `BIGSERIAL`, timestamps → `TIMESTAMPTZ`).
+  Enquanto isso, produção durável = SQLite em disco persistente/volume.
+- **Backup:** com SQLite, copiar o arquivo do banco (e `-wal`) com o serviço
+  parado ou via snapshot do disco/volume; guardar cópia fora do provedor.
+  Com Postgres (futuro): backups automáticos do provedor + `pg_dump` periódico.
+
+## Pagamento e WhatsApp (stubs honestos)
+
+- **Asaas:** sem `ASAAS_API_KEY`, Pix/cartão ficam registrados como
+  `aguardando_pagamento` com referência `stub-sem-gateway` — **nenhuma
+  cobrança real acontece**. Com a chave e `ASAAS_SANDBOX=true`, o código
+  cria a cobrança no sandbox; o webhook `POST /api/payments/asaas/webhook`
+  marca o pedido como pago. Taxas de referência (conferir na conta):
+  Pix em torno de R$ 1,99–2,15 por transação após período promocional.
+- **WhatsApp:** cada mudança de status registra a mensagem e gera o link
+  `wa.me` de envio manual (botão no painel). O envio automático pela API
+  Business só tenta enviar se `WHATSAPP_API_TOKEN` e
+  `WHATSAPP_PHONE_NUMBER_ID` existirem — até lá, nada de automação prometida.
+
+## Estrutura
+
+```
+server.js            Servidor HTTP: separa cliente/painel/API por Host ou rota
+src/api.js           API completa (validação, preço no servidor, dono, financeiro)
+src/db.js            SQLite (node:sqlite) + schema
+src/auth.js          scrypt, sessões, bloqueio por tentativas, auditoria
+src/payments.js      Asaas (stub sem chave)
+src/whatsapp.js      Mensagens registradas + wa.me (API Business como stub)
+src/seed.js          Seed idempotente a partir de seed.json
+src/assets-data.js   Fotos dos produtos embutidas em base64 (repo só de texto)
+seed.json            Dados exportados do Muse (Brasa pública + teste.01)
+public/cliente/      App do cliente (sem nenhum código do painel)
+public/painel/       App do painel do dono (noindex)
+tests/smoke.mjs      Testes HTTP automatizados (25 verificações)
+render.yaml          Blueprint Render (web + Postgres gratuitos, PUBLIC_TEST)
+railway.json         Deploy Railway via Dockerfile
+Dockerfile           Imagem Node 24
+.env.example         Todas as variáveis documentadas
+```
+
+## Testes
+
+`npm test` sobe dois servidores temporários (serviço único com
+`PUBLIC_TEST=true` e modo subdomínios) e verifica, entre outros: cardápio
+carrega; pedido com preço adulterado é recalculado (total R$ 46,90);
+acompanhamento exige código; visitante sem `SETUP_TOKEN` não define senha
+da Brasa (403); senha errada recusada e senha de teste entra; isolamento
+entre lojas (403); lockout após tentativas (429); estoque baixo vai para a
+lista de mercado; `cardapio.*` não serve o painel (404) e `painel.*` é
+`noindex`. Resultados da última execução em `tests/RESULTADOS.md`.
+
+## Lacunas em relação à versão do Muse
+
+- **3D realista completo:** aqui a prévia do produto é em **camadas**
+  (ovo/bacon/queijo empilham conforme a quantidade) sob a foto real. O 3D
+  com texturas realistas da versão Muse não foi portado.
+- **Fotos:** reaproveitadas as fotos reais do projeto; refrigerante e
+  brownie usam placeholders rotulados ("substituir pela foto real").
+  Upload de fotos pelo painel ainda não existe. As fotos `.jpg` ficam em
+  `public/cliente/assets/` no projeto local e viajam embutidas em base64
+  em `src/assets-data.js` para o repositório de teste (que só recebe
+  texto); trocar uma foto = substituir o `.jpg` e regenerar esse arquivo.
+- **Brasa Burger:** só o cardápio público foi exportado (estoque, lista e
+  pedidos dela exigem a senha da Sabrina, que não foi usada). A senha dela
+  no externo é definida no primeiro acesso com `SETUP_TOKEN`.
+- **Pagamento real e WhatsApp automático:** stubs estruturados, dependem
+  das contas Asaas e Meta (ver acima).
+- **Postgres:** adaptador pendente (ver "Banco de dados").
+- **Um login por loja:** só a senha do dono (sem usuários/funcionários
+  separados) — igual à versão atual do Muse.
+
+## Próximos passos para publicar o teste
+
+1. Enviar este projeto ao repositório `lagossabrina24-a11y/TESTE02`
+   (autorizado pela Sabrina em 08/12/2026, incluindo publicar com o
+   repositório público).
+2. Criar a conta no Render (gratuita) e aplicar o Blueprint (`render.yaml`).
+3. Conferir o endereço temporário: `/loja/teste-01`, `/loja/brasa-burger`
+   e `/painel/` com o login de teste.
+4. Ler o `SETUP_TOKEN` no Render e definir a senha da Brasa.
+5. Compartilhar o link do teste com quem vai testar (cliente + painel de
+   teste), avisando dos limites do gratuito (sono de 15 min, dados resetam).
+6. Depois do teste: decidir domínio e plano pago, ligar os subdomínios e
+   trocar a senha de teste antes do primeiro cliente real.

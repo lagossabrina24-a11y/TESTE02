@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cardápio Digital</title>
+<meta name="description" content="Cardápio digital: monte seu pedido com adicionais, pague na página e acompanhe a entrega.">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="bg" aria-hidden="true"></div>
+<header class="top glass">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">🍔</div>
+    <div>
+      <h1 id="store-name">Cardápio Digital</h1>
+      <p id="store-tagline">Escolha uma loja para ver o cardápio</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <button id="btn-track" class="btn ghost" type="button">Acompanhar pedido</button>
+    <button id="btn-cart" class="btn primary" type="button">Sacola <span id="cart-count" class="badge">0</span></button>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="picker" class="glass card hidden">
+    <h2>Escolha a loja</h2>
+    <div id="picker-list" class="grid"></div>
+  </section>
+
+  <section id="store-info" class="glass card hidden"></section>
+
+  <section id="menu-area" class="hidden">
+    <div class="glass card searchbar">
+      <input id="search" type="search" placeholder="Buscar no cardápio..." aria-label="Buscar no cardápio">
+      <nav id="cat-nav" class="cat-nav" aria-label="Categorias"></nav>
+    </div>
+    <div id="menu"></div>
+  </section>
+
+  <section id="track-area" class="glass card hidden">
+    <h2>Acompanhar pedido</h2>
+    <p class="muted">Use o código de acompanhamento que você recebeu ao finalizar o pedido.</p>
+    <form id="track-form" class="row">
+      <input id="track-code" placeholder="Ex.: AB12-CD34" autocomplete="off" required>
+      <button class="btn primary" type="submit">Acompanhar</button>
+    </form>
+    <div id="track-result"></div>
+  </section>
+</main>
+
+<footer class="foot"><span id="foot-store">Cardápio Digital</span> · cardápio digital</footer>
+
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="modal-card glass">
+    <button id="modal-close" class="icon-btn" type="button" aria-label="Fechar">✕</button>
+    <img id="modal-photo" class="modal-photo" alt="Foto do produto">
+    <h3 id="modal-title"></h3>
+    <p id="modal-desc" class="muted"></p>
+    <div class="preview-box">
+      <p class="preview-label">Prévia em camadas — os adicionais empilham conforme a quantidade</p>
+      <div id="layers" class="layers" aria-hidden="true"></div>
+      <p class="preview-note">Prévia ilustrativa em camadas. A visualização 3D realista completa é uma evolução planejada.</p>
+    </div>
+    <div id="modal-addons"></div>
+    <label class="field">Observação
+      <input id="modal-note" placeholder="Ex.: sem cebola, ponto da carne...">
+    </label>
+    <div class="row spread">
+      <div class="stepper" aria-label="Quantidade">
+        <button id="qty-minus" type="button">−</button><span id="qty-value">1</span><button id="qty-plus" type="button">+</button>
+      </div>
+      <button id="modal-add" class="btn primary" type="button">Adicionar · <span id="modal-price"></span></button>
+    </div>
+  </div>
+</div>
+
+<aside id="cart" class="drawer hidden" aria-label="Sacola">
+  <div class="drawer-card glass">
+    <div class="row spread"><h3>Sua sacola</h3><button id="cart-close" class="icon-btn" type="button" aria-label="Fechar sacola">✕</button></div>
+    <div id="cart-items"></div>
+    <form id="checkout">
+      <label class="field">Seu nome<input name="customerName" required maxlength="80"></label>
+      <label class="field">Seu WhatsApp<input name="customerWhatsapp" required placeholder="(11) 98888-0000"></label>
+      <div class="row">
+        <label class="field grow">Entrega ou retirada
+          <select name="fulfillment"><option value="entrega">Entrega</option><option value="retirada">Retirada</option></select>
+        </label>
+        <label class="field grow">Pagamento
+          <select name="paymentMethod"><option value="pix">Pix</option><option value="cartao">Cartão</option><option value="dinheiro">Dinheiro</option></select>
+        </label>
+      </div>
+      <label class="field">Endereço de entrega<input name="address" placeholder="Rua, número, bairro"></label>
+      <label class="field">Observação do pedido<input name="note" maxlength="300"></label>
+      <div id="cart-totals" class="totals"></div>
+      <p class="muted small">O total final é calculado pela loja no servidor ao confirmar. Pix e cartão são registrados nesta página.</p>
+      <button class="btn primary big" type="submit">Fazer pedido</button>
+      <p id="checkout-error" class="error"></p>
+    </form>
+    <div id="order-done" class="hidden"></div>
+  </div>
+</aside>
+
+<script src="/app.js"></script>
+</body>
+</html>
