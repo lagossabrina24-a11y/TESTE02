@@ -4,8 +4,15 @@
 const $ = (s) => document.querySelector(s);
 const money = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const STATUS_LABEL = { novo: 'Recebido', confirmado: 'Confirmado', preparando: 'Preparando', pronto_retirada: 'Pronto para retirada', saiu_para_entrega: 'Saiu para entrega', entregue: 'Entregue', cancelado: 'Cancelado' };
+const PAY_LABEL = { pago: 'Pagamento confirmado', aguardando_pagamento: 'Aguardando pagamento', pagar_na_entrega: 'Pagar na entrega/retirada', vencido: 'Pix vencido', pagamento_cancelado: 'Pagamento cancelado', estornado: 'Pagamento estornado', erro_gateway: 'Erro ao gerar o pagamento' };
+let gatewayActive = false;
 
+const reviewRoute = (() => {
+  const m = location.pathname.match(/\/loja\/([^/]+)\/avaliar\/([^/]+)/);
+  return m ? { slug: decodeURIComponent(m[1]), code: decodeURIComponent(m[2]) } : null;
+})();
 let slug = (() => {
+  if (reviewRoute) return reviewRoute.slug;
   const m = location.pathname.match(/\/loja\/([^/]+)/);
   if (m) return decodeURIComponent(m[1]);
   return new URLSearchParams(location.search).get('loja') || '';
@@ -27,9 +34,89 @@ function cartKey() { return `cart:${slug}`; }
 function saveCart() { localStorage.setItem(cartKey(), JSON.stringify(cart)); renderCartCount(); }
 function loadCart() { try { cart = JSON.parse(localStorage.getItem(cartKey()) || '[]'); } catch { cart = []; } renderCartCount(); }
 function renderCartCount() { $('#cart-count').textContent = cart.reduce((s, i) => s + i.qty, 0); }
-function imgSrc(image) { return image ? `/assets/${image}` : '/assets/placeholder-drink.svg'; }
+function imgSrc(image) {
+  if (!image) return '/assets/placeholder-drink.svg';
+  const up = /^upload:(\d+)$/.exec(String(image));
+  if (up) return `/api/uploads/${up[1]}`;
+  if (String(image).startsWith('/')) return image;
+  return `/assets/${image}`;
+}
+
+/* CPF/CNPJ: mesma validação do servidor (formato + dígitos verificadores). */
+function validCpfCnpj(value) {
+  const d = String(value || '').replace(/\D/g, '');
+  if (/^(\d)\1+$/.test(d)) return false;
+  if (d.length === 11) {
+    const check = (len) => { let s = 0; for (let i = 0; i < len; i++) s += Number(d[i]) * (len + 1 - i); const r = (s * 10) % 11; return (r === 10 ? 0 : r) === Number(d[len]); };
+    return check(9) && check(10);
+  }
+  if (d.length === 14) {
+    const check = (len) => { let s = 0; let w = len - 7; for (let i = 0; i < len; i++) { s += Number(d[i]) * w; w = w === 2 ? 9 : w - 1; } const r = s % 11; return (r < 2 ? 0 : 11 - r) === Number(d[len]); };
+    return check(12) && check(13);
+  }
+  return false;
+}
+function updateCpfField() {
+  const method = $('#payment-method').value;
+  const show = gatewayActive && method !== 'dinheiro';
+  $('#cpf-field').classList.toggle('hidden', !show);
+  $('#cpf-input').required = show;
+  $('#pay-note').textContent = gatewayActive
+    ? 'O total final é calculado pela loja no servidor ao confirmar. No Pix, você paga nesta página pelo QR Code.'
+    : 'O total final é calculado pela loja no servidor ao confirmar. O pagamento online ainda não está ativo nesta loja: combine o pagamento com a loja.';
+}
+
+async function loadReview() {
+  $('#review-area').classList.remove('hidden');
+  $('#btn-cart').classList.add('hidden');
+  const box = $('#review-box');
+  try {
+    const data = await api(`/api/stores/${encodeURIComponent(reviewRoute.slug)}/reviews/${encodeURIComponent(reviewRoute.code)}`);
+    $('#store-name').textContent = data.store.name;
+    $('#foot-store').textContent = data.store.name;
+    if (data.alreadyReviewed) {
+      box.innerHTML = `<p><strong>Obrigado pela avaliação!</strong></p>
+        <p class="rating-line">${'★'.repeat(data.review.stars)}${'☆'.repeat(5 - data.review.stars)}</p>
+        ${data.review.comment ? `<p class="muted">“${data.review.comment}”</p>` : ''}
+        <p class="muted">Pedido #${data.order.id} · ${data.store.name}</p>`;
+      return;
+    }
+    if (!data.canReview) {
+      box.innerHTML = `<p>Seu pedido #${data.order.id} ainda está em andamento (${STATUS_LABEL[data.order.status] || data.order.status}).</p>
+        <p class="muted">A avaliação abre assim que o pedido for entregue. Volte por este mesmo link depois da entrega.</p>`;
+      return;
+    }
+    let stars = 0;
+    box.innerHTML = `<p>Como foi seu pedido <strong>#${data.order.id}</strong> na <strong>${data.store.name}</strong>?</p>
+      <div class="stars" role="radiogroup" aria-label="Nota de 1 a 5 estrelas">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-star="${n}" aria-label="${n} estrela(s)">★</button>`).join('')}</div>
+      <label class="field">Comentário (opcional)<textarea id="review-comment" maxlength="500" placeholder="Conte como foi..."></textarea></label>
+      <button class="btn primary big" id="review-send" type="button">Enviar avaliação</button>
+      <p class="error" id="review-error"></p>`;
+    box.querySelectorAll('[data-star]').forEach((b) => b.addEventListener('click', () => {
+      stars = Number(b.dataset.star);
+      box.querySelectorAll('[data-star]').forEach((x) => x.classList.toggle('on', Number(x.dataset.star) <= stars));
+    }));
+    $('#review-send').addEventListener('click', async () => {
+      if (!stars) { $('#review-error').textContent = 'Toque nas estrelas para dar sua nota.'; return; }
+      try {
+        await api(`/api/stores/${encodeURIComponent(reviewRoute.slug)}/reviews/${encodeURIComponent(reviewRoute.code)}`, {
+          method: 'POST', body: JSON.stringify({ stars, comment: $('#review-comment').value.trim() }),
+        });
+        box.innerHTML = `<p><strong>Obrigado pela avaliação!</strong></p><p class="rating-line">${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}</p><p class="muted">Sua nota ajuda a loja a melhorar.</p>`;
+      } catch (e) { $('#review-error').textContent = e.message; }
+    });
+  } catch (e) {
+    box.innerHTML = `<p class="error">${e.message}</p><p class="muted">Confira se o link de avaliação está completo, com o código do pedido no final.</p>`;
+  }
+}
 
 async function init() {
+  if (reviewRoute) { await loadReview(); return; }
+  try {
+    const cfg = await api('/api/config');
+    gatewayActive = !!(cfg.payments && cfg.payments.asaasConfigured);
+  } catch { gatewayActive = false; }
+  updateCpfField();
   if (!slug) {
     const { stores } = await api('/api/stores');
     $('#picker').classList.remove('hidden');
@@ -51,15 +138,22 @@ async function init() {
 }
 
 async function loadStore() {
-  menu = await api(`/api/stores/${encodeURIComponent(slug)}/menu`);
+  try {
+    menu = await api(`/api/stores/${encodeURIComponent(slug)}/menu`);
+  } catch (e) {
+    $('#store-info').classList.remove('hidden');
+    $('#store-info').innerHTML = `<strong>Loja indisponível no momento</strong><p class="muted">${e.message}</p>`;
+    return;
+  }
   const s = menu.store;
   document.title = `${s.name} · Cardápio Digital`;
   $('#store-name').textContent = s.name;
   $('#store-tagline').textContent = s.tagline || '';
   $('#foot-store').textContent = s.name;
   $('#store-info').classList.remove('hidden');
+  const ratingLine = s.rating && s.rating.count ? `<br><span class="rating-line">★ ${String(s.rating.average).replace('.', ',')}</span> <span class="muted">(${s.rating.count} avaliação(ões) de clientes)</span>` : '';
   $('#store-info').innerHTML = `<strong>${s.isOpen ? 'Aberta agora' : 'Fechada no momento'}</strong>
-    <span class="muted"> · ${s.address || ''} · Entrega ${money(s.deliveryFeeCents)}${s.freeAboveCents ? ` (grátis acima de ${money(s.freeAboveCents)})` : ''} · ${s.etaMin}–${s.etaMax} min</span>`;
+    <span class="muted"> · ${s.address || ''} · Entrega ${money(s.deliveryFeeCents)}${s.freeAboveCents ? ` (grátis acima de ${money(s.freeAboveCents)})` : ''} · ${s.etaMin}–${s.etaMax} min</span>${ratingLine}`;
   $('#menu-area').classList.remove('hidden');
   loadCart();
   renderMenu();
@@ -91,6 +185,7 @@ function renderMenu() {
 
 function layerClass(name) {
   const n = name.toLowerCase();
+  if (n.includes('carne') || n.includes('smash extra')) return 'patty';
   if (n.includes('ovo')) return 'egg';
   if (n.includes('bacon')) return 'bacon';
   if (n.includes('queijo') || n.includes('cheddar')) return 'cheese';
@@ -121,6 +216,86 @@ function renderLayers() {
   if (p.modelKind === 'burger') layers.push(['bun-top', 'pão']);
   $('#layers').innerHTML = layers.map(([cls, label]) => `<div class="layer ${cls}">${label}</div>`).join('');
 }
+
+/* --- 3D realista do burger (Three.js sob demanda) ---
+   O three.min.js (~865 KB) e o burger3d.js só são baixados na primeira
+   abertura de um produto burger: a primeira tela do cardápio continua leve.
+   Se o WebGL não estiver disponível, cai para a prévia em camadas. */
+let threePromise = null;
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = resolve; s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+function ensure3D() {
+  if (!threePromise) {
+    threePromise = loadScript('/three.min.js').then(() => loadScript('/burger3d.js'));
+  }
+  return threePromise;
+}
+function kind3D(name) {
+  const n = name.toLowerCase();
+  if (n.includes('picles')) return 'pickle';
+  return layerClass(name);
+}
+function counts3D() {
+  const counts = {};
+  for (const a of modalProduct.addons) {
+    const qty = modalAddons.get(a.id) || 0;
+    if (!qty) continue;
+    const k = kind3D(a.name);
+    counts[k] = (counts[k] || 0) + qty;
+  }
+  return counts;
+}
+function showLayersFallback(note) {
+  $('#gl-host').classList.add('hidden');
+  $('#gl-loading').classList.add('hidden');
+  $('#layers').classList.remove('hidden');
+  renderLayers();
+  $('#preview-note').textContent = note;
+}
+function renderPreview() {
+  const isBurger = modalProduct.modelKind === 'burger';
+  if (!isBurger) {
+    $('#preview-label').textContent = 'Prévia do item — os adicionais aparecem conforme a quantidade';
+    showLayersFallback('Prévia ilustrativa em camadas, montada conforme os adicionais escolhidos.');
+    return;
+  }
+  $('#preview-label').textContent = 'Monte seu lanche em 3D';
+  $('#preview-note').textContent = 'Arraste para girar. Os adicionais empilham conforme a quantidade.';
+  if (window.Burger3D && window.Burger3D.isReady()) {
+    $('#gl-host').classList.remove('hidden');
+    $('#layers').classList.add('hidden');
+    window.Burger3D.resize($('#gl-host'));
+    window.Burger3D.update(counts3D());
+    window.Burger3D.setActive(true);
+    return;
+  }
+  /* Enquanto o 3D carrega (ou se falhar), a prévia em camadas segura a tela. */
+  $('#gl-loading').classList.remove('hidden');
+  renderLayers();
+  ensure3D().then(() => {
+    $('#gl-loading').classList.add('hidden');
+    if ($('#modal').classList.contains('hidden') || !modalProduct || modalProduct.modelKind !== 'burger') return;
+    if (window.Burger3D && window.Burger3D.init($('#gl-host'))) {
+      $('#gl-host').classList.remove('hidden');
+      $('#layers').classList.add('hidden');
+      window.Burger3D.update(counts3D());
+      window.Burger3D.setActive(true);
+    } else {
+      showLayersFallback('O 3D não carregou neste aparelho — mostrando a prévia em camadas.');
+    }
+  }).catch(() => {
+    showLayersFallback('O 3D não carregou neste aparelho — mostrando a prévia em camadas.');
+  });
+}
+function closeModal() {
+  $('#modal').classList.add('hidden');
+  if (window.Burger3D) window.Burger3D.setActive(false);
+}
 function modalTotal() {
   let total = modalProduct.priceCents;
   for (const a of modalProduct.addons) total += a.priceCents * (modalAddons.get(a.id) || 0);
@@ -133,8 +308,8 @@ function openModal(productId) {
   $('#modal-title').textContent = modalProduct.name;
   $('#modal-desc').textContent = modalProduct.description || '';
   $('#modal-note').value = '';
-  renderAddons(); renderLayers(); updateModalPrice();
   $('#modal').classList.remove('hidden');
+  renderAddons(); renderPreview(); updateModalPrice();
 }
 function renderAddons() {
   $('#modal-addons').innerHTML = modalProduct.addons.length ? '<h4>Adicionais</h4>' + modalProduct.addons.map((a) => `
@@ -144,12 +319,12 @@ function renderAddons() {
   document.querySelectorAll('[data-inc]').forEach((b) => b.addEventListener('click', () => {
     const a = modalProduct.addons.find((x) => x.id === Number(b.dataset.inc));
     modalAddons.set(a.id, Math.min(a.maxQty, (modalAddons.get(a.id) || 0) + 1));
-    renderAddons(); renderLayers(); updateModalPrice();
+    renderAddons(); renderPreview(); updateModalPrice();
   }));
   document.querySelectorAll('[data-dec]').forEach((b) => b.addEventListener('click', () => {
     const id = Number(b.dataset.dec);
     modalAddons.set(id, Math.max(0, (modalAddons.get(id) || 0) - 1));
-    renderAddons(); renderLayers(); updateModalPrice();
+    renderAddons(); renderPreview(); updateModalPrice();
   }));
 }
 function updateModalPrice() { $('#qty-value').textContent = modalQty; $('#modal-price').textContent = money(modalTotal()); }
@@ -183,46 +358,113 @@ function renderCart() {
     <div class="row grand"><span>Total estimado</span><span>${money(t.total)}</span></div>`;
 }
 
+function payStatusHtml(o) {
+  const label = PAY_LABEL[o.paymentStatus] || o.paymentStatus;
+  const cls = o.paymentStatus === 'pago' ? 'ok' : (['vencido', 'pagamento_cancelado', 'estornado', 'erro_gateway'].includes(o.paymentStatus) ? 'bad' : '');
+  return `<span class="pay-status ${cls}">${label}</span>`;
+}
+function pixBoxHtml(o) {
+  if (o.paymentMethod !== 'pix') return '';
+  if (o.paymentStatus === 'pago') return `<div class="pix-box">${payStatusHtml(o)}<p class="muted">Recebemos seu Pix. Obrigado!</p></div>`;
+  if (o.paymentStatus === 'vencido') return `<div class="pix-box">${payStatusHtml(o)}<p class="muted">Este Pix venceu. Faça um novo pedido ou fale com a loja pelo WhatsApp.</p></div>`;
+  if (o.paymentStatus === 'pagamento_cancelado' || o.paymentStatus === 'estornado') return `<div class="pix-box">${payStatusHtml(o)}<p class="muted">Fale com a loja pelo WhatsApp para combinar outro pagamento.</p></div>`;
+  if (o.paymentStatus === 'erro_gateway') return `<div class="pix-box">${payStatusHtml(o)}<p class="muted">Não conseguimos gerar o Pix agora. Seu pedido foi registrado: fale com a loja pelo WhatsApp.</p></div>`;
+  if (o.pixPayload) {
+    const img = o.pixQrImage ? `<img class="pix-qr" alt="QR Code do Pix" src="data:image/png;base64,${o.pixQrImage.replace(/^data:image\/png;base64,/, '')}">` : '';
+    return `<div class="pix-box">${payStatusHtml(o)}
+      <p><strong>Pague com Pix:</strong> aponte a câmera do banco para o QR Code ou copie o código.</p>
+      ${img}
+      <div class="pix-code">${o.pixPayload}</div>
+      <button class="btn primary" type="button" data-copy-pix="${o.pixPayload}">Copiar código Pix</button>
+      <p class="muted small">Esta tela atualiza sozinha quando o pagamento cair.</p></div>`;
+  }
+  if (gatewayActive) return `<div class="pix-box">${payStatusHtml(o)}<p class="muted">Gerando seu QR Code do Pix… esta tela atualiza sozinha.</p></div>`;
+  return `<div class="pix-box">${payStatusHtml(o)}<p class="muted">Pagamento online ainda não ativo nesta loja: combine o Pix com a loja pelo WhatsApp.</p></div>`;
+}
+function bindCopyPix(root) {
+  (root || document).querySelectorAll('[data-copy-pix]').forEach((b) => b.addEventListener('click', async () => {
+    const code = b.dataset.copyPix;
+    try { await navigator.clipboard.writeText(code); b.textContent = 'Código copiado!'; }
+    catch {
+      const ta = document.createElement('textarea');
+      ta.value = code; document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); ta.remove(); b.textContent = 'Código copiado!';
+    }
+    setTimeout(() => { b.textContent = 'Copiar código Pix'; }, 2500);
+  }));
+}
+
 async function track(code) {
   const data = await api(`/api/orders/track?code=${encodeURIComponent(code)}`);
   const o = data.order;
+  const reviewBox = data.review && data.review.reviewed
+    ? `<p><span class="rating-line">Sua avaliação: ${'★'.repeat(data.review.stars)}${'☆'.repeat(5 - data.review.stars)}</span></p>`
+    : (data.review && data.review.canReview
+      ? `<a class="wa-btn" href="${data.review.reviewPath}">Avalie a loja</a>`
+      : '');
   $('#track-result').innerHTML = `<p>Pedido <strong>#${o.id}</strong> · ${data.store.name} · <span class="status-pill">${STATUS_LABEL[o.status] || o.status}</span></p>
     <p class="muted">Total ${money(o.totalCents)} · ${o.paymentMethod} · ${o.fulfillment}</p>
+    ${pixBoxHtml(o)}
+    ${reviewBox}
     <ul class="timeline">${data.notifications.map((n) => `<li>${n.message}</li>`).join('')}</ul>`;
+  bindCopyPix($('#track-result'));
   return data;
+}
+/* Atualiza sozinho: rápido enquanto o Pix não cai, depois acompanha a entrega. */
+function startTrackPolling(code) {
+  clearInterval(trackTimer);
+  const tick = async () => {
+    try {
+      const data = await track(code);
+      const o = data.order;
+      const payPending = o.paymentMethod === 'pix' && o.paymentStatus === 'aguardando_pagamento';
+      const orderOpen = !['entregue', 'cancelado'].includes(o.status);
+      clearInterval(trackTimer);
+      if (payPending) trackTimer = setInterval(tick, 4000);
+      else if (orderOpen) trackTimer = setInterval(tick, 15000);
+    } catch { /* tenta de novo no próximo ciclo */ }
+  };
+  trackTimer = setInterval(tick, 4000);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   init().catch((e) => { document.querySelector('.wrap').innerHTML = `<div class="glass card">${e.message}</div>`; });
   $('#search').addEventListener('input', renderMenu);
-  $('#modal-close').addEventListener('click', () => $('#modal').classList.add('hidden'));
+  $('#modal-close').addEventListener('click', closeModal);
   $('#qty-plus').addEventListener('click', () => { modalQty = Math.min(50, modalQty + 1); updateModalPrice(); });
   $('#qty-minus').addEventListener('click', () => { modalQty = Math.max(1, modalQty - 1); updateModalPrice(); });
   $('#modal-add').addEventListener('click', () => {
     cart.push({ productId: modalProduct.id, qty: modalQty, note: $('#modal-note').value.trim(), addons: [...modalAddons.entries()].filter(([, q]) => q > 0).map(([addonId, qty]) => ({ addonId, qty })) });
-    saveCart(); $('#modal').classList.add('hidden'); renderCart(); $('#cart').classList.remove('hidden');
+    saveCart(); closeModal(); renderCart(); $('#cart').classList.remove('hidden');
   });
   $('#btn-cart').addEventListener('click', () => { renderCart(); $('#cart').classList.remove('hidden'); });
   $('#cart-close').addEventListener('click', () => $('#cart').classList.add('hidden'));
   document.querySelector('[name=fulfillment]').addEventListener('change', renderCart);
+  $('#payment-method').addEventListener('change', updateCpfField);
   $('#btn-track').addEventListener('click', () => {
     $('#track-area').classList.toggle('hidden');
     $('#track-area').scrollIntoView({ behavior: 'smooth' });
   });
   $('#track-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { await track($('#track-code').value.trim()); } catch (err) { $('#track-result').innerHTML = `<p class="error">${err.message}</p>`; }
+    try { await track($('#track-code').value.trim()); startTrackPolling($('#track-code').value.trim()); } catch (err) { $('#track-result').innerHTML = `<p class="error">${err.message}</p>`; }
   });
   $('#checkout').addEventListener('submit', async (e) => {
     e.preventDefault();
     $('#checkout-error').textContent = '';
     if (!cart.length) { $('#checkout-error').textContent = 'Sua sacola está vazia.'; return; }
     const fd = new FormData(e.target);
+    if (gatewayActive && fd.get('paymentMethod') !== 'dinheiro' && !validCpfCnpj(fd.get('customerCpfCnpj'))) {
+      $('#checkout-error').textContent = 'Informe um CPF ou CNPJ válido para gerar o Pix.';
+      $('#cpf-input').focus();
+      return;
+    }
     try {
       const data = await api(`/api/stores/${encodeURIComponent(slug)}/orders`, {
         method: 'POST',
         body: JSON.stringify({
           customerName: fd.get('customerName'), customerWhatsapp: fd.get('customerWhatsapp'),
+          customerCpfCnpj: fd.get('customerCpfCnpj') || '',
           fulfillment: fd.get('fulfillment'), address: fd.get('address'), paymentMethod: fd.get('paymentMethod'),
           note: fd.get('note'), items: cart,
         }),
@@ -231,17 +473,36 @@ document.addEventListener('DOMContentLoaded', () => {
       $('#checkout').classList.add('hidden');
       const done = $('#order-done');
       done.classList.remove('hidden');
+      const waBox = data.whatsapp.storeChannel === 'whatsapp_api'
+        ? '<p><strong>Seu pedido foi enviado para o WhatsApp da loja.</strong></p><p class="muted">A loja confirma por lá e você recebe as atualizações de status.</p>'
+        : `<p><strong>Último passo:</strong> envie seu pedido para o WhatsApp da loja — ele já vai preenchido com itens, total, pagamento e seu endereço.</p>
+           <a class="wa-btn" href="${data.whatsapp.storeWaLink}" target="_blank" rel="noopener">Enviar pedido para o WhatsApp da loja</a>`;
       done.innerHTML = `<h3>Pedido recebido!</h3><p>Pedido <strong>#${data.order.id}</strong> · Total <strong>${money(data.order.totalCents)}</strong></p>
+        <div id="done-pay">${pixBoxHtml(data.order)}</div>
+        ${waBox}
         <p class="muted">Guarde seu código de acompanhamento:</p><div class="code-big">${data.order.trackingCode}</div>
         <p class="muted">${data.whatsapp.message}</p>
         <button class="btn primary big" id="done-track" type="button">Acompanhar agora</button>`;
+      bindCopyPix(done);
+      /* Enquanto o Pix não cai, a caixinha de pagamento se atualiza sozinha. */
+      if (data.order.paymentMethod === 'pix' && data.order.paymentStatus === 'aguardando_pagamento' && gatewayActive) {
+        const payTimer = setInterval(async () => {
+          try {
+            const fresh = await api(`/api/orders/track?code=${encodeURIComponent(data.order.trackingCode)}`);
+            const box = $('#done-pay');
+            if (!box) { clearInterval(payTimer); return; }
+            box.innerHTML = pixBoxHtml(fresh.order);
+            bindCopyPix(box);
+            if (fresh.order.paymentStatus !== 'aguardando_pagamento') clearInterval(payTimer);
+          } catch { /* tenta de novo */ }
+        }, 4000);
+      }
       $('#done-track').addEventListener('click', async () => {
         $('#cart').classList.add('hidden');
         $('#track-area').classList.remove('hidden');
         $('#track-code').value = data.order.trackingCode;
         await track(data.order.trackingCode);
-        clearInterval(trackTimer);
-        trackTimer = setInterval(() => track(data.order.trackingCode).catch(() => {}), 15000);
+        startTrackPolling(data.order.trackingCode);
       });
     } catch (err) { $('#checkout-error').textContent = err.message; }
   });

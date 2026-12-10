@@ -39,6 +39,11 @@
     <div id="menu"></div>
   </section>
 
+  <section id="review-area" class="glass card hidden">
+    <h2>Avalie a loja</h2>
+    <div id="review-box"><p class="muted">Carregando...</p></div>
+  </section>
+
   <section id="track-area" class="glass card hidden">
     <h2>Acompanhar pedido</h2>
     <p class="muted">Use o código de acompanhamento que você recebeu ao finalizar o pedido.</p>
@@ -59,9 +64,11 @@
     <h3 id="modal-title"></h3>
     <p id="modal-desc" class="muted"></p>
     <div class="preview-box">
-      <p class="preview-label">Prévia em camadas — os adicionais empilham conforme a quantidade</p>
+      <p class="preview-label" id="preview-label">Monte seu lanche em 3D</p>
+      <div id="gl-host" class="gl-host hidden" role="img" aria-label="Visualização 3D do lanche montado com os adicionais escolhidos"></div>
+      <p id="gl-loading" class="preview-note hidden">Carregando o 3D…</p>
       <div id="layers" class="layers" aria-hidden="true"></div>
-      <p class="preview-note">Prévia ilustrativa em camadas. A visualização 3D realista completa é uma evolução planejada.</p>
+      <p class="preview-note" id="preview-note">Arraste para girar. Os adicionais empilham conforme a quantidade.</p>
     </div>
     <div id="modal-addons"></div>
     <label class="field">Observação
@@ -88,13 +95,17 @@
           <select name="fulfillment"><option value="entrega">Entrega</option><option value="retirada">Retirada</option></select>
         </label>
         <label class="field grow">Pagamento
-          <select name="paymentMethod"><option value="pix">Pix</option><option value="cartao">Cartão</option><option value="dinheiro">Dinheiro</option></select>
+          <select name="paymentMethod" id="payment-method"><option value="pix">Pix</option><option value="cartao">Cartão</option><option value="dinheiro">Dinheiro</option></select>
         </label>
       </div>
+      <label class="field hidden" id="cpf-field">CPF ou CNPJ (para gerar o Pix)
+        <input name="customerCpfCnpj" id="cpf-input" inputmode="numeric" autocomplete="off" placeholder="Somente números">
+        <span class="muted small">Usado só para gerar a cobrança do Pix. Não fica salvo no pedido.</span>
+      </label>
       <label class="field">Endereço de entrega<input name="address" placeholder="Rua, número, bairro"></label>
       <label class="field">Observação do pedido<input name="note" maxlength="300"></label>
       <div id="cart-totals" class="totals"></div>
-      <p class="muted small">O total final é calculado pela loja no servidor ao confirmar. Pix e cartão são registrados nesta página.</p>
+      <p class="muted small" id="pay-note">O total final é calculado pela loja no servidor ao confirmar.</p>
       <button class="btn primary big" type="submit">Fazer pedido</button>
       <p id="checkout-error" class="error"></p>
     </form>

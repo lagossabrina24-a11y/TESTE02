@@ -21,6 +21,35 @@ async function api(path, opts = {}) {
 }
 const owner = (suffix) => `/api/owner/${store.id}${suffix}`;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function photoSrc(image) {
+  if (!image) return '';
+  const up = /^upload:(\d+)$/.exec(String(image));
+  if (up) return `/api/uploads/${up[1]}`;
+  if (String(image).startsWith('/')) return image;
+  return `/assets/${image}`;
+}
+async function photoToDataUrl(file) {
+  if (!file) return null;
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type || '')) throw new Error('Escolha uma foto JPG, PNG ou WebP.');
+  const bitmap = await createImageBitmap(file).catch(() => null);
+  if (!bitmap) {
+    if (file.size > 2_000_000) throw new Error('A foto passa de 2 MB. Escolha uma foto menor.');
+    return await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
+  }
+  const maxSide = 1200;
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.82);
+}
+async function uploadPhoto(file) {
+  const dataUrl = await photoToDataUrl(file);
+  if (!dataUrl) return '';
+  const r = await api(owner('/uploads'), { method: 'POST', body: JSON.stringify({ dataUrl }) });
+  return r.image;
+}
 
 async function init() {
   config = await api('/api/config').catch(() => null);
@@ -84,6 +113,7 @@ async function renderOrders(box) {
       <ul>${o.items.map((i) => `<li>${i.qty}x ${esc(i.productName)}${i.addons.length ? ` (${i.addons.map((a) => `${a.qty}x ${esc(a.name)}`).join(', ')})` : ''} — ${money(i.lineTotalCents)}</li>`).join('')}</ul>
       <p>Subtotal ${money(o.subtotalCents)} · Entrega ${money(o.deliveryFeeCents)} · <strong>Total ${money(o.totalCents)}</strong></p>
       ${o.address ? `<p class="muted small">Endereço: ${esc(o.address)}</p>` : ''}${o.note ? `<p class="muted small">Obs.: ${esc(o.note)}</p>` : ''}
+      ${o.review ? `<p><span class="pill ok">Avaliação do cliente: ${'★'.repeat(o.review.stars)}${'☆'.repeat(5 - o.review.stars)}</span>${o.review.comment ? ` <span class="muted small">“${esc(o.review.comment)}”</span>` : ''}</p>` : ''}
       <div class="row">${(NEXT_STATUS[o.status] || []).map((s) => `<button class="btn ${s === 'cancelado' ? 'danger' : 'primary'}" data-status="${s}" data-order="${o.id}" type="button">${STATUS_LABEL[s]}</button>`).join('')}
       <button class="btn" data-notifs="${o.id}" type="button">Mensagens WhatsApp</button></div>
       <div id="notifs-${o.id}"></div>
@@ -96,7 +126,7 @@ async function renderOrders(box) {
   box.querySelectorAll('[data-notifs]').forEach((b) => b.addEventListener('click', async () => {
     const { notifications } = await api(owner(`/orders/${b.dataset.notifs}/notifications`));
     document.getElementById(`notifs-${b.dataset.notifs}`).innerHTML = notifications.map((n) => `
-      <p class="small">${esc(n.message)}<br><a href="${n.waLink}" target="_blank" rel="noopener">Enviar pelo WhatsApp</a> <span class="muted">(${n.channel === 'whatsapp_api' ? 'enviada pela API' : 'envio manual'})</span></p>`).join('') || '<p class="muted small">Sem mensagens.</p>';
+      <p class="small"><strong>${n.recipient === 'loja' ? 'Para a loja' : 'Para o cliente'}:</strong> ${esc(n.message)}<br>${n.waLink ? `<a href="${n.waLink}" target="_blank" rel="noopener">Enviar pelo WhatsApp</a> ` : ''}<span class="muted">(${n.channel === 'whatsapp_api' ? 'enviada pela API' : 'envio manual'})</span></p>`).join('') || '<p class="muted small">Sem mensagens.</p>';
   }));
 }
 
@@ -121,12 +151,13 @@ async function renderMenu(box) {
     <label class="field">Nome<input name="name" required></label>
     <label class="field">Descrição<input name="description"></label>
     <div class="row"><label class="field" style="flex:1">Preço (R$)<input name="price" type="number" step="0.01" min="0" required></label>
-    <label class="field" style="flex:1">Foto (arquivo em assets)<input name="image" placeholder="smash.jpg"></label>
+    <label class="field" style="flex:1">Foto do produto<input name="photo" type="file" accept="image/jpeg,image/png,image/webp"></label>
     <label class="field" style="flex:1">Tipo visual<select name="modelKind"><option>burger</option><option>pizza</option><option>fries</option><option>drink</option><option>dessert</option><option>bowl</option><option>plate</option></select></label></div>
+    <p class="muted small">A foto é reduzida automaticamente para o cardápio abrir rápido no celular. Sem foto, o produto aparece com imagem provisória até você trocar.</p>
     <label class="field">Adicionais (um por linha: nome; preço em R$; quantidade máxima)<textarea name="addons" placeholder="Ovo frito; 3,00; 3"></textarea></label>
     <button class="btn primary" type="submit">Salvar produto</button><p class="error" id="product-error"></p></form>
   ${categories.map((c) => `<div class="card" style="margin-top:12px"><div class="row spread"><h3>${esc(c.name)}</h3><span><button class="btn" data-rename-cat="${c.id}" type="button">Renomear</button> <button class="btn danger" data-del-cat="${c.id}" type="button">Excluir categoria</button></span></div>
-    <table><tr><th>Produto</th><th>Preço</th><th>Adicionais</th><th></th></tr>${c.products.map((p) => `<tr><td><strong>${esc(p.name)}</strong><br><span class="muted small">${esc(p.description || '')}</span></td>
+    <table><tr><th>Produto</th><th>Preço</th><th>Adicionais</th><th></th></tr>${c.products.map((p) => `<tr><td>${p.image ? `<img src="${esc(photoSrc(p.image))}" alt="" style="width:56px;height:42px;object-fit:cover;border-radius:8px;vertical-align:middle;margin-right:8px">` : ''}<strong>${esc(p.name)}</strong><br><span class="muted small">${esc(p.description || '')}</span><br><label class="small">Trocar foto <input type="file" accept="image/jpeg,image/png,image/webp" data-photo="${p.id}" style="max-width:190px"></label></td>
       <td><input type="number" step="0.01" min="0" value="${(p.priceCents / 100).toFixed(2)}" data-price="${p.id}" style="width:110px"></td>
       <td class="small">${p.addons.map((a) => `${esc(a.name)} ${money(a.priceCents)} (até ${a.maxQty})`).join('<br>') || '—'}</td>
       <td><button class="btn" data-save-price="${p.id}" type="button">Salvar preço</button> <button class="btn danger" data-del-product="${p.id}" type="button">Excluir</button></td></tr>`).join('')}</table></div>`).join('')}`;
@@ -139,7 +170,9 @@ async function renderMenu(box) {
       return { name, priceCents: Math.round(parseFloat(String(price).replace(',', '.')) * 100) || 0, maxQty: Number(max) || 1 };
     });
     try {
-      await api(owner('/products'), { method: 'POST', body: JSON.stringify({ categoryId: Number(fd.get('categoryId')), name: fd.get('name'), description: fd.get('description'), priceCents: Math.round(parseFloat(String(fd.get('price')).replace(',', '.')) * 100), image: fd.get('image'), modelKind: fd.get('modelKind'), addons }) });
+      const photoFile = fd.get('photo');
+      const image = photoFile && photoFile.size ? await uploadPhoto(photoFile) : '';
+      await api(owner('/products'), { method: 'POST', body: JSON.stringify({ categoryId: Number(fd.get('categoryId')), name: fd.get('name'), description: fd.get('description'), priceCents: Math.round(parseFloat(String(fd.get('price')).replace(',', '.')) * 100), image, modelKind: fd.get('modelKind'), addons }) });
       showTab('menu');
     } catch (err) { $('#product-error').textContent = err.message; }
   });
@@ -148,6 +181,16 @@ async function renderMenu(box) {
     const product = categories.flatMap((c) => c.products).find((p) => p.id === Number(b.dataset.savePrice));
     await api(owner(`/products/${product.id}`), { method: 'PUT', body: JSON.stringify({ ...product, priceCents: Math.round(parseFloat(input.value) * 100) }) });
     showTab('menu');
+  }));
+  box.querySelectorAll('[data-photo]').forEach((input) => input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    const product = categories.flatMap((c) => c.products).find((p) => p.id === Number(input.dataset.photo));
+    try {
+      const image = await uploadPhoto(file);
+      await api(owner(`/products/${product.id}`), { method: 'PUT', body: JSON.stringify({ ...product, image, addons: product.addons.map((a) => ({ name: a.name, priceCents: a.priceCents, maxQty: a.maxQty })) }) });
+      showTab('menu');
+    } catch (err) { alert(err.message); }
   }));
   box.querySelectorAll('[data-del-product]').forEach((b) => b.addEventListener('click', async () => { if (confirm('Excluir este produto?')) { await api(owner(`/products/${b.dataset.delProduct}`), { method: 'DELETE' }); showTab('menu'); } }));
   box.querySelectorAll('[data-del-cat]').forEach((b) => b.addEventListener('click', async () => { if (confirm('Excluir a categoria e os produtos dela?')) { await api(owner(`/categories/${b.dataset.delCat}`), { method: 'DELETE' }); showTab('menu'); } }));
@@ -203,15 +246,17 @@ async function renderStore(box) {
   <div class="card" style="margin-top:12px"><h3>Endereços separados</h3>
     <p><strong>Cardápio do cliente:</strong> ${config?.baseDomain ? `${addr.cardapio}/loja/${store.slug}` : `${location.origin}/loja/${store.slug}`}</p>
     <p><strong>Painel do dono:</strong> ${config?.baseDomain ? addr.painel : `${location.origin}/painel/`} <span class="muted">(só para o dono; fora dos buscadores)</span></p>
-    <p class="muted small">Entregue ao cliente só o endereço do cardápio. O endereço do painel vai só para o dono, junto da senha dele.</p>
+    <p class="muted small">Entregue ao cliente só o endereço do cardápio. O endereço do painel vai só para o dono, junto da senha dele. Cada dono cria a própria loja em “Criar minha loja” na tela de entrada do painel.</p>
   </div>
-  <form id="new-store-form" class="card" style="margin-top:12px"><h3>Cadastrar nova loja (novo cliente)</h3>
-    <label class="field">Nome da loja<input name="name" required></label>
-    <label class="field">Tipo<select name="kind"><option>hamburgueria</option><option>pizzaria</option><option>restaurante</option><option>lanchonete</option><option>doceria</option><option>outro</option></select></label>
-    <label class="field">Senha do dono da nova loja<input name="password" type="password" required minlength="6"></label>
-    <button class="btn primary" type="submit">Criar loja</button><p class="error" id="new-store-error"></p>
-    <p class="muted small">Se a plataforma tiver token de administração configurado, a criação de lojas exige esse token no servidor.</p>
-  </form>`;
+  <div class="card" style="margin-top:12px"><h3>Avaliações dos clientes</h3><div id="reviews-box">Carregando...</div></div>`;
+  api(owner('/reviews')).then(({ rating, reviews }) => {
+    const el = document.getElementById('reviews-box');
+    if (!el) return;
+    el.innerHTML = rating.count
+      ? `<p><strong>Nota média: ★ ${String(rating.average).replace('.', ',')}</strong> <span class="muted">(${rating.count} avaliação(ões)) — aparece no seu cardápio</span></p>
+         ${reviews.slice(0, 10).map((r) => `<p class="small">${'★'.repeat(r.stars)}${'☆'.repeat(5 - r.stars)} · Pedido #${r.orderId}${r.comment ? ` — “${esc(r.comment)}”` : ''}</p>`).join('')}`
+      : '<p class="muted">Nenhuma avaliação ainda. Depois que um pedido é entregue, o cliente recebe o link “Avalie a loja”.</p>';
+  }).catch(() => { const el = document.getElementById('reviews-box'); if (el) el.textContent = 'Não foi possível carregar as avaliações.'; });
   $('#store-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -226,18 +271,48 @@ async function renderStore(box) {
       alert('Dados salvos.');
     } catch (err) { $('#store-error').textContent = err.message; }
   });
-  $('#new-store-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    try {
-      const r = await api('/api/stores', { method: 'POST', body: JSON.stringify({ name: fd.get('name'), kind: fd.get('kind'), password: fd.get('password') }) });
-      alert(`Loja criada: ${r.store.name} (endereço do cardápio: /loja/${r.store.slug})`);
-    } catch (err) { $('#new-store-error').textContent = err.message; }
-  });
+}
+
+function slugifyClient(text) {
+  return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   init().catch((e) => { $('#login-error').textContent = e.message; });
+  $('#btn-show-register').addEventListener('click', () => {
+    $('#login-form').classList.add('hidden');
+    $('#btn-show-register').classList.add('hidden');
+    $('#register-form').classList.remove('hidden');
+  });
+  $('#btn-hide-register').addEventListener('click', () => {
+    $('#register-form').classList.add('hidden');
+    $('#login-form').classList.remove('hidden');
+    $('#btn-show-register').classList.remove('hidden');
+  });
+  $('#reg-name').addEventListener('input', () => {
+    const slug = slugifyClient($('#reg-name').value);
+    $('#reg-slug').value = slug;
+    $('#reg-slug-preview').textContent = slug || 'sua-loja';
+  });
+  $('#reg-slug').addEventListener('input', () => { $('#reg-slug-preview').textContent = slugifyClient($('#reg-slug').value) || 'sua-loja'; });
+  $('#register-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('#register-error').textContent = '';
+    const fd = new FormData(e.target);
+    if (fd.get('password') !== fd.get('password2')) { $('#register-error').textContent = 'As senhas não conferem. Digite a mesma senha nos dois campos.'; return; }
+    try {
+      const r = await api('/api/stores/register', {
+        method: 'POST',
+        body: JSON.stringify({ name: fd.get('name'), slug: fd.get('slug'), kind: fd.get('kind'), whatsapp: fd.get('whatsapp'), password: fd.get('password') }),
+      });
+      token = r.token;
+      sessionStorage.setItem('ownerToken', token);
+      store = r.store;
+      stores = [...stores.filter((s) => s.id !== store.id), store];
+      enterApp();
+      alert(`Loja criada! Seu cardápio: ${location.origin}${r.menuUrl}\nGuarde esse endereço para entregar aos clientes.`);
+    } catch (err) { $('#register-error').textContent = err.message; }
+  });
   document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
   $('#btn-logout').addEventListener('click', logout);
   $('#login-form').addEventListener('submit', async (e) => {

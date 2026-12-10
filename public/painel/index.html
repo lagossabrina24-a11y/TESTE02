@@ -27,6 +27,27 @@
       <button class="btn primary big" type="submit" id="login-submit">Entrar no painel</button>
       <p id="login-error" class="error"></p>
     </form>
+    <p class="muted">Ainda não tem loja na plataforma?</p>
+    <button class="btn big" id="btn-show-register" type="button">Criar minha loja</button>
+    <form id="register-form" class="hidden">
+      <h3>Criar minha loja</h3>
+      <p class="muted">Você cadastra sua loja, cria sua senha e cai direto no seu painel. Só você acessa os dados da sua loja.</p>
+      <label class="field">Nome da loja<input name="name" id="reg-name" required maxlength="80" placeholder="Ex.: Pizza do Bairro"></label>
+      <label class="field">Endereço da sua loja (link do cardápio)<input name="slug" id="reg-slug" required maxlength="60" placeholder="pizza-do-bairro">
+        <span class="muted small">Seu cardápio fica em /loja/<span id="reg-slug-preview">pizza-do-bairro</span></span></label>
+      <label class="field">Tipo de loja<select name="kind" required>
+        <option value="hamburgueria">Hamburgueria</option>
+        <option value="pizzaria">Pizzaria</option>
+        <option value="restaurante">Restaurante</option>
+        <option value="outro">Outro</option>
+      </select></label>
+      <label class="field">WhatsApp da loja (com DDD)<input name="whatsapp" required placeholder="(11) 98888-0000"></label>
+      <label class="field">Crie sua senha do dono<input name="password" type="password" required minlength="6" autocomplete="new-password"></label>
+      <label class="field">Repita a senha<input name="password2" type="password" required minlength="6" autocomplete="new-password"></label>
+      <button class="btn primary big" type="submit">Criar loja e entrar</button>
+      <p id="register-error" class="error"></p>
+      <button class="btn" id="btn-hide-register" type="button">Já tenho loja, voltar ao login</button>
+    </form>
   </section>
 
   <section id="app" class="hidden">

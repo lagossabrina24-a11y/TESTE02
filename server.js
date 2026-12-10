@@ -21,6 +21,7 @@ const BASE_DOMAIN = (process.env.BASE_DOMAIN || '').toLowerCase();
 const ROOT = __dirname;
 const CLIENT_DIR = path.join(ROOT, 'public', 'cliente');
 const PANEL_DIR = path.join(ROOT, 'public', 'painel');
+const ADMIN_DIR = path.join(ROOT, 'public', 'admin');
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.ico': 'image/x-icon' };
 
@@ -34,10 +35,12 @@ function areaForHost(host) {
   const h = String(host || '').split(':')[0].toLowerCase();
   if (BASE_DOMAIN && (h === BASE_DOMAIN || h.endsWith(`.${BASE_DOMAIN}`))) {
     if (h.startsWith('painel.')) return 'painel';
+    if (h.startsWith('admin.')) return 'admin';
     if (h.startsWith('api.')) return 'api';
     return 'cliente';
   }
   if (h.startsWith('painel.')) return 'painel';
+  if (h.startsWith('admin.')) return 'admin';
   if (h.startsWith('api.')) return 'api';
   return null; // fallback por rotas
 }
@@ -49,7 +52,7 @@ function securityHeaders(area) {
     'X-Frame-Options': 'SAMEORIGIN',
     'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'",
   };
-  if (area === 'painel') h['X-Robots-Tag'] = 'noindex, nofollow';
+  if (area === 'painel' || area === 'admin') h['X-Robots-Tag'] = 'noindex, nofollow';
   return h;
 }
 
@@ -59,6 +62,7 @@ function cors(req, res) {
   if (BASE_DOMAIN) {
     allowed.add(`https://cardapio.${BASE_DOMAIN}`);
     allowed.add(`https://painel.${BASE_DOMAIN}`);
+    allowed.add(`https://admin.${BASE_DOMAIN}`);
   }
   if (allowed.has(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
@@ -120,25 +124,37 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ service: 'cardapio-digital api', health: '/api/health' }));
       return;
     }
+    if (hostArea === 'admin') {
+      if (url.pathname === '/robots.txt') { res.writeHead(200, { ...securityHeaders('admin'), 'Content-Type': 'text/plain' }); res.end('User-agent: *\nDisallow: /\n'); return; }
+      serveStatic(req, res, ADMIN_DIR, url.pathname, 'admin');
+      return;
+    }
     if (hostArea === 'painel') {
       if (url.pathname === '/robots.txt') { res.writeHead(200, { ...securityHeaders('painel'), 'Content-Type': 'text/plain' }); res.end('User-agent: *\nDisallow: /\n'); return; }
+      if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) { res.writeHead(404, securityHeaders('painel')); res.end('Não encontrado'); return; }
       serveStatic(req, res, PANEL_DIR, url.pathname, 'painel');
       return;
     }
     if (hostArea === 'cliente') {
-      if (url.pathname === '/painel' || url.pathname.startsWith('/painel/')) { res.writeHead(404, securityHeaders('cliente')); res.end('Não encontrado'); return; }
+      if (url.pathname === '/painel' || url.pathname.startsWith('/painel/') || url.pathname === '/admin' || url.pathname.startsWith('/admin/')) { res.writeHead(404, securityHeaders('cliente')); res.end('Não encontrado'); return; }
       serveStatic(req, res, CLIENT_DIR, url.pathname, 'cliente');
       return;
     }
 
     // Serviço único / fallback por rotas (teste público sem domínio, ex.: onrender.com)
+    if (url.pathname === '/admin') { res.writeHead(302, { Location: '/admin/' }); res.end(); return; }
+    if (url.pathname.startsWith('/admin/')) {
+      const sub = url.pathname.replace(/^\/admin/, '') || '/';
+      serveStatic(req, res, ADMIN_DIR, sub, 'admin');
+      return;
+    }
     if (url.pathname === '/painel') { res.writeHead(302, { Location: '/painel/' }); res.end(); return; }
     if (url.pathname.startsWith('/painel/')) {
       const sub = url.pathname.replace(/^\/painel/, '') || '/';
       serveStatic(req, res, PANEL_DIR, sub, 'painel');
       return;
     }
-    if (url.pathname === '/robots.txt') { res.writeHead(200, { ...securityHeaders('cliente'), 'Content-Type': 'text/plain' }); res.end('User-agent: *\nDisallow: /painel\n'); return; }
+    if (url.pathname === '/robots.txt') { res.writeHead(200, { ...securityHeaders('cliente'), 'Content-Type': 'text/plain' }); res.end('User-agent: *\nDisallow: /painel\nDisallow: /admin\n'); return; }
     serveStatic(req, res, CLIENT_DIR, url.pathname, 'cliente');
   } catch (err) {
     console.error(err);

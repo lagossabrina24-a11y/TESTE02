@@ -39,9 +39,77 @@ async function j(port, path, opts = {}) {
   return { status: res.status, data, headers: res.headers };
 }
 
-const A = 3211, B = 3212;
-const serverA = startServer(A, { SERVICE_MODE: 'single', PUBLIC_TEST: 'true', SETUP_TOKEN: 'setup-token-de-teste', PLATFORM_ADMIN_TOKEN: 'admin-token-de-teste', BASE_DOMAIN: '' }, '/tmp/cardapio-test-a.db');
-const serverB = startServer(B, { SERVICE_MODE: 'auto', PUBLIC_TEST: 'false', BASE_DOMAIN: 'example.com' }, '/tmp/cardapio-test-b.db');
+const A = 3211, B = 3212, C = 3214, MOCK = 3213;
+const serverA = startServer(A, { SERVICE_MODE: 'single', PUBLIC_TEST: 'true', SETUP_TOKEN: 'setup-token-de-teste', PLATFORM_ADMIN_TOKEN: 'admin-token-de-teste', BASE_DOMAIN: '', ASAAS_API_KEY: '', ASAAS_BASE_URL: '' }, '/tmp/cardapio-test-a.db');
+const serverB = startServer(B, { SERVICE_MODE: 'auto', PUBLIC_TEST: 'false', BASE_DOMAIN: 'example.com', ASAAS_API_KEY: '', ASAAS_BASE_URL: '' }, '/tmp/cardapio-test-b.db');
+
+/* Asaas falso local: imita a API oficial (customers, payments, pixQrCode)
+   e registra o que recebeu para os testes conferirem o fluxo inteiro. */
+const mockState = { customers: [], payments: [], qrRequests: [], authFailures: 0 };
+const mockAsaas = http.createServer((req, res) => {
+  let raw = '';
+  req.on('data', (c) => { raw += c; });
+  req.on('end', () => {
+    const send = (status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    if (req.headers.access_token !== 'chave-mock') { mockState.authFailures++; return send(401, { errors: [{ description: 'chave inválida' }] }); }
+    let body = {};
+    try { body = JSON.parse(raw || '{}'); } catch {}
+    if (req.method === 'POST' && req.url === '/v3/customers') {
+      if (!body.name || !body.cpfCnpj) return send(400, { errors: [{ description: 'name e cpfCnpj obrigatórios' }] });
+      const customer = { id: `cus_mock_${mockState.customers.length + 1}`, ...body };
+      mockState.customers.push(customer);
+      return send(200, customer);
+    }
+    if (req.method === 'POST' && req.url === '/v3/payments') {
+      if (!body.customer) return send(400, { errors: [{ description: 'customer obrigatório' }] });
+      const payment = { id: `pay_mock_${mockState.payments.length + 1}`, status: 'PENDING', ...body };
+      mockState.payments.push(payment);
+      return send(200, payment);
+    }
+    const qrMatch = /^\/v3\/payments\/([^/]+)\/pixQrCode$/.exec(req.url);
+    if (req.method === 'GET' && qrMatch) {
+      mockState.qrRequests.push(qrMatch[1]);
+      return send(200, {
+        encodedImage: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+        payload: `00020126MOCKPIX-${qrMatch[1]}-copia-e-cola`,
+        expirationDate: '2026-12-10 23:59:59',
+      });
+    }
+    return send(404, { errors: [{ description: 'rota não encontrada' }] });
+  });
+});
+await new Promise((resolve) => mockAsaas.listen(MOCK, '127.0.0.1', resolve));
+const serverC = startServer(C, {
+  SERVICE_MODE: 'single', PUBLIC_TEST: 'true', SETUP_TOKEN: 'setup-token-de-teste', PLATFORM_ADMIN_TOKEN: 'admin-token-de-teste', BASE_DOMAIN: '',
+  ASAAS_API_KEY: 'chave-mock', ASAAS_BASE_URL: `http://127.0.0.1:${MOCK}/v3`, ASAAS_WEBHOOK_TOKEN: 'segredo-webhook',
+}, '/tmp/cardapio-test-c.db');
+
+/* Meta Graph falso local: registra as mensagens que o servidor enviaria
+   pela API do WhatsApp Business (texto, botões e modelos). */
+const D = 3215, MOCK_META = 3216;
+const metaState = { sent: [], authFailures: 0 };
+const mockMeta = http.createServer((req, res) => {
+  let raw = '';
+  req.on('data', (c) => { raw += c; });
+  req.on('end', () => {
+    const send = (status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    if (req.headers.authorization !== 'Bearer token-meta-mock') { metaState.authFailures++; return send(401, { error: { message: 'token inválido' } }); }
+    let body = {};
+    try { body = JSON.parse(raw || '{}'); } catch {}
+    if (req.method === 'POST' && req.url === '/123456/messages') {
+      metaState.sent.push(body);
+      return send(200, { messaging_product: 'whatsapp', messages: [{ id: `wamid.mock.${metaState.sent.length}` }] });
+    }
+    return send(404, { error: { message: 'rota não encontrada' } });
+  });
+});
+await new Promise((resolve) => mockMeta.listen(MOCK_META, '127.0.0.1', resolve));
+const serverD = startServer(D, {
+  SERVICE_MODE: 'single', PUBLIC_TEST: 'true', SETUP_TOKEN: 'setup-token-de-teste', PLATFORM_ADMIN_TOKEN: 'admin-token-de-teste', BASE_DOMAIN: '',
+  ASAAS_API_KEY: '', ASAAS_BASE_URL: '',
+  WHATSAPP_API_TOKEN: 'token-meta-mock', WHATSAPP_PHONE_NUMBER_ID: '123456',
+  WHATSAPP_API_BASE_URL: `http://127.0.0.1:${MOCK_META}`, WHATSAPP_WEBHOOK_VERIFY_TOKEN: 'verify-teste',
+}, '/tmp/cardapio-test-d.db');
 
 try {
   check('A health', await waitHealth(A));
@@ -90,6 +158,8 @@ try {
     `status=${order.status} subtotal=${order.data.order?.subtotalCents} fee=${order.data.order?.deliveryFeeCents} total=${order.data.order?.totalCents}`);
   const code = order.data.order.trackingCode;
   check('A código de acompanhamento gerado', /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code || ''), `code=${code}`);
+  check('A stub sem chave: Pix sem QR falso', order.data.order.paymentStatus === 'aguardando_pagamento' && !order.data.order.pixPayload && !order.data.order.pixQrImage,
+    `paymentStatus=${order.data.order.paymentStatus} pixPayload=${JSON.stringify(order.data.order.pixPayload)} pixQrImage=${JSON.stringify(order.data.order.pixQrImage)}`);
 
   const trackNoCode = await j(A, '/api/orders/track');
   const trackWrong = await j(A, '/api/orders/track?code=XXXX-XXXX');
@@ -117,6 +187,23 @@ try {
     `hoje=${finance.data.todayCents} 7d=${finance.data.weekCents} 30d=${finance.data.monthCents} ticket=${finance.data.avgTicketCents}`);
   const isolation = await j(A, `/api/owner/${brasa.id}/orders`, { headers: authH });
   check('A isolamento multi-tenant', isolation.status === 403, `teste.01 lendo Brasa -> ${isolation.status}`);
+
+  // --- foto do produto pelo painel ---
+  const png1x1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+  const upNoAuth = await j(A, `/api/owner/${teste.id}/uploads`, { method: 'POST', body: JSON.stringify({ dataUrl: png1x1 }) });
+  const upBad = await j(A, `/api/owner/${teste.id}/uploads`, { method: 'POST', headers: authH, body: JSON.stringify({ dataUrl: 'data:image/png;base64,aGVsbG8=' }) });
+  const up = await j(A, `/api/owner/${teste.id}/uploads`, { method: 'POST', headers: authH, body: JSON.stringify({ dataUrl: png1x1 }) });
+  const upBytes = await fetch(`http://127.0.0.1:${A}/api/uploads/${up.data.id}`);
+  const upBuf = Buffer.from(await upBytes.arrayBuffer());
+  check('A upload de foto do dono (auth + validação + entrega)', upNoAuth.status === 401 && upBad.status === 400 && up.status === 201 && upBytes.status === 200 && (upBytes.headers.get('content-type') || '').includes('image/png') && upBuf[0] === 0x89,
+    `semAuth=${upNoAuth.status} invalida=${upBad.status} upload=${up.status} get=${upBytes.status} tipo=${upBytes.headers.get('content-type')}`);
+  const catTeste = menuTeste.data.categories[0];
+  const prodFoto = await j(A, `/api/owner/${teste.id}/products`, { method: 'POST', headers: authH, body: JSON.stringify({ categoryId: catTeste.id, name: 'Produto com Foto Enviada', description: 'teste de upload', priceCents: 1500, image: up.data.image, modelKind: 'plate', addons: [] }) });
+  const menuFoto = await j(A, '/api/stores/teste-01/menu');
+  const prodNoMenu = menuFoto.data.categories.flatMap((c) => c.products).find((p) => p.name === 'Produto com Foto Enviada');
+  check('A produto com foto enviada aparece no cardápio', prodFoto.status === 201 && prodNoMenu?.image === up.data.image, `criacao=${prodFoto.status} image=${prodNoMenu?.image}`);
+  const crossPhoto = await j(A, `/api/owner/${teste.id}/products/${prodFoto.data.id}`, { method: 'PUT', headers: authH, body: JSON.stringify({ name: 'Produto com Foto Enviada', priceCents: 1500, image: 'upload:999999', addons: [] }) });
+  check('A foto de outra loja/inexistente recusada', crossPhoto.status === 400, `status=${crossPhoto.status}`);
 
   const newOrderId = order.data.order.id;
   const patch = await j(A, `/api/owner/${teste.id}/orders/${newOrderId}/status`, { method: 'PATCH', headers: authH, body: JSON.stringify({ status: 'confirmado' }) });
@@ -150,10 +237,233 @@ try {
   check('A lockout após tentativas erradas', lockStore.status === 201 && lastStatus === 429 && lockedCorrect.status === 429,
     `6a tentativa=${lastStatus} senha certa bloqueada=${lockedCorrect.status}`);
 
+  // --- modelo de 3 links: formulário WhatsApp, cadastro, admin, avaliação ---
+  const wa = order.data.whatsapp || {};
+  const formText = wa.storeForm || '';
+  const waDecoded = decodeURIComponent((wa.storeWaLink || '').split('?text=')[1] || '');
+  check('A formulário WhatsApp completo p/ a loja (wa.me sem API)',
+    wa.storeChannel === 'manual_wa_me' && (wa.storeWaLink || '').startsWith('https://wa.me/5511999990000?text=')
+    && formText.includes('Novo pedido') && formText.includes('teste.01') && formText.includes(`Pedido #${order.data.order.id}`)
+    && formText.includes('Burger de Teste') && formText.includes('3x Ovo frito') && formText.includes('1x Bacon crocante')
+    && formText.includes('41,90') && formText.includes('5,00') && formText.includes('46,90')
+    && formText.includes('Pagamento: Pix') && formText.includes('Cliente Teste HTTP') && formText.includes('(11) 98888-0000')
+    && formText.includes('Rua de Teste, 100') && waDecoded.includes('46,90'),
+    `channel=${wa.storeChannel} link=${(wa.storeWaLink || '').slice(0, 42)}...`);
+  const clienteIndex = await (await fetch(`http://127.0.0.1:${A}/`)).text();
+  check('A cliente: botão WhatsApp + avaliação, sem painel/admin',
+    clientJs.includes('Enviar pedido para o WhatsApp da loja') && clientJs.includes('Avalie a loja') && clientJs.includes('avaliar')
+    && !/painel/i.test(clientJs) && !/admin/i.test(clientJs) && !/admin/i.test(clienteIndex) && clienteIndex.includes('review-area'),
+    'app.js/index do cliente com WhatsApp e avaliação, sem referências internas');
+  const adminPage = await fetch(`http://127.0.0.1:${A}/admin/`);
+  check('A página do super-admin com noindex', adminPage.status === 200 && (adminPage.headers.get('x-robots-tag') || '').includes('noindex') && (await adminPage.text()).includes('Administração da plataforma'),
+    `status=${adminPage.status}`);
+
+  // cadastro público: dono se cadastra sozinho e cai isolado no painel dele
+  const reg = await j(A, '/api/stores/register', { method: 'POST', body: JSON.stringify({ name: 'Pizza do Bairro', slug: 'pizza-do-bairro', kind: 'pizzaria', whatsapp: '(11) 97777-1111', password: 'pizza12345' }) });
+  const pizzaId = reg.data.store?.id;
+  const pizzaAuth = { Authorization: `Bearer ${reg.data.token}` };
+  const pizzaMenu = await j(A, '/api/stores/pizza-do-bairro/menu');
+  check('A cadastro de loja nova (pizzaria) com categorias iniciais',
+    reg.status === 201 && !!reg.data.token && pizzaMenu.status === 200
+    && pizzaMenu.data.categories.map((c) => c.name).join('|') === 'Pizzas|Bebidas|Sobremesas',
+    `status=${reg.status} cats=${pizzaMenu.data.categories?.map((c) => c.name).join(',')}`);
+  const regDup = await j(A, '/api/stores/register', { method: 'POST', body: JSON.stringify({ name: 'Outra Pizza', slug: 'pizza-do-bairro', kind: 'pizzaria', whatsapp: '(11) 97777-2222', password: 'pizza12345' }) });
+  const regBrasa = await j(A, '/api/stores/register', { method: 'POST', body: JSON.stringify({ name: 'Brasa Falsa', slug: 'brasa-burger', kind: 'hamburgueria', whatsapp: '(11) 97777-3333', password: 'invasor123' }) });
+  const regKind = await j(A, '/api/stores/register', { method: 'POST', body: JSON.stringify({ name: 'Loja X', slug: 'loja-x', kind: 'mercado', whatsapp: '(11) 97777-4444', password: 'loja12345' }) });
+  const regShort = await j(A, '/api/stores/register', { method: 'POST', body: JSON.stringify({ name: 'Loja Y', slug: 'loja-y', kind: 'outro', whatsapp: '(11) 97777-5555', password: '123' }) });
+  const storesAfterReg = await j(A, '/api/stores');
+  const brasaAfter = storesAfterReg.data.stores.find((s) => s.slug === 'brasa-burger');
+  check('A cadastro não invade loja existente nem define senha da Brasa',
+    regDup.status === 409 && regBrasa.status === 409 && regKind.status === 400 && regShort.status === 400 && brasaAfter.hasOwnerPassword === true,
+    `dup=${regDup.status} brasa=${regBrasa.status} kind=${regKind.status} senhaCurta=${regShort.status} brasaComSenha=${brasaAfter.hasOwnerPassword}`);
+  const pizzaOwn = await j(A, `/api/owner/${pizzaId}/orders`, { headers: pizzaAuth });
+  const pizzaCross = await j(A, `/api/owner/${teste.id}/orders`, { headers: pizzaAuth });
+  const pizzaCrossMenu = await j(A, `/api/owner/${teste.id}/products`, { method: 'POST', headers: pizzaAuth, body: JSON.stringify({ categoryId: catTeste.id, name: 'Invasão', priceCents: 1 }) });
+  check('A dono novo isolado (só a loja dele)', pizzaOwn.status === 200 && pizzaCross.status === 403 && pizzaCrossMenu.status === 403,
+    `propria=${pizzaOwn.status} alheia=${pizzaCross.status} escritaAlheia=${pizzaCrossMenu.status}`);
+
+  // transições de status + avaliação (pedido novo na teste.01)
+  const order2 = await j(A, '/api/stores/teste-01/orders', {
+    method: 'POST',
+    body: JSON.stringify({ customerName: 'Cliente Avaliação', customerWhatsapp: '(11) 96666-0000', fulfillment: 'retirada', paymentMethod: 'dinheiro', items: [{ productId: burger.id, qty: 1 }] }),
+  });
+  const o2 = order2.data.order;
+  const jumpBad = await j(A, `/api/owner/${teste.id}/orders/${o2.id}/status`, { method: 'PATCH', headers: authH, body: JSON.stringify({ status: 'saiu_para_entrega' }) });
+  const reviewEarly = await j(A, `/api/stores/teste-01/reviews/${o2.trackingCode}`, { method: 'POST', body: JSON.stringify({ stars: 5 }) });
+  const step = async (s) => j(A, `/api/owner/${teste.id}/orders/${o2.id}/status`, { method: 'PATCH', headers: authH, body: JSON.stringify({ status: s }) });
+  const s1 = await step('confirmado'); const s2 = await step('preparando'); const s3 = await step('saiu_para_entrega'); const s4 = await step('entregue');
+  const afterTerminal = await step('preparando');
+  check('A transições recebida→preparo→saiu→entregue (pulo recusado)',
+    jumpBad.status === 409 && s1.status === 200 && s2.status === 200 && s3.status === 200 && s4.status === 200 && afterTerminal.status === 409,
+    `pulo=${jumpBad.status} cadeia=${s1.status}/${s2.status}/${s3.status}/${s4.status} posTerminal=${afterTerminal.status}`);
+  const reviewWrong = await j(A, '/api/stores/teste-01/reviews/XXXX-XXXX', { method: 'POST', body: JSON.stringify({ stars: 5 }) });
+  const reviewBadStars = await j(A, `/api/stores/teste-01/reviews/${o2.trackingCode}`, { method: 'POST', body: JSON.stringify({ stars: 6 }) });
+  const reviewOk = await j(A, `/api/stores/teste-01/reviews/${o2.trackingCode}`, { method: 'POST', body: JSON.stringify({ stars: 5, comment: 'Lanche ótimo!' }) });
+  const reviewAgain = await j(A, `/api/stores/teste-01/reviews/${o2.trackingCode}`, { method: 'POST', body: JSON.stringify({ stars: 1 }) });
+  const menuRated = await j(A, '/api/stores/teste-01/menu');
+  const ownerReviews = await j(A, `/api/owner/${teste.id}/reviews`, { headers: authH });
+  check('A avaliação só com código, após entrega, uma única vez',
+    reviewEarly.status === 409 && reviewWrong.status === 404 && reviewBadStars.status === 400 && reviewOk.status === 201 && reviewAgain.status === 409
+    && menuRated.data.store.rating.count >= 1 && menuRated.data.store.rating.average === 5
+    && ownerReviews.data.reviews.some((r) => r.orderId === o2.id && r.stars === 5),
+    `cedo=${reviewEarly.status} codigoErrado=${reviewWrong.status} estrelas=${reviewBadStars.status} ok=${reviewOk.status} repetida=${reviewAgain.status} media=${menuRated.data.store.rating.average}/${menuRated.data.store.rating.count}`);
+
+  // super-admin: sem token recusado, login, suspensão, redefinição de senha
+  const admNoToken = await j(A, '/api/admin/stores');
+  const admOwnerToken = await j(A, '/api/admin/stores', { headers: authH });
+  const admBadLogin = await j(A, '/api/admin/login', { method: 'POST', body: JSON.stringify({ token: 'token-errado' }) });
+  const admLogin = await j(A, '/api/admin/login', { method: 'POST', body: JSON.stringify({ token: 'admin-token-de-teste' }) });
+  const admH = { Authorization: `Bearer ${admLogin.data.token}` };
+  const admStores = await j(A, '/api/admin/stores', { headers: admH });
+  const admOverview = await j(A, '/api/admin/overview', { headers: admH });
+  const testeStats = admStores.data.stores?.find((s) => s.slug === 'teste-01');
+  check('A super-admin exige token da plataforma (dono não entra)',
+    admNoToken.status === 401 && admOwnerToken.status === 401 && admBadLogin.status === 401 && admLogin.status === 200
+    && admStores.status === 200 && testeStats.ordersCount >= 3 && testeStats.revenueCents >= 9380
+    && admOverview.data.storesTotal >= 4 && admOverview.data.revenueCents >= 9380,
+    `sem=${admNoToken.status} dono=${admOwnerToken.status} loginErrado=${admBadLogin.status} login=${admLogin.status} pedidosTeste=${testeStats?.ordersCount} fat=${testeStats?.revenueCents}`);
+  const suspend = await j(A, `/api/admin/stores/${pizzaId}/suspend`, { method: 'PATCH', headers: admH, body: JSON.stringify({ suspended: true, reason: 'teste de suspensão' }) });
+  const menuSuspended = await j(A, '/api/stores/pizza-do-bairro/menu');
+  const orderSuspended = await j(A, '/api/stores/pizza-do-bairro/orders', { method: 'POST', body: JSON.stringify({ customerName: 'X', customerWhatsapp: '(11) 90000-0000', items: [{ productId: 1, qty: 1 }] }) });
+  const pizzaLoginSuspended = await j(A, '/api/auth/login', { method: 'POST', body: JSON.stringify({ storeId: pizzaId, password: 'pizza12345' }) });
+  const pizzaSessionSuspended = await j(A, `/api/owner/${pizzaId}/orders`, { headers: pizzaAuth });
+  const publicListSuspended = await j(A, '/api/stores');
+  check('A loja suspensa bloqueada (cardápio, pedido e painel)',
+    suspend.status === 200 && menuSuspended.status === 403 && menuSuspended.data.code === 'store_suspended'
+    && orderSuspended.status === 403 && pizzaLoginSuspended.status === 403 && pizzaSessionSuspended.status === 401
+    && !publicListSuspended.data.stores.some((s) => s.slug === 'pizza-do-bairro'),
+    `menu=${menuSuspended.status} pedido=${orderSuspended.status} login=${pizzaLoginSuspended.status} sessaoAntiga=${pizzaSessionSuspended.status}`);
+  const reactivate = await j(A, `/api/admin/stores/${pizzaId}/suspend`, { method: 'PATCH', headers: admH, body: JSON.stringify({ suspended: false }) });
+  const menuBack = await j(A, '/api/stores/pizza-do-bairro/menu');
+  const reset = await j(A, `/api/admin/stores/${pizzaId}/reset-password`, { method: 'POST', headers: admH, body: JSON.stringify({ newPassword: 'nova-senha-123' }) });
+  const oldLogin = await j(A, '/api/auth/login', { method: 'POST', body: JSON.stringify({ storeId: pizzaId, password: 'pizza12345' }) });
+  const newLogin = await j(A, '/api/auth/login', { method: 'POST', body: JSON.stringify({ storeId: pizzaId, password: 'nova-senha-123' }) });
+  check('A reativar + redefinir senha pelo super-admin',
+    reactivate.status === 200 && menuBack.status === 200 && reset.status === 200 && oldLogin.status === 401 && newLogin.status === 200,
+    `reativar=${reactivate.status} menu=${menuBack.status} reset=${reset.status} antiga=${oldLogin.status} nova=${newLogin.status}`);
+
+  // --- Pix real (Asaas falso local, servidor C) ---
+  check('C health', await waitHealth(C));
+  const cfgC = await j(C, '/api/config');
+  check('C config gateway ativo pede CPF', cfgC.data.payments.asaasConfigured === true && cfgC.data.payments.pixRequiresCpf === true, JSON.stringify(cfgC.data.payments));
+  const menuC = await j(C, '/api/stores/teste-01/menu');
+  const burgerC = menuC.data.categories.flatMap((c) => c.products).find((p) => p.name === 'Burger de Teste');
+  const baseOrderC = {
+    customerName: 'Cliente Pix Teste', customerWhatsapp: '(11) 97777-0000', fulfillment: 'retirada',
+    paymentMethod: 'pix', items: [{ productId: burgerC.id, qty: 1 }],
+  };
+  const pixNoCpf = await j(C, '/api/stores/teste-01/orders', { method: 'POST', body: JSON.stringify(baseOrderC) });
+  const pixBadCpf = await j(C, '/api/stores/teste-01/orders', { method: 'POST', body: JSON.stringify({ ...baseOrderC, customerCpfCnpj: '111.111.111-11' }) });
+  check('C Pix sem CPF / CPF inválido recusado', pixNoCpf.status === 400 && pixNoCpf.data.code === 'cpf_required' && pixBadCpf.status === 400,
+    `semCpf=${pixNoCpf.status}/${pixNoCpf.data.code} invalido=${pixBadCpf.status}`);
+  const pixOrder = await j(C, '/api/stores/teste-01/orders', { method: 'POST', body: JSON.stringify({ ...baseOrderC, customerCpfCnpj: '111.444.777-35' }) });
+  const po = pixOrder.data.order || {};
+  check('C Pix cria customer+cobrança+QR', pixOrder.status === 201 && po.paymentStatus === 'aguardando_pagamento'
+    && po.pixPayload === '00020126MOCKPIX-pay_mock_1-copia-e-cola' && !!po.pixQrImage
+    && mockState.customers.length === 1 && mockState.customers[0].cpfCnpj === '11144477735' && mockState.customers[0].mobilePhone === '11977770000'
+    && mockState.payments.length === 1 && mockState.payments[0].customer === 'cus_mock_1' && mockState.payments[0].billingType === 'PIX'
+    && mockState.payments[0].externalReference === po.trackingCode && mockState.qrRequests.includes('pay_mock_1'),
+    `status=${pixOrder.status} payload=${po.pixPayload} customers=${mockState.customers.length} payments=${mockState.payments.length} qr=${mockState.qrRequests.join(',')}`);
+  const trackPix = await j(C, `/api/orders/track?code=${po.trackingCode}`);
+  check('C acompanhamento expõe QR e status', trackPix.status === 200 && trackPix.data.order.pixPayload === po.pixPayload && !!trackPix.data.order.pixQrImage && trackPix.data.order.paymentStatus === 'aguardando_pagamento',
+    `status=${trackPix.status} paymentStatus=${trackPix.data.order?.paymentStatus}`);
+  const pixOrder2 = await j(C, '/api/stores/teste-01/orders', { method: 'POST', body: JSON.stringify({ ...baseOrderC, customerCpfCnpj: '11144477735' }) });
+  check('C customer reutilizado no 2º pedido', pixOrder2.status === 201 && mockState.customers.length === 1 && mockState.payments.length === 2 && mockState.payments[1].customer === 'cus_mock_1',
+    `customers=${mockState.customers.length} payments=${mockState.payments.length}`);
+  const moneyOrder = await j(C, '/api/stores/teste-01/orders', { method: 'POST', body: JSON.stringify({ ...baseOrderC, paymentMethod: 'dinheiro' }) });
+  check('C dinheiro não exige CPF', moneyOrder.status === 201 && moneyOrder.data.order.paymentStatus === 'pagar_na_entrega', `status=${moneyOrder.status} paymentStatus=${moneyOrder.data.order?.paymentStatus}`);
+  const hookBody = (event, status, ref) => ({ event, payment: { id: 'pay_mock_1', status, externalReference: ref } });
+  const hookWrong = await j(C, '/api/payments/asaas/webhook', { method: 'POST', headers: { 'asaas-access-token': 'token-errado' }, body: JSON.stringify(hookBody('PAYMENT_RECEIVED', 'RECEIVED', po.trackingCode)) });
+  const trackAfterWrong = await j(C, `/api/orders/track?code=${po.trackingCode}`);
+  check('C webhook com token errado recusado', hookWrong.status === 401 && trackAfterWrong.data.order.paymentStatus === 'aguardando_pagamento',
+    `webhook=${hookWrong.status} paymentStatus=${trackAfterWrong.data.order?.paymentStatus}`);
+  const hookPaid = await j(C, '/api/payments/asaas/webhook', { method: 'POST', headers: { 'asaas-access-token': 'segredo-webhook' }, body: JSON.stringify(hookBody('PAYMENT_RECEIVED', 'RECEIVED', po.trackingCode)) });
+  const trackPaid = await j(C, `/api/orders/track?code=${po.trackingCode}`);
+  check('C webhook marca pago', hookPaid.status === 200 && trackPaid.data.order.paymentStatus === 'pago', `webhook=${hookPaid.status} paymentStatus=${trackPaid.data.order?.paymentStatus}`);
+  await j(C, '/api/payments/asaas/webhook', { method: 'POST', headers: { 'asaas-access-token': 'segredo-webhook' }, body: JSON.stringify(hookBody('PAYMENT_OVERDUE', 'OVERDUE', po.trackingCode)) });
+  const trackStillPaid = await j(C, `/api/orders/track?code=${po.trackingCode}`);
+  const code2 = pixOrder2.data.order.trackingCode;
+  await j(C, '/api/payments/asaas/webhook', { method: 'POST', headers: { 'asaas-access-token': 'segredo-webhook' }, body: JSON.stringify({ event: 'PAYMENT_OVERDUE', payment: { id: 'pay_mock_2', status: 'OVERDUE', externalReference: code2 } }) });
+  const trackOverdue = await j(C, `/api/orders/track?code=${code2}`);
+  const pixOrder3 = await j(C, '/api/stores/teste-01/orders', { method: 'POST', body: JSON.stringify({ ...baseOrderC, customerCpfCnpj: '11144477735' }) });
+  const code3 = pixOrder3.data.order.trackingCode;
+  await j(C, '/api/payments/asaas/webhook', { method: 'POST', headers: { 'asaas-access-token': 'segredo-webhook' }, body: JSON.stringify({ event: 'PAYMENT_DELETED', payment: { id: 'pay_mock_3', status: 'DELETED', externalReference: code3 } }) });
+  const trackDeleted = await j(C, `/api/orders/track?code=${code3}`);
+  check('C webhook vencido/cancelado (sem despagar)', trackStillPaid.data.order.paymentStatus === 'pago' && trackOverdue.data.order.paymentStatus === 'vencido' && trackDeleted.data.order.paymentStatus === 'pagamento_cancelado',
+    `pago=${trackStillPaid.data.order?.paymentStatus} vencido=${trackOverdue.data.order?.paymentStatus} cancelado=${trackDeleted.data.order?.paymentStatus}`);
+  const clientJsC = await (await fetch(`http://127.0.0.1:${C}/app.js`)).text();
+  const indexC = await (await fetch(`http://127.0.0.1:${C}/`)).text();
+  check('C tela do cliente tem QR, copia-e-cola e CPF', clientJsC.includes('pixPayload') && clientJsC.includes('Copiar código Pix') && clientJsC.includes('Aguardando pagamento') && indexC.includes('customerCpfCnpj') && !/painel/i.test(clientJsC),
+    'app.js com pixPayload/copiar/aguardando; index com campo CPF');
+
+  // --- WhatsApp Business (Meta falsa local, servidor D) ---
+  check('D health', await waitHealth(D));
+  const menuD = await j(D, '/api/stores/teste-01/menu');
+  const burgerD = menuD.data.categories.flatMap((c) => c.products).find((p) => p.name === 'Burger de Teste');
+  const orderD = await j(D, '/api/stores/teste-01/orders', {
+    method: 'POST',
+    body: JSON.stringify({ customerName: 'Cliente WhatsApp', customerWhatsapp: '(11) 97777-0000', fulfillment: 'entrega', address: 'Rua Whats, 50', paymentMethod: 'dinheiro', items: [{ productId: burgerD.id, qty: 1 }] }),
+  });
+  const od = orderD.data.order || {};
+  const toStoreMsgs = metaState.sent.filter((m) => m.to === '5511999990000');
+  const buttonsMsg = toStoreMsgs.find((m) => m.type === 'interactive');
+  const formMsg = toStoreMsgs.find((m) => m.type === 'text');
+  check('D pedido cai no WhatsApp da loja com botões de status',
+    orderD.status === 201 && orderD.data.whatsapp.storeChannel === 'whatsapp_api' && orderD.data.whatsapp.storeButtonsSent === true
+    && !!formMsg && formMsg.text.body.includes('Novo pedido') && formMsg.text.body.includes('Cliente WhatsApp')
+    && !!buttonsMsg && buttonsMsg.interactive.action.buttons.map((b) => b.reply.title).join('|') === 'Confirmar recebido|Em preparação|Saiu para entrega'
+    && buttonsMsg.interactive.action.buttons[0].reply.id === `order:${od.id}:confirmado`,
+    `status=${orderD.status} canal=${orderD.data.whatsapp?.storeChannel} botoes=${buttonsMsg?.interactive?.action?.buttons?.length}`);
+  const custTemplate = metaState.sent.find((m) => m.to === '5511977770000' && m.type === 'template');
+  check('D cliente avisado pelo modelo pedido_recebido',
+    !!custTemplate && custTemplate.template.name === 'pedido_recebido'
+    && custTemplate.template.components[0].parameters.map((p) => p.text).join('|') === `Cliente WhatsApp|#${od.id}|teste.01`,
+    `template=${custTemplate?.template?.name}`);
+  const verifyOk = await fetch(`http://127.0.0.1:${D}/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=verify-teste&hub.challenge=abc123`);
+  const verifyBad = await fetch(`http://127.0.0.1:${D}/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=errado&hub.challenge=abc123`);
+  check('D verificação do webhook da Meta', verifyOk.status === 200 && (await verifyOk.text()) === 'abc123' && verifyBad.status === 403,
+    `ok=${verifyOk.status} errado=${verifyBad.status}`);
+  const buttonPayload = (from, status) => ({
+    object: 'whatsapp_business_account',
+    entry: [{ changes: [{ value: { messages: [{ from, type: 'interactive', interactive: { type: 'button_reply', button_reply: { id: `order:${od.id}:${status}`, title: 'x' } } }] } }] }],
+  });
+  const hookPrep = await j(D, '/api/whatsapp/webhook', { method: 'POST', body: JSON.stringify(buttonPayload('5511999990000', 'preparando')) });
+  const trackPrep = await j(D, `/api/orders/track?code=${od.trackingCode}`);
+  const prepTemplate = metaState.sent.filter((m) => m.to === '5511977770000' && m.type === 'template').at(-1);
+  check('D botão da loja avança status e avisa cliente (modelo preparo)',
+    hookPrep.status === 200 && hookPrep.data.applied.length === 1 && trackPrep.data.order.status === 'preparando'
+    && prepTemplate?.template?.name === 'pedido_em_preparo',
+    `hook=${hookPrep.status} aplicados=${hookPrep.data.applied?.length} status=${trackPrep.data.order?.status} template=${prepTemplate?.template?.name}`);
+  const hookWrongFrom = await j(D, '/api/whatsapp/webhook', { method: 'POST', body: JSON.stringify(buttonPayload('5511900000000', 'saiu_para_entrega')) });
+  const trackStillPrep = await j(D, `/api/orders/track?code=${od.trackingCode}`);
+  check('D botão de número estranho ignorado', hookWrongFrom.data.applied.length === 0 && trackStillPrep.data.order.status === 'preparando',
+    `aplicados=${hookWrongFrom.data.applied?.length} status=${trackStillPrep.data.order?.status}`);
+  const loginD = await j(D, '/api/auth/login', { method: 'POST', body: JSON.stringify({ slug: 'teste-01', password: 'teste00' }) });
+  const authD = { Authorization: `Bearer ${loginD.data.token}` };
+  const testeDId = loginD.data.store.id;
+  await j(D, `/api/owner/${testeDId}/orders/${od.id}/status`, { method: 'PATCH', headers: authD, body: JSON.stringify({ status: 'saiu_para_entrega' }) });
+  await j(D, `/api/owner/${testeDId}/orders/${od.id}/status`, { method: 'PATCH', headers: authD, body: JSON.stringify({ status: 'entregue' }) });
+  const saiuTemplate = metaState.sent.filter((m) => m.type === 'template').find((m) => m.template.name === 'pedido_saiu_entrega');
+  const entregueTemplate = metaState.sent.filter((m) => m.type === 'template').find((m) => m.template.name === 'pedido_entregue');
+  const rateMsg = metaState.sent.find((m) => m.type === 'text' && m.text.body.includes(`/loja/teste-01/avaliar/${od.trackingCode}`));
+  check('D saiu/entregue pelos modelos + pedido de avaliação',
+    !!saiuTemplate && !!entregueTemplate && !!rateMsg && rateMsg.text.body.includes('Avalie a loja'),
+    `saiu=${!!saiuTemplate} entregue=${!!entregueTemplate} avaliacao=${!!rateMsg}`);
+  const reviewD = await j(D, `/api/stores/teste-01/reviews/${od.trackingCode}`, { method: 'POST', body: JSON.stringify({ stars: 4, comment: 'Muito bom' }) });
+  const menuD2 = await j(D, '/api/stores/teste-01/menu');
+  check('D avaliação pelo link do WhatsApp reflete no cardápio',
+    reviewD.status === 201 && menuD2.data.store.rating.average === 4 && menuD2.data.store.rating.count === 1,
+    `review=${reviewD.status} media=${menuD2.data.store.rating.average}/${menuD2.data.store.rating.count}`);
+
   // --- modo subdomínios (depois do domínio) ---
   const cHome = await hostGet(B, 'cardapio.example.com', '/');
   const cPainel = await hostGet(B, 'cardapio.example.com', '/painel');
-  check('B cardapio.* só cliente', cHome.status === 200 && cPainel.status === 404, `home=${cHome.status} /painel=${cPainel.status}`);
+  const cAdmin = await hostGet(B, 'cardapio.example.com', '/admin');
+  check('B cardapio.* só cliente', cHome.status === 200 && cPainel.status === 404 && cAdmin.status === 404, `home=${cHome.status} /painel=${cPainel.status} /admin=${cAdmin.status}`);
+  const aHome = await hostGet(B, 'admin.example.com', '/');
+  const pAdmin = await hostGet(B, 'painel.example.com', '/admin');
+  check('B admin.* só super-admin + noindex', aHome.status === 200 && aHome.body.includes('Administração da plataforma') && (aHome.headers['x-robots-tag'] || '').includes('noindex') && pAdmin.status === 404,
+    `admin=${aHome.status} painel/admin=${pAdmin.status}`);
   const pHome = await hostGet(B, 'painel.example.com', '/');
   const pRobots = await hostGet(B, 'painel.example.com', '/robots.txt');
   check('B painel.* só dono + noindex', pHome.status === 200 && pHome.body.includes('Painel do dono') && (pHome.headers['x-robots-tag'] || '').includes('noindex') && pRobots.body.includes('Disallow: /'),
@@ -161,7 +471,7 @@ try {
   const apiHome = await hostGet(B, 'api.example.com', '/');
   check('B api.* só API', apiHome.status === 200 && apiHome.body.includes('cardapio-digital api'), `status=${apiHome.status}`);
 } finally {
-  serverA.kill(); serverB.kill();
+  serverA.kill(); serverB.kill(); serverC.kill(); serverD.kill(); mockAsaas.close(); mockMeta.close();
 }
 
 console.log(`\nResultado: ${passed} passaram, ${failed} falharam.`);

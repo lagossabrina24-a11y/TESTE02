@@ -39,6 +39,14 @@ services:
         generateValue: true
       - key: PLATFORM_ADMIN_TOKEN
         generateValue: true
+      # Modelo de 3 links: o /admin usa o PLATFORM_ADMIN_TOKEN acima.
+      # WhatsApp Business e Asaas ficam desligados no teste até as contas
+      # existirem (sem as chaves, o app usa wa.me manual e Pix stub).
+      # Para ligar depois, defina no painel do host (sem valores aqui):
+      #   WHATSAPP_API_TOKEN, WHATSAPP_PHONE_NUMBER_ID,
+      #   WHATSAPP_WEBHOOK_VERIFY_TOKEN, WHATSAPP_APP_SECRET,
+      #   WHATSAPP_TOKEN_<SLUG> / WHATSAPP_PHONE_NUMBER_ID_<SLUG> (por loja),
+      #   ASAAS_API_KEY, ASAAS_SANDBOX, ASAAS_WEBHOOK_TOKEN, PUBLIC_BASE_URL
 
 databases:
   - name: cardapio-db

@@ -156,6 +156,55 @@ function migrate(db) {
       detail TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS uploads (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      establishment_id INTEGER NOT NULL REFERENCES establishments(id) ON DELETE CASCADE,
+      mime TEXT NOT NULL,
+      data BLOB NOT NULL,
+      byte_size INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_uploads_est ON uploads(establishment_id, id DESC);
+    CREATE TABLE IF NOT EXISTS asaas_customers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      establishment_id INTEGER NOT NULL REFERENCES establishments(id) ON DELETE CASCADE,
+      cpf_hash TEXT NOT NULL,
+      asaas_customer_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE(establishment_id, cpf_hash)
+    );
+  `);
+  // Migração compatível: colunas do Pix real em bancos já existentes.
+  const orderCols = new Set(db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name));
+  const addCol = (name, ddl) => { if (!orderCols.has(name)) db.exec(`ALTER TABLE orders ADD COLUMN ${ddl}`); };
+  addCol('pix_payload', "pix_payload TEXT NOT NULL DEFAULT ''");
+  addCol('pix_qr_image', "pix_qr_image TEXT NOT NULL DEFAULT ''");
+  addCol('pix_expires_at', "pix_expires_at TEXT NOT NULL DEFAULT ''");
+  addCol('asaas_customer_id', "asaas_customer_id TEXT NOT NULL DEFAULT ''");
+
+  // Modelo de 3 links (09/12/2026): suspensão de loja pelo super-admin,
+  // destinatário das mensagens de WhatsApp (cliente ou loja), avaliações
+  // pós-entrega e sessões do super-admin da plataforma.
+  const estCols = new Set(db.prepare('PRAGMA table_info(establishments)').all().map((c) => c.name));
+  if (!estCols.has('suspended')) db.exec("ALTER TABLE establishments ADD COLUMN suspended INTEGER NOT NULL DEFAULT 0");
+  if (!estCols.has('suspended_reason')) db.exec("ALTER TABLE establishments ADD COLUMN suspended_reason TEXT NOT NULL DEFAULT ''");
+  const notifCols = new Set(db.prepare('PRAGMA table_info(notifications)').all().map((c) => c.name));
+  if (!notifCols.has('recipient')) db.exec("ALTER TABLE notifications ADD COLUMN recipient TEXT NOT NULL DEFAULT 'cliente'");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+      establishment_id INTEGER NOT NULL REFERENCES establishments(id) ON DELETE CASCADE,
+      stars INTEGER NOT NULL,
+      comment TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_reviews_est ON reviews(establishment_id, id DESC);
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      token_hash TEXT PRIMARY KEY,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
 }
 

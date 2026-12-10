@@ -122,6 +122,32 @@ que faltam executar com a conta dela.
 **os dados de teste resetam a cada reinício** (o seed reaplica as lojas e o
 pedido de teste). É um ambiente de demonstração, não de venda.
 
+### Northflank (tentado em 08/12/2026 — também exigiu cartão)
+
+O Render exigiu cartão de verificação mesmo no plano Free; a Sabrina
+escolheu publicar sem cartão no **Northflank Sandbox**, mas ao criar o
+serviço ele também exigiu cartão de verificação (conta criada, serviço
+não criado, nada cobrado). A rota sem cartão seguinte é o **Railway
+Free** (documentação oficial: US$ 5/mês de uso sem cartão; deploy pelo
+`railway.json`/`Dockerfile` deste repositório, variáveis iguais às
+abaixo, domínio público `*.up.railway.app` gerado no painel). O roteiro
+Northflank fica registrado como referência:
+
+1. Conta gratuita no Northflank com o GitHub; projeto + serviço de deploy
+   a partir de `lagossabrina24-a11y/TESTE02`, branch `main`, build pelo
+   Dockerfile, porta pública **3000**, health check `GET /api/health`.
+2. Variáveis: `SERVICE_MODE=single`, `PUBLIC_TEST=true`, `PORT=3000`,
+   `DB_PATH=/tmp/cardapio.db`, `TZ_NAME=America/Sao_Paulo`,
+   `COOKIE_SECURE=true`; `SETUP_TOKEN` como variável comum (a Sabrina lê
+   no painel para o primeiro acesso da Brasa) e `PLATFORM_ADMIN_TOKEN`
+   como variável secreta — valores gerados no painel, fora do código.
+3. URL pública: a gerada pelo Northflank para o serviço (registrar aqui
+   após o deploy). Cliente em `/loja/teste-01` e `/loja/brasa-burger`;
+   painel em `/painel/` com `teste.01` / `teste00`.
+4. Limites do gratuito: banco SQLite em `/tmp` (dados de teste resetam a
+   cada reinício do serviço; o seed reaplica lojas e pedido de teste).
+   Conferir no painel se o Sandbox mantém o serviço sempre ligado.
+
 ### Pago sempre ligado (para vender)
 
 - Serviço web **Starter** (US$ 7/mês, sempre ligado) + **disco persistente**
@@ -219,12 +245,14 @@ lista de mercado; `cardapio.*` não serve o painel (404) e `painel.*` é
 - **3D realista completo:** aqui a prévia do produto é em **camadas**
   (ovo/bacon/queijo empilham conforme a quantidade) sob a foto real. O 3D
   com texturas realistas da versão Muse não foi portado.
-- **Fotos:** reaproveitadas as fotos reais do projeto; refrigerante e
-  brownie usam placeholders rotulados ("substituir pela foto real").
-  Upload de fotos pelo painel ainda não existe. As fotos `.jpg` ficam em
-  `public/cliente/assets/` no projeto local e viajam embutidas em base64
-  em `src/assets-data.js` para o repositório de teste (que só recebe
-  texto); trocar uma foto = substituir o `.jpg` e regenerar esse arquivo.
+- **Fotos:** reaproveitadas as fotos reais do projeto; em 08/12/2026 os
+  placeholders de refrigerante e brownie foram substituídos por fotos
+  realistas (`refrigerante.jpg`, `brownie.jpg`) — nenhum produto das duas
+  lojas resta sem foto. Upload de fotos pelo painel ainda não existe. As
+  fotos `.jpg` ficam em `public/cliente/assets/` no projeto local e
+  viajam embutidas em base64 em `src/assets-data.js` para o repositório
+  de teste (que só recebe texto); trocar uma foto = substituir o `.jpg`
+  e regenerar esse arquivo.
 - **Brasa Burger:** só o cardápio público foi exportado (estoque, lista e
   pedidos dela exigem a senha da Sabrina, que não foi usada). A senha dela
   no externo é definida no primeiro acesso com `SETUP_TOKEN`.
