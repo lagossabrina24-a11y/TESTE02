@@ -1,0 +1,44 @@
+# Cardápio Digital — Cloudflare Workers + D1 (plano gratuito, sem cartão)
+# Publicação: ver workspace/proactivity/cloudflare-2026-12-09/publicar-no-cloudflare.md
+name = "cardapio-digital"
+main = "src/worker.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+# Arquivos estáticos (frontends separados por pasta: cliente / painel / admin).
+# Requisições a arquivos estáticos são gratuitas e não contam no limite de
+# requisições do Worker. As rotas abaixo passam pelo Worker para aplicar a
+# separação de áreas, cabeçalhos de segurança e o fallback de SPA.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "none"
+html_handling = "none"
+run_worker_first = ["/api/*", "/loja/*", "/painel", "/painel/*", "/admin", "/admin/*", "/"]
+
+# Banco D1 (SQLite gerenciado). Crie o banco e cole o ID aqui:
+#   npx wrangler d1 create cardapio-digital
+[[d1_databases]]
+binding = "DB"
+database_name = "cardapio-digital"
+database_id = "SUBSTITUA_PELO_ID_DO_BANCO_D1"
+migrations_dir = "migrations"
+
+# Variáveis NÃO secretas. Segredos (SETUP_TOKEN, PLATFORM_ADMIN_TOKEN,
+# ASAAS_API_KEY etc.) vão em "Settings > Variables and Secrets" do painel
+# da Cloudflare ou via `wrangler secret put` — nunca neste arquivo.
+[vars]
+PUBLIC_TEST = "true"
+SERVICE_MODE = "single"
+TZ_NAME = "America/Sao_Paulo"
+SESSION_TTL_HOURS = "12"
+ADMIN_SESSION_TTL_HOURS = "12"
+LOGIN_MAX_FAILED = "5"
+LOGIN_WINDOW_MINUTES = "15"
+# Iterações do PBKDF2 das senhas. 20000 cabe no limite de CPU do plano
+# gratuito (10 ms/requisição). No plano pago, suba para 600000.
+PBKDF2_ITERATIONS = "20000"
+ASAAS_SANDBOX = "true"
+
+[observability]
+enabled = true

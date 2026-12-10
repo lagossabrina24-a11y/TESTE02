@@ -1,0 +1,139 @@
+# Cardápio Digital — Cloudflare Workers + D1
+
+Porte da versão externa (Node) para **Cloudflare Workers + D1**, plano
+gratuito e **sem cartão**. Mesmo comportamento da versão Node: modelo de
+3 links (cliente, painel do dono, controle da plataforma), pedido com
+formulário completo para o WhatsApp da loja, Pix real via Asaas (quando
+configurado), avaliação pós-entrega, upload de fotos pelo painel e 3D
+do lanche com adicionais empilhando em tempo real.
+
+A versão Node continua em `../cardapio-digital-externo/` e não foi alterada.
+
+## Como publicar
+
+Roteiro completo, pensado para fazer pelo painel (sem comandos):
+`workspace/proactivity/cloudflare-2026-12-09/publicar-no-cloudflare.md`
+
+Resumo técnico:
+
+1. Criar a conta Cloudflare (sem cartão; o plano Workers Free é o padrão).
+2. Criar o banco D1 `cardapio-digital` e colar o ID em `wrangler.toml`
+   (`database_id`).
+3. Conectar o repositório GitHub no Workers Builds:
+   - **Root directory:** esta pasta (`cardapio-digital-cloudflare`)
+   - **Build command:** `npm run build`
+   - **Deploy command:** `npx wrangler deploy`
+4. Definir os segredos (Settings → Variables and Secrets):
+   `SETUP_TOKEN` e `PLATFORM_ADMIN_TOKEN` (obrigatórios para o primeiro
+   acesso e para o `/admin`).
+5. Abrir o endereço `*.workers.dev`: na primeira chamada à API o Worker
+   cria as tabelas e as lojas de exemplo sozinho (Brasa Burger e
+   teste.01, sem senha — defina as senhas no primeiro acesso com o
+   `SETUP_TOKEN`).
+
+Com domínio próprio depois: defina `SERVICE_MODE=auto` e
+`BASE_DOMAIN=seudominio.com.br` nas variáveis e crie as rotas/domínios
+personalizados `cardapio.`, `painel.`, `admin.` e `api.` apontando para
+este Worker. A separação por host já está no código (host de cliente
+responde 404 para `/painel` e `/admin`).
+
+## Arquitetura
+
+- `src/worker.js` — entrada: separação por host/rotas, cabeçalhos de
+  segurança, arquivos estáticos via Workers Assets.
+- `src/api.js` — todas as rotas da API com validação no servidor (preço
+  sempre recalculado, isolamento entre lojas, lockout de login).
+- `src/db.js` — D1 com prepared statements; consultas com JOINs e
+  `batch()` para respeitar o limite de 50 consultas por invocação.
+- `src/auth.js` — senhas com PBKDF2-SHA256 (WebCrypto), sessões com hash
+  no banco, bloqueio por tentativas.
+- `src/payments.js` — Asaas Pix (stub honesto sem chave).
+- `src/whatsapp.js` — formulário do pedido, botões de status e modelos
+  da Meta (wa.me manual sem credenciais).
+- `src/seed.js` + `src/schema.js` — bootstrap: cria tabelas e lojas de
+  exemplo na primeira abertura.
+- `public/cliente|painel|admin` — frontends separados por pasta. Os
+  arquivos do cliente não contêm nenhuma referência a painel/admin.
+- `migrations/` — schema + seed para quem prefere aplicar pelo wrangler
+  (`npm run db:migrate:remote`).
+- `scripts/build-assets.mjs` — extrai as fotos de `assets-data.js`
+  (texto base64; o repositório não carrega binários) e copia o
+  `three.module.min.js` do pacote npm `three`.
+
+## Variáveis e segredos
+
+Não secretas (já em `wrangler.toml`): `PUBLIC_TEST`, `SERVICE_MODE`,
+`TZ_NAME`, `SESSION_TTL_HOURS`, `ADMIN_SESSION_TTL_HOURS`,
+`LOGIN_MAX_FAILED`, `LOGIN_WINDOW_MINUTES`, `PBKDF2_ITERATIONS`,
+`ASAAS_SANDBOX`. Com domínio: `BASE_DOMAIN`, `PUBLIC_BASE_URL`.
+
+Segredos (painel da Cloudflare ou `wrangler secret put`; nunca no Git):
+
+| Segredo | Para quê |
+|---|---|
+| `SETUP_TOKEN` | Definir a primeira senha de lojas sem senha (Brasa, teste.01) |
+| `PLATFORM_ADMIN_TOKEN` | Entrar no `/admin` (controle da plataforma) |
+| `PASSWORD_PEPPER` | Opcional: mistura extra nas senhas |
+| `ASAAS_API_KEY` | Liga o Pix real (sandbox primeiro) |
+| `ASAAS_WEBHOOK_TOKEN` | Valida o webhook do Asaas |
+| `ASAAS_BASE_URL` | Opcional: sobrescreve a API do Asaas (testes) |
+| `WHATSAPP_API_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp Business (piloto com um número) |
+| `WHATSAPP_TOKEN_<SLUG>` / `WHATSAPP_PHONE_NUMBER_ID_<SLUG>` | WhatsApp Business por loja (Tech Provider) |
+| `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | Verificação do webhook da Meta |
+| `WHATSAPP_APP_SECRET` | Assinatura do webhook da Meta |
+| `WHATSAPP_API_BASE_URL` | Opcional: sobrescreve a Graph API (testes) |
+
+## Limites do plano gratuito que importam aqui
+
+Fontes oficiais conferidas em 09/12/2026 (links no roteiro de publicação):
+
+- **Workers Free:** 100.000 requisições/dia (arquivos estáticos são
+  gratuitos e não contam), **10 ms de CPU por requisição** (com
+  flexibilidade para estouros raros), 50 subrequisições, script de até
+  64 MiB (este Worker tem ~101 KiB; fotos e 3D vão como arquivos
+  estáticos, não dentro do script).
+- **D1 Free:** 5 milhões de linhas lidas/dia, 100 mil escritas/dia,
+  5 GB no total (500 MB por banco), 50 consultas por invocação,
+  **linha/BLOB de no máximo 2 MB** — por isso cada foto do dono é
+  limitada a 1,5 MB (o painel reduz para 1200 px antes).
+- **Workers Assets:** 20.000 arquivos por versão, 25 MiB por arquivo.
+- **Workers Builds:** 3.000 minutos de build/mês, 1 build por vez.
+- **Cartão:** nenhum passo (conta, Workers, D1, Builds, workers.dev)
+  exige cartão no plano gratuito.
+
+Consequência prática do limite de CPU: as senhas usam PBKDF2 com
+20.000 iterações (~5 ms), em vez das 600 mil recomendadas para
+servidores comuns, compensado pelo bloqueio de tentativas. No plano
+pago (US$ 5/mês, CPU de 30 s), suba `PBKDF2_ITERATIONS` para 600000 —
+senhas novas já nascem com o valor novo.
+
+Diferença para a versão Node: a loja teste.01 nasce **sem senha**
+(o hash scrypt antigo não roda no Workers gratuito). A Sabrina define
+a senha dela no primeiro acesso com o `SETUP_TOKEN`, igual à Brasa —
+ou redefine pelo `/admin`.
+
+## Testes
+
+`npm test` sobe o Worker localmente (`wrangler dev --local`, D1 local),
+um Asaas falso e uma Meta falsa, e roda 65 verificações: preço
+recalculado mesmo com adulteração, Pix com QR e webhook, botões de
+status do WhatsApp, lockout, isolamento entre lojas, cadastro de loja,
+super-admin (suspender/reativar/redefinir senha), avaliação por código,
+upload de foto, separação das superfícies, modo por subdomínios e o
+bootstrap completo a partir de um banco zerado.
+
+O que os testes locais **não** provam: o limite real de CPU de 10 ms
+em produção (o ambiente local não o aplica), o comportamento visual
+no celular e as integrações reais com Asaas/Meta (exigem as contas).
+
+## Desenvolvimento local
+
+```bash
+npm install
+npm run build        # extrai fotos + copia o three.js + gera seed/schema
+npm run dev          # wrangler dev em http://127.0.0.1:8799
+npm test             # suíte completa
+```
+
+Para testar com segredos locais, crie um `.dev.vars` (fora do Git) com
+`SETUP_TOKEN` e `PLATFORM_ADMIN_TOKEN` de teste.

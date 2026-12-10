@@ -1,0 +1,617 @@
+'use strict';
+/* Cardápio do cliente: lojas, cardápio com 3D, carrinho, checkout com
+   pagamento, acompanhamento por código e avaliação pós-entrega. */
+
+const app = document.getElementById('app');
+const footer = document.getElementById('footer');
+const sheetBackdrop = document.getElementById('sheetBackdrop');
+const sheetContent = document.getElementById('sheetContent');
+
+const state = {
+  config: null,
+  store: null,
+  menu: null,
+  cart: [], // {product, qty, addons:[{addon, qty}], note}
+  search: '',
+  burgerView: null,
+  trackTimer: null,
+};
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function money(cents) {
+  return (Number(cents || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+function imageUrl(image) {
+  if (!image) return '/cliente/assets/placeholder-drink.svg';
+  const m = /^upload:(\d+)$/.exec(image);
+  if (m) return `/api/uploads/${m[1]}`;
+  return `/cliente/assets/${image}`;
+}
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    method: opts.method || 'GET',
+    headers: { 'Content-Type': 'application/json' },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Algo deu errado. Tente de novo.');
+  return data;
+}
+function openSheet(html) {
+  sheetContent.innerHTML = html;
+  sheetBackdrop.hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+function closeSheet() {
+  sheetBackdrop.hidden = true;
+  document.body.style.overflow = '';
+  if (state.burgerView) { state.burgerView.dispose(); state.burgerView = null; }
+  if (state.trackTimer) { clearInterval(state.trackTimer); state.trackTimer = null; }
+}
+document.getElementById('sheetClose').addEventListener('click', closeSheet);
+sheetBackdrop.addEventListener('click', (e) => { if (e.target === sheetBackdrop) closeSheet(); });
+document.getElementById('trackOpen').addEventListener('click', () => openTrackForm());
+
+/* ---------- roteamento ---------- */
+function route() {
+  const parts = location.pathname.split('/').filter(Boolean);
+  if (parts[0] === 'loja' && parts[1] && parts[2] === 'avaliar' && parts[3]) {
+    return renderReview(parts[1], parts[3]);
+  }
+  if (parts[0] === 'loja' && parts[1]) return renderMenu(parts[1]);
+  return renderStoreList();
+}
+
+/* ---------- lista de lojas ---------- */
+async function renderStoreList() {
+  footer.textContent = 'Cardápio Digital';
+  app.innerHTML = '<div class="loading">Carregando lojas…</div>';
+  try {
+    const { stores } = await api('/api/stores');
+    if (!stores.length) {
+      app.innerHTML = '<div class="glass">Nenhuma loja disponível no momento.</div>';
+      return;
+    }
+    app.innerHTML = `
+      <div class="glass">
+        <h1 style="margin:0 0 6px">Peça direto com a loja</h1>
+        <p style="margin:0;color:var(--ink-dim)">Sem comissão de aplicativo: o pedido vai direto para o WhatsApp do estabelecimento.</p>
+      </div>
+      <div class="store-list">
+        ${stores.map((s) => `
+          <a class="store-card" href="/loja/${esc(s.slug)}">
+            <h3>${esc(s.name)}</h3>
+            <p>${esc(s.tagline || '')}</p>
+            <div class="meta-row" style="margin-top:10px">
+              <span class="chip ${s.isOpen ? 'open' : 'closed'}">${s.isOpen ? 'Aberta agora' : 'Fechada'}</span>
+              <span class="chip">Entrega ${money(s.deliveryFeeCents)}</span>
+              <span class="chip">${s.etaMin}–${s.etaMax} min</span>
+              ${s.rating.count ? `<span class="chip">★ ${s.rating.average.toFixed(1)} (${s.rating.count})</span>` : ''}
+            </div>
+          </a>`).join('')}
+      </div>`;
+  } catch (err) {
+    app.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+  }
+}
+
+/* ---------- cardápio ---------- */
+async function renderMenu(slug) {
+  app.innerHTML = '<div class="loading">Carregando cardápio…</div>';
+  state.cart = loadCart(slug);
+  try {
+    const menu = await api(`/api/stores/${encodeURIComponent(slug)}/menu`);
+    state.menu = menu;
+    state.store = menu.store;
+    footer.textContent = `${menu.store.name} · cardápio digital`;
+    drawMenu();
+  } catch (err) {
+    app.innerHTML = `<div class="glass"><h1 style="margin-top:0">Cardápio indisponível</h1><p>${esc(err.message)}</p><p><a href="/" style="color:var(--accent-2)">Ver outras lojas</a></p></div>`;
+  }
+}
+
+function loadCart(slug) {
+  try { return JSON.parse(localStorage.getItem(`cart:${slug}`) || '[]'); } catch { return []; }
+}
+function saveCart() {
+  if (state.store) localStorage.setItem(`cart:${state.store.slug}`, JSON.stringify(state.cart));
+}
+
+function drawMenu() {
+  const s = state.store;
+  const q = state.search.trim().toLowerCase();
+  const cats = state.menu.categories.map((cat) => ({
+    ...cat,
+    products: cat.products.filter((p) => !q || p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q)),
+  })).filter((cat) => cat.products.length);
+
+  app.innerHTML = `
+    <section class="glass store-head">
+      <h1>${esc(s.name)}</h1>
+      <p class="tagline">${esc(s.tagline || '')}</p>
+      <div class="meta-row">
+        <span class="chip ${s.isOpen ? 'open' : 'closed'}">${s.isOpen ? 'Aberta agora' : 'Fechada no momento'}</span>
+        <span class="chip">Entrega ${money(s.deliveryFeeCents)}${s.freeAboveCents ? ` · grátis acima de ${money(s.freeAboveCents)}` : ''}</span>
+        <span class="chip">${s.etaMin}–${s.etaMax} min</span>
+        ${s.rating.count ? `<span class="chip">★ ${s.rating.average.toFixed(1)} (${s.rating.count} avaliações)</span>` : ''}
+      </div>
+      ${s.address ? `<p style="margin:10px 0 0;color:var(--ink-dim);font-size:14px">${esc(s.address)}</p>` : ''}
+    </section>
+    <input class="search" id="search" type="search" placeholder="Buscar no cardápio…" value="${esc(state.search)}">
+    ${cats.length ? cats.map((cat) => `
+      <h2 class="cat-title">${esc(cat.name)}</h2>
+      <div class="product-grid">
+        ${cat.products.map((p) => `
+          <button class="product-card ${p.available ? '' : 'unavailable'}" type="button" data-product="${p.id}" ${p.available ? '' : 'disabled'}>
+            <img src="${esc(imageUrl(p.image))}" alt="${esc(p.name)}" loading="lazy">
+            <span class="info">
+              <h3>${esc(p.name)}</h3>
+              <p>${esc(p.description)}</p>
+              <div class="price">${money(p.priceCents)}${p.available ? '' : ' · indisponível'}</div>
+            </span>
+          </button>`).join('')}
+      </div>`).join('') : '<div class="glass">Nenhum item encontrado.</div>'}
+    <button class="cart-bar" id="cartBar" type="button" hidden></button>`;
+
+  const search = document.getElementById('search');
+  search.addEventListener('input', () => {
+    state.search = search.value;
+    drawMenu();
+    const el = document.getElementById('search');
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  });
+  app.querySelectorAll('[data-product]').forEach((btn) => {
+    btn.addEventListener('click', () => openProduct(Number(btn.dataset.product)));
+  });
+  updateCartBar();
+}
+
+function findProduct(id) {
+  for (const cat of state.menu.categories) {
+    const p = cat.products.find((x) => x.id === id);
+    if (p) return p;
+  }
+  return null;
+}
+function cartCount() { return state.cart.reduce((s, i) => s + i.qty, 0); }
+function cartSubtotal() {
+  return state.cart.reduce((s, i) => s + (i.product.priceCents + i.addons.reduce((a, x) => a + x.addon.priceCents * x.qty, 0)) * i.qty, 0);
+}
+function deliveryFee() {
+  const s = state.store;
+  const sub = cartSubtotal();
+  return s.freeAboveCents > 0 && sub >= s.freeAboveCents ? 0 : s.deliveryFeeCents;
+}
+function updateCartBar() {
+  const bar = document.getElementById('cartBar');
+  if (!bar) return;
+  const count = cartCount();
+  if (!count) { bar.hidden = true; return; }
+  bar.hidden = false;
+  bar.innerHTML = `<span>Ver pedido (${count} ${count === 1 ? 'item' : 'itens'})</span><span>${money(cartSubtotal() + deliveryFee())}</span>`;
+  bar.onclick = openCheckout;
+}
+
+/* ---------- produto + 3D ---------- */
+function layersFromAddons(product, chosen) {
+  const layers = { egg: 0, bacon: 0, cheese: 0, lettuce: true, tomato: true, onion: false };
+  const byId = new Map(product.addons.map((a) => [a.id, a]));
+  for (const [addonId, qty] of Object.entries(chosen)) {
+    const addon = byId.get(Number(addonId));
+    if (!addon || !qty) continue;
+    const name = addon.name.toLowerCase();
+    if (name.includes('ovo')) layers.egg += qty;
+    else if (name.includes('bacon')) layers.bacon += qty;
+    else if (name.includes('queijo') || name.includes('cheddar')) layers.cheese += qty;
+    else if (name.includes('cebola')) layers.onion = true;
+    else if (name.includes('alface')) layers.lettuce = true;
+    else if (name.includes('tomate')) layers.tomato = true;
+  }
+  return layers;
+}
+
+function openProduct(productId) {
+  const product = findProduct(productId);
+  if (!product) return;
+  const chosen = {};
+  let qty = 1;
+  const isBurger = product.modelKind === 'burger';
+
+  openSheet(`
+    <h2>${esc(product.name)}</h2>
+    <p class="desc">${esc(product.description)}</p>
+    <img class="product-photo" src="${esc(imageUrl(product.image))}" alt="${esc(product.name)}">
+    ${isBurger ? '<div class="viewer3d" id="viewer3d"><div class="hint">Arraste para girar · os adicionais aparecem no lanche</div></div>' : ''}
+    <div id="addonList">
+      ${product.addons.map((a) => `
+        <div class="addon-row">
+          <div>
+            <div class="name">${esc(a.name)}</div>
+            <div class="sub">${a.priceCents ? `+ ${money(a.priceCents)}` : 'Grátis'}${a.maxQty > 1 ? ` · até ${a.maxQty}` : ''}</div>
+          </div>
+          <div class="stepper">
+            <button type="button" data-dec="${a.id}" aria-label="Diminuir">−</button>
+            <span class="qty" id="qty-${a.id}">0</span>
+            <button type="button" data-inc="${a.id}" aria-label="Aumentar">+</button>
+          </div>
+        </div>`).join('')}
+    </div>
+    <div class="field" style="margin-top:14px">
+      <label for="itemNote">Observação (ex.: sem cebola, ponto da carne)</label>
+      <input id="itemNote" type="text" maxlength="200" placeholder="Opcional">
+    </div>
+    <div class="addon-row">
+      <div class="name">Quantidade</div>
+      <div class="stepper">
+        <button type="button" id="qtyDec" aria-label="Diminuir">−</button>
+        <span class="qty" id="qtyMain">1</span>
+        <button type="button" id="qtyInc" aria-label="Aumentar">+</button>
+      </div>
+    </div>
+    <button class="primary-btn" id="addToCart" type="button"></button>`);
+
+  const addBtn = document.getElementById('addToCart');
+  function lineTotal() {
+    let total = product.priceCents;
+    for (const a of product.addons) total += a.priceCents * (chosen[a.id] || 0);
+    return total * qty;
+  }
+  function refresh() {
+    addBtn.textContent = `Adicionar ao pedido · ${money(lineTotal())}`;
+    if (state.burgerView) state.burgerView.update(layersFromAddons(product, chosen));
+  }
+  sheetContent.querySelectorAll('[data-inc]').forEach((btn) => btn.addEventListener('click', () => {
+    const id = Number(btn.dataset.inc);
+    const addon = product.addons.find((a) => a.id === id);
+    chosen[id] = Math.min(addon.maxQty, (chosen[id] || 0) + 1);
+    document.getElementById(`qty-${id}`).textContent = chosen[id];
+    refresh();
+  }));
+  sheetContent.querySelectorAll('[data-dec]').forEach((btn) => btn.addEventListener('click', () => {
+    const id = Number(btn.dataset.dec);
+    chosen[id] = Math.max(0, (chosen[id] || 0) - 1);
+    document.getElementById(`qty-${id}`).textContent = chosen[id];
+    refresh();
+  }));
+  document.getElementById('qtyInc').addEventListener('click', () => { qty = Math.min(50, qty + 1); document.getElementById('qtyMain').textContent = qty; refresh(); });
+  document.getElementById('qtyDec').addEventListener('click', () => { qty = Math.max(1, qty - 1); document.getElementById('qtyMain').textContent = qty; refresh(); });
+  addBtn.addEventListener('click', () => {
+    state.cart.push({
+      product: { id: product.id, name: product.name, priceCents: product.priceCents },
+      qty,
+      addons: product.addons.filter((a) => chosen[a.id]).map((a) => ({ addon: { id: a.id, name: a.name, priceCents: a.priceCents }, qty: chosen[a.id] })),
+      note: document.getElementById('itemNote').value.trim(),
+    });
+    saveCart();
+    closeSheet();
+    updateCartBar();
+  });
+  refresh();
+
+  if (isBurger) {
+    const container = document.getElementById('viewer3d');
+    import('/cliente/burger3d.js').then((mod) => {
+      if (sheetBackdrop.hidden) return;
+      try {
+        state.burgerView = mod.mountBurger3D(container, layersFromAddons(product, chosen));
+      } catch { drawLayerFallback(container, layersFromAddons(product, chosen)); }
+    }).catch(() => drawLayerFallback(container, layersFromAddons(product, chosen)));
+  }
+}
+
+function drawLayerFallback(container, layers) {
+  const layer = (color, w, h) => `<div class="layer" style="background:${color};width:${w}px;height:${h}px"></div>`;
+  let html = layer('#dd943f', 150, 26);
+  for (let i = 0; i < (layers.bacon || 0); i++) html += layer('#a63a2e', 170, 8);
+  for (let i = 0; i < (layers.egg || 0); i++) html += layer('#fff6e8', 140, 10);
+  if (layers.tomato) html += layer('#d63c2a', 140, 10);
+  if (layers.lettuce) html += layer('#6abe30', 165, 8);
+  for (let i = 0; i < 1 + (layers.cheese || 0); i++) html += layer('#f5a623', 160, 7);
+  html += layer('#5a3320', 155, 22);
+  html += layer('#dd943f', 150, 16);
+  container.innerHTML = `<div class="layers-fallback">${html}</div>`;
+}
+
+/* ---------- checkout ---------- */
+function openCheckout() {
+  const s = state.store;
+  let fulfillment = 'entrega';
+  let payment = 'pix';
+  const pixNeedsCpf = !!(state.config && state.config.payments && state.config.payments.pixRequiresCpf);
+
+  function totalsHtml() {
+    const sub = cartSubtotal();
+    const fee = fulfillment === 'retirada' ? 0 : deliveryFee();
+    return `
+      <div class="row"><span>Subtotal</span><span>${money(sub)}</span></div>
+      <div class="row"><span>${fulfillment === 'retirada' ? 'Retirada no balcão' : 'Taxa de entrega'}</span><span>${fee ? money(fee) : 'Grátis'}</span></div>
+      <div class="row total"><span>Total</span><span>${money(sub + fee)}</span></div>`;
+  }
+
+  openSheet(`
+    <h2>Seu pedido</h2>
+    <div id="cartItems">
+      ${state.cart.map((item, idx) => `
+        <div class="cart-item">
+          <div class="head">
+            <strong>${item.qty}x ${esc(item.product.name)}</strong>
+            <span>${money((item.product.priceCents + item.addons.reduce((a, x) => a + x.addon.priceCents * x.qty, 0)) * item.qty)}</span>
+          </div>
+          ${item.addons.length ? `<div class="addons">${item.addons.map((x) => `+ ${x.qty}x ${esc(x.addon.name)}`).join('<br>')}</div>` : ''}
+          ${item.note ? `<div class="addons">Obs.: ${esc(item.note)}</div>` : ''}
+          <button class="remove" type="button" data-remove="${idx}">Remover</button>
+        </div>`).join('')}
+    </div>
+    <div class="totals" id="totals">${totalsHtml()}</div>
+
+    <h2 style="margin-top:22px">Como você quer receber?</h2>
+    <div class="radio-row" id="fulfillmentRow">
+      <button class="radio-pill active" type="button" data-ful="entrega">Entrega</button>
+      <button class="radio-pill" type="button" data-ful="retirada">Retirada no balcão</button>
+    </div>
+
+    <h2 style="margin-top:22px">Seus dados</h2>
+    <div class="field"><label for="coName">Nome</label><input id="coName" type="text" maxlength="80" autocomplete="name"></div>
+    <div class="field"><label for="coWhats">Seu WhatsApp (com DDD)</label><input id="coWhats" type="tel" maxlength="30" autocomplete="tel" placeholder="(11) 99999-9999"></div>
+    <div class="field" id="addressField"><label for="coAddress">Endereço de entrega</label><input id="coAddress" type="text" maxlength="300" autocomplete="street-address" placeholder="Rua, número, bairro, complemento"></div>
+    <div class="field"><label for="coNote">Observações do pedido</label><input id="coNote" type="text" maxlength="300" placeholder="Opcional"></div>
+
+    <h2 style="margin-top:22px">Pagamento</h2>
+    <div class="radio-row" id="paymentRow">
+      <button class="radio-pill active" type="button" data-pay="pix">Pix</button>
+      <button class="radio-pill" type="button" data-pay="cartao">Cartão</button>
+      <button class="radio-pill" type="button" data-pay="dinheiro">Dinheiro na entrega</button>
+    </div>
+    <div class="field" id="cpfField" ${pixNeedsCpf ? '' : 'hidden'}>
+      <label for="coCpf">CPF ou CNPJ (para gerar a cobrança Pix)</label>
+      <input id="coCpf" type="text" maxlength="18" inputmode="numeric" placeholder="Somente números">
+    </div>
+    <div class="notice-box" id="payNotice"></div>
+    <div id="checkoutError"></div>
+    <button class="primary-btn" id="confirmOrder" type="button">Confirmar pedido</button>`);
+
+  const payNotice = document.getElementById('payNotice');
+  function refreshPayNotice() {
+    const configured = state.config && state.config.payments && state.config.payments.asaasConfigured;
+    if (payment === 'dinheiro') payNotice.textContent = 'Você paga em dinheiro ao receber o pedido.';
+    else if (configured) payNotice.textContent = 'Após confirmar, você recebe o QR Code do Pix para pagar aqui mesmo. O pedido é confirmado quando o pagamento cai.';
+    else payNotice.textContent = 'O pagamento online ainda não está ativo nesta loja. Ao confirmar, o pedido vai para o WhatsApp da loja e o pagamento é combinado por lá.';
+    document.getElementById('cpfField').hidden = !(pixNeedsCpf && payment !== 'dinheiro');
+  }
+  refreshPayNotice();
+
+  sheetContent.querySelectorAll('[data-remove]').forEach((btn) => btn.addEventListener('click', () => {
+    state.cart.splice(Number(btn.dataset.remove), 1);
+    saveCart();
+    if (!state.cart.length) { closeSheet(); updateCartBar(); return; }
+    openCheckout();
+    updateCartBar();
+  }));
+  sheetContent.querySelectorAll('[data-ful]').forEach((btn) => btn.addEventListener('click', () => {
+    fulfillment = btn.dataset.ful;
+    sheetContent.querySelectorAll('[data-ful]').forEach((b) => b.classList.toggle('active', b === btn));
+    document.getElementById('addressField').hidden = fulfillment === 'retirada';
+    document.getElementById('totals').innerHTML = totalsHtml();
+  }));
+  sheetContent.querySelectorAll('[data-pay]').forEach((btn) => btn.addEventListener('click', () => {
+    payment = btn.dataset.pay;
+    sheetContent.querySelectorAll('[data-pay]').forEach((b) => b.classList.toggle('active', b === btn));
+    refreshPayNotice();
+  }));
+
+  document.getElementById('confirmOrder').addEventListener('click', async () => {
+    const btn = document.getElementById('confirmOrder');
+    const errBox = document.getElementById('checkoutError');
+    errBox.innerHTML = '';
+    btn.disabled = true;
+    btn.textContent = 'Enviando pedido…';
+    try {
+      const result = await api(`/api/stores/${encodeURIComponent(s.slug)}/orders`, {
+        method: 'POST',
+        body: {
+          customerName: document.getElementById('coName').value.trim(),
+          customerWhatsapp: document.getElementById('coWhats').value.trim(),
+          fulfillment,
+          address: document.getElementById('coAddress').value.trim(),
+          note: document.getElementById('coNote').value.trim(),
+          paymentMethod: payment,
+          customerCpfCnpj: document.getElementById('coCpf').value.trim(),
+          items: state.cart.map((item) => ({
+            productId: item.product.id,
+            qty: item.qty,
+            note: item.note || '',
+            addons: item.addons.map((x) => ({ addonId: x.addon.id, qty: x.qty })),
+          })),
+        },
+      });
+      state.cart = [];
+      saveCart();
+      updateCartBar();
+      showOrderSuccess(result);
+    } catch (err) {
+      errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+      btn.disabled = false;
+      btn.textContent = 'Confirmar pedido';
+    }
+  });
+}
+
+function showOrderSuccess(result) {
+  const { order, whatsapp: wa } = result;
+  const pixHtml = order.pixPayload ? `
+    <div class="glass" style="margin-top:14px">
+      <h3 style="margin-top:0">Pague com Pix</h3>
+      ${order.pixQrImage ? `<img class="pix-qr" src="data:image/png;base64,${esc(order.pixQrImage)}" alt="QR Code do Pix">` : ''}
+      <div class="field"><label>Código copia-e-cola</label><input id="pixPayload" type="text" readonly value="${esc(order.pixPayload)}"></div>
+      <button class="secondary-btn" id="copyPix" type="button">Copiar código Pix</button>
+      <p style="color:var(--ink-dim);font-size:13px">Assim que o pagamento for confirmado, o status do pedido atualiza sozinho aqui.</p>
+    </div>` : '';
+  openSheet(`
+    <h2>Pedido #${order.id} confirmado</h2>
+    <p class="desc">Guarde seu código de acompanhamento:</p>
+    <div class="code-big">${esc(order.trackingCode)}</div>
+    <div class="totals">
+      <div class="row"><span>Subtotal</span><span>${money(order.subtotalCents)}</span></div>
+      <div class="row"><span>Entrega</span><span>${order.deliveryFeeCents ? money(order.deliveryFeeCents) : 'Grátis'}</span></div>
+      <div class="row total"><span>Total</span><span>${money(order.totalCents)}</span></div>
+      <div class="row"><span>Pagamento</span><span>${esc(paymentLabel(order))}</span></div>
+    </div>
+    ${pixHtml}
+    ${wa && wa.storeChannel !== 'whatsapp_api' ? `
+      <a class="whats-btn" href="${esc(wa.storeWaLink)}" target="_blank" rel="noopener">Enviar pedido para o WhatsApp da loja</a>
+      <p style="color:var(--ink-dim);font-size:13px;text-align:center">Toque no botão para a loja receber seu pedido com todos os detalhes.</p>` : `
+      <div class="notice-box">Seu pedido já foi enviado para o WhatsApp da loja. Você recebe os avisos de preparo e entrega por lá.</div>`}
+    <div id="trackBox"></div>`);
+  const copyBtn = document.getElementById('copyPix');
+  if (copyBtn) copyBtn.addEventListener('click', async () => {
+    const input = document.getElementById('pixPayload');
+    try { await navigator.clipboard.writeText(input.value); copyBtn.textContent = 'Código copiado'; }
+    catch { input.select(); document.execCommand('copy'); copyBtn.textContent = 'Código copiado'; }
+  });
+  startTracking(order.trackingCode, document.getElementById('trackBox'));
+}
+
+function paymentLabel(order) {
+  const method = { pix: 'Pix', cartao: 'Cartão', dinheiro: 'Dinheiro' }[order.paymentMethod] || order.paymentMethod;
+  const status = {
+    pago: 'pago', aguardando_pagamento: 'aguardando pagamento', pagar_na_entrega: 'pagar na entrega',
+    vencido: 'Pix vencido', pagamento_cancelado: 'pagamento cancelado', estornado: 'estornado', erro_gateway: 'erro no pagamento',
+  }[order.paymentStatus] || order.paymentStatus;
+  return `${method} · ${status}`;
+}
+
+/* ---------- acompanhamento ---------- */
+function openTrackForm(prefill = '') {
+  openSheet(`
+    <h2>Acompanhar pedido</h2>
+    <p class="desc">Informe o código que você recebeu ao confirmar o pedido (ex.: ABCD-EFGH).</p>
+    <div class="field"><label for="trackCode">Código do pedido</label><input id="trackCode" type="text" maxlength="20" value="${esc(prefill)}" placeholder="ABCD-EFGH"></div>
+    <div id="trackError"></div>
+    <button class="primary-btn" id="trackGo" type="button">Ver meu pedido</button>
+    <div id="trackBox"></div>`);
+  document.getElementById('trackGo').addEventListener('click', () => {
+    const code = document.getElementById('trackCode').value.trim().toUpperCase();
+    if (!code) return;
+    startTracking(code, document.getElementById('trackBox'), document.getElementById('trackError'));
+  });
+  if (prefill) startTracking(prefill, document.getElementById('trackBox'), document.getElementById('trackError'));
+}
+
+const STATUS_STEPS = [
+  ['novo', 'Recebido'], ['confirmado', 'Confirmado'], ['preparando', 'Em preparo'],
+  ['saiu_para_entrega', 'Saiu para entrega'], ['entregue', 'Entregue'],
+];
+function statusIndex(status) {
+  if (status === 'pronto_retirada') return 3;
+  const idx = STATUS_STEPS.findIndex(([s]) => s === status);
+  return idx === -1 ? 0 : idx;
+}
+
+async function startTracking(code, box, errBox) {
+  if (state.trackTimer) clearInterval(state.trackTimer);
+  async function load() {
+    try {
+      const data = await api(`/api/orders/track?code=${encodeURIComponent(code)}`);
+      if (errBox) errBox.innerHTML = '';
+      box.innerHTML = trackHtml(data);
+      const reviewBtn = box.querySelector('[data-review]');
+      if (reviewBtn) reviewBtn.addEventListener('click', () => { location.href = data.review.reviewPath; });
+    } catch (err) {
+      if (errBox) errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+      if (state.trackTimer) { clearInterval(state.trackTimer); state.trackTimer = null; }
+    }
+  }
+  await load();
+  state.trackTimer = setInterval(load, 15000);
+}
+
+function trackHtml(data) {
+  const { order, store, notifications, review } = data;
+  const idx = statusIndex(order.status);
+  const cancelled = order.status === 'cancelado';
+  return `
+    <div class="glass" style="margin-top:14px">
+      <h3 style="margin-top:0">Pedido #${order.id} · ${esc(store.name)}</h3>
+      ${cancelled
+        ? '<div class="error-box">Este pedido foi cancelado.</div>'
+        : `<div class="status-steps">${STATUS_STEPS.map(([s, label], i) => `<div class="step ${i <= idx ? 'done' : ''}">${label}</div>`).join('')}</div>`}
+      <div class="totals">
+        ${order.items.map((it) => `
+          <div class="row"><span>${it.qty}x ${esc(it.productName)}</span><span>${money(it.lineTotalCents)}</span></div>
+          ${it.addons.map((a) => `<div class="row" style="color:var(--ink-dim);font-size:13px"><span>&nbsp;&nbsp;+ ${a.qty}x ${esc(a.name)}</span><span>${money(a.priceCents * a.qty)}</span></div>`).join('')}`).join('')}
+        <div class="row"><span>Entrega</span><span>${order.deliveryFeeCents ? money(order.deliveryFeeCents) : 'Grátis'}</span></div>
+        <div class="row total"><span>Total</span><span>${money(order.totalCents)}</span></div>
+        <div class="row"><span>Pagamento</span><span>${esc(paymentLabel(order))}</span></div>
+        <div class="row"><span>Tempo estimado</span><span>${store.etaMin}–${store.etaMax} min</span></div>
+      </div>
+      ${order.pixPayload && order.paymentStatus === 'aguardando_pagamento' ? `
+        ${order.pixQrImage ? `<img class="pix-qr" src="data:image/png;base64,${esc(order.pixQrImage)}" alt="QR Code do Pix">` : ''}
+        <div class="field"><label>Código Pix copia-e-cola</label><input type="text" readonly value="${esc(order.pixPayload)}" onclick="this.select()"></div>` : ''}
+      ${review.canReview ? '<button class="primary-btn" type="button" data-review>Avalie a loja</button>' : ''}
+      ${review.reviewed ? `<div class="notice-box">Você avaliou com ${'★'.repeat(review.stars)}${'☆'.repeat(5 - review.stars)}. Obrigado!</div>` : ''}
+      ${notifications.length ? `<h3>Avisos</h3>${notifications.map((n) => `<div class="notif">${esc(n.message)}<time>${new Date(n.created_at).toLocaleString('pt-BR')}</time></div>`).join('')}` : ''}
+    </div>`;
+}
+
+/* ---------- avaliação ---------- */
+async function renderReview(slug, code) {
+  footer.textContent = 'Avaliação do pedido';
+  app.innerHTML = '<div class="loading">Carregando avaliação…</div>';
+  try {
+    const data = await api(`/api/stores/${encodeURIComponent(slug)}/reviews/${encodeURIComponent(code)}`);
+    if (data.alreadyReviewed) {
+      app.innerHTML = `<div class="glass"><h1 style="margin-top:0">Obrigado pela avaliação!</h1>
+        <p>Você avaliou a ${esc(data.store.name)} com ${'★'.repeat(data.review.stars)}${'☆'.repeat(5 - data.review.stars)}.</p>
+        <p><a href="/loja/${esc(slug)}" style="color:var(--accent-2)">Voltar ao cardápio</a></p></div>`;
+      return;
+    }
+    if (!data.canReview) {
+      app.innerHTML = `<div class="glass"><h1 style="margin-top:0">Avaliação ainda não liberada</h1>
+        <p>A avaliação abre depois que o pedido é entregue. Status atual: ${esc(data.order.status)}.</p>
+        <p><a href="/loja/${esc(slug)}" style="color:var(--accent-2)">Voltar ao cardápio</a></p></div>`;
+      return;
+    }
+    let stars = 0;
+    app.innerHTML = `
+      <div class="glass">
+        <h1 style="margin-top:0">Avalie a loja</h1>
+        <p>Como foi seu pedido #${data.order.id} na ${esc(data.store.name)} (${money(data.order.totalCents)})?</p>
+        <div class="stars" id="stars">
+          ${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-star="${n}" aria-label="${n} estrelas">★</button>`).join('')}
+        </div>
+        <div class="field"><label for="reviewComment">Comentário (opcional)</label><textarea id="reviewComment" maxlength="500" placeholder="Conte como foi…"></textarea></div>
+        <div id="reviewError"></div>
+        <button class="primary-btn" id="sendReview" type="button">Enviar avaliação</button>
+      </div>`;
+    app.querySelectorAll('[data-star]').forEach((btn) => btn.addEventListener('click', () => {
+      stars = Number(btn.dataset.star);
+      app.querySelectorAll('[data-star]').forEach((b) => b.classList.toggle('active', Number(b.dataset.star) <= stars));
+    }));
+    document.getElementById('sendReview').addEventListener('click', async () => {
+      const errBox = document.getElementById('reviewError');
+      if (!stars) { errBox.innerHTML = '<div class="error-box">Escolha de 1 a 5 estrelas.</div>'; return; }
+      try {
+        const result = await api(`/api/stores/${encodeURIComponent(slug)}/reviews/${encodeURIComponent(code)}`, {
+          method: 'POST',
+          body: { stars, comment: document.getElementById('reviewComment').value.trim() },
+        });
+        app.innerHTML = `<div class="glass"><h1 style="margin-top:0">Avaliação enviada. Obrigado!</h1>
+          <p>A ${esc(data.store.name)} agora tem nota média ${result.rating.average.toFixed(1)} (${result.rating.count} avaliações).</p>
+          <p><a href="/loja/${esc(slug)}" style="color:var(--accent-2)">Voltar ao cardápio</a></p></div>`;
+      } catch (err) {
+        errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+      }
+    });
+  } catch (err) {
+    app.innerHTML = `<div class="glass"><h1 style="margin-top:0">Avaliação indisponível</h1><p>${esc(err.message)}</p></div>`;
+  }
+}
+
+/* ---------- início ---------- */
+(async () => {
+  try { state.config = await api('/api/config'); } catch { state.config = null; }
+  route();
+})();

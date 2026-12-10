@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cardápio Digital</title>
+<meta name="description" content="Peça pelo cardápio digital da loja: monte seu pedido, pague e acompanhe a entrega.">
+<link rel="stylesheet" href="/cliente/style.css">
+</head>
+<body>
+<div class="bg" aria-hidden="true"></div>
+<header class="topbar">
+  <a class="brand" href="/">Cardápio Digital</a>
+  <button class="ghost-btn" id="trackOpen" type="button">Acompanhar pedido</button>
+</header>
+<main id="app" class="app">
+  <div class="loading">Carregando…</div>
+</main>
+<footer class="footer" id="footer">Cardápio Digital</footer>
+
+<div class="sheet-backdrop" id="sheetBackdrop" hidden>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <button class="sheet-close" id="sheetClose" type="button" aria-label="Fechar">×</button>
+    <div id="sheetContent"></div>
+  </div>
+</div>
+
+<script src="/cliente/app.js"></script>
+</body>
+</html>

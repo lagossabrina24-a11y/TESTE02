@@ -1,0 +1,955 @@
+/**
+ * API — toda a validação mora aqui (porte da versão Node para Workers + D1):
+ * - preço SEMPRE recalculado no servidor (o cliente manda só ids e
+ *   quantidades; qualquer preço vindo do navegador é ignorado);
+ * - dono autenticado por sessão, com isolamento multi-tenant;
+ * - acompanhamento de pedido só com código;
+ * - consultas econômicas (JOINs e batch) para o limite de 50 consultas
+ *   por invocação do D1 gratuito.
+ */
+import { one, all, run, batch, lastId } from './db.js';
+import {
+  nowIso, json, fail, str, intIn, slugify, secureEqual, sha256Hex, randomToken,
+  clientIp, parseCookies, requestToken, sessionCookie, clearCookie,
+  dayKey, dayLabel, shiftDay, b64ToBytes,
+} from './util.js';
+import * as auth from './auth.js';
+import * as payments from './payments.js';
+import * as whatsapp from './whatsapp.js';
+
+const ORDER_STATUSES = ['novo', 'confirmado', 'preparando', 'pronto_retirada', 'saiu_para_entrega', 'entregue', 'cancelado'];
+const TERMINAL = ['entregue', 'cancelado'];
+const STATUS_TRANSITIONS = {
+  novo: ['confirmado', 'cancelado'],
+  confirmado: ['preparando', 'cancelado'],
+  preparando: ['pronto_retirada', 'saiu_para_entrega', 'cancelado'],
+  pronto_retirada: ['entregue'],
+  saiu_para_entrega: ['entregue'],
+  entregue: [],
+  cancelado: [],
+};
+const STORE_KINDS = ['hamburgueria', 'pizzaria', 'restaurante', 'outro'];
+const INITIAL_CATEGORIES = {
+  hamburgueria: ['Lanches', 'Acompanhamentos', 'Bebidas', 'Sobremesas'],
+  pizzaria: ['Pizzas', 'Bebidas', 'Sobremesas'],
+  restaurante: ['Pratos principais', 'Acompanhamentos', 'Bebidas', 'Sobremesas'],
+  outro: ['Cardápio', 'Bebidas'],
+};
+const RESERVED_SLUGS = new Set(['admin', 'painel', 'api', 'loja', 'login', 'www', 'cardapio', 'avaliar', 'health', 'config', 'stores', 'orders', 'owner', 'auth', 'uploads', 'whatsapp', 'payments', 'robots']);
+
+/* Fotos do dono: D1 gratuito aceita linha/BLOB de até 2 MB; limitamos a
+   1,5 MB para caber com folga (o painel reduz para no máximo 1200 px). */
+const MAX_PHOTO_BYTES = 1_500_000;
+const PHOTO_MIMES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+
+function isPublicTest(env) { return String(env.PUBLIC_TEST || '').toLowerCase() === 'true'; }
+async function setupTokenOk(env, request) {
+  const expected = env.SETUP_TOKEN || '';
+  if (!expected) return false; // sem token: definição bloqueada (fail-closed)
+  return secureEqual(request.headers.get('x-setup-token'), expected);
+}
+async function adminOk(env, request) {
+  const admin = env.PLATFORM_ADMIN_TOKEN || '';
+  if (admin && (await secureEqual(request.headers.get('x-admin-token'), admin))) return true;
+  if (isPublicTest(env) && (await setupTokenOk(env, request))) return true;
+  return false;
+}
+async function adminTokenValid(env, candidate) {
+  const admin = env.PLATFORM_ADMIN_TOKEN || '';
+  if (admin && (await secureEqual(candidate, admin))) return true;
+  if (isPublicTest(env) && candidate && (await secureEqual(candidate, env.SETUP_TOKEN || ''))) return true;
+  return false;
+}
+
+function photoKind(bytes) {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+  if (bytes.length >= 12
+    && String.fromCharCode(...bytes.subarray(0, 4)) === 'RIFF'
+    && String.fromCharCode(...bytes.subarray(8, 12)) === 'WEBP') return 'image/webp';
+  return null;
+}
+function parsePhotoDataUrl(dataUrl) {
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(String(dataUrl || ''));
+  if (!m) return { error: 'Envie uma foto JPG, PNG ou WebP.' };
+  let bytes;
+  try { bytes = b64ToBytes(m[2].replace(/\s/g, '')); } catch { return { error: 'Foto inválida.' }; }
+  if (!bytes.length || bytes.length > MAX_PHOTO_BYTES) return { error: 'A foto precisa ter no máximo 1,5 MB. O painel reduz a foto antes de enviar.' };
+  const kind = photoKind(bytes);
+  if (!kind || kind !== m[1]) return { error: 'O arquivo não é uma foto JPG, PNG ou WebP válida.' };
+  return { mime: kind, bytes };
+}
+function uploadIdOf(image) {
+  const m = /^upload:(\d+)$/.exec(String(image || ''));
+  return m ? Number(m[1]) : null;
+}
+async function validProductImage(db, storeId, image) {
+  const value = str(image, 200);
+  if (!value) return { ok: true, value: '' };
+  const uploadId = uploadIdOf(value);
+  if (uploadId !== null) {
+    const row = await one(db, 'SELECT id FROM uploads WHERE id = ? AND establishment_id = ?', uploadId, storeId);
+    return row ? { ok: true, value } : { ok: false };
+  }
+  if (/^[a-z0-9][a-z0-9._-]*\.(jpg|jpeg|png|webp|svg)$/i.test(value)) return { ok: true, value };
+  return { ok: false };
+}
+async function deleteUploadIfOwned(db, storeId, image) {
+  const uploadId = uploadIdOf(image);
+  if (uploadId !== null) await run(db, 'DELETE FROM uploads WHERE id = ? AND establishment_id = ?', uploadId, storeId);
+}
+
+function ratingOf(row) {
+  const count = Number(row?.rating_count || 0);
+  return { average: count ? Math.round(Number(row.rating_avg || 0) * 10) / 10 : 0, count };
+}
+function publicStore(row) {
+  return {
+    id: row.id, slug: row.slug, name: row.name, kind: row.kind, tagline: row.tagline,
+    address: row.address, whatsapp: row.whatsapp, deliveryFeeCents: row.delivery_fee_cents,
+    etaMin: row.eta_min, etaMax: row.eta_max, freeAboveCents: row.free_above_cents,
+    isOpen: !!row.is_open, hasOwnerPassword: !!row.owner_password_hash,
+    suspended: !!row.suspended,
+    rating: ratingOf(row),
+  };
+}
+const STORE_WITH_RATING = `SELECT e.*,
+  (SELECT COUNT(*) FROM reviews r WHERE r.establishment_id = e.id) AS rating_count,
+  (SELECT COALESCE(AVG(stars), 0) FROM reviews r WHERE r.establishment_id = e.id) AS rating_avg
+  FROM establishments e`;
+async function getStoreBySlug(db, slug) { return one(db, `${STORE_WITH_RATING} WHERE e.slug = ?`, slug); }
+async function getStoreById(db, id) { return one(db, `${STORE_WITH_RATING} WHERE e.id = ?`, id); }
+function storeSuspended() {
+  return fail(403, 'Esta loja está temporariamente indisponível na plataforma.', 'store_suspended');
+}
+
+async function menuFor(db, store) {
+  const rows = await all(db, `
+    SELECT c.id AS cid, c.name AS cname,
+           p.id AS pid, p.name AS pname, p.description, p.price_cents, p.image, p.model_kind, p.available,
+           a.id AS aid, a.name AS aname, a.price_cents AS aprice, a.max_qty
+    FROM categories c
+    LEFT JOIN products p ON p.category_id = c.id
+    LEFT JOIN addons a ON a.product_id = p.id
+    WHERE c.establishment_id = ?
+    ORDER BY c.sort, c.id, p.id, a.id`, store.id);
+  const categories = [];
+  const byCat = new Map(); const byProd = new Map();
+  for (const r of rows) {
+    let cat = byCat.get(r.cid);
+    if (!cat) { cat = { id: r.cid, name: r.cname, products: [] }; byCat.set(r.cid, cat); categories.push(cat); }
+    if (!r.pid) continue;
+    let prod = byProd.get(r.pid);
+    if (!prod) {
+      prod = {
+        id: r.pid, name: r.pname, description: r.description, priceCents: r.price_cents,
+        image: r.image, modelKind: r.model_kind, available: !!r.available, addons: [],
+      };
+      byProd.set(r.pid, prod); cat.products.push(prod);
+    }
+    if (r.aid) prod.addons.push({ id: r.aid, name: r.aname, priceCents: r.aprice, maxQty: r.max_qty });
+  }
+  return { store: publicStore(store), categories };
+}
+
+function assembleOrder(o, itemRows, review) {
+  const items = [];
+  const byItem = new Map();
+  for (const r of itemRows) {
+    let item = byItem.get(r.item_id);
+    if (!item) {
+      item = {
+        id: r.item_id, productId: r.product_id, productName: r.product_name,
+        unitPriceCents: r.unit_price_cents, qty: r.qty, lineTotalCents: r.line_total_cents,
+        note: r.note, addons: [],
+      };
+      byItem.set(r.item_id, item); items.push(item);
+    }
+    if (r.addon_name) item.addons.push({ name: r.addon_name, priceCents: r.addon_price, qty: r.addon_qty });
+  }
+  return {
+    id: o.id, establishmentId: o.establishment_id, trackingCode: o.tracking_code,
+    customerName: o.customer_name, customerWhatsapp: o.customer_whatsapp, fulfillment: o.fulfillment,
+    address: o.address, paymentMethod: o.payment_method, paymentStatus: o.payment_status,
+    pixPayload: o.pix_payload || '',
+    pixExpiresAt: o.pix_expires_at || '',
+    status: o.status, subtotalCents: o.subtotal_cents, deliveryFeeCents: o.delivery_fee_cents,
+    totalCents: o.total_cents, note: o.note, createdAt: o.created_at, items,
+    review: review ? { stars: review.stars, comment: review.comment, createdAt: review.created_at } : null,
+  };
+}
+async function orderView(db, o, opts = {}) {
+  const itemRows = await all(db, `
+    SELECT i.id AS item_id, i.product_id, i.product_name, i.unit_price_cents, i.qty, i.line_total_cents, i.note,
+           a.addon_name, a.price_cents AS addon_price, a.qty AS addon_qty
+    FROM order_items i LEFT JOIN order_item_addons a ON a.order_item_id = i.id
+    WHERE i.order_id = ? ORDER BY i.id, a.id`, o.id);
+  const review = await one(db, 'SELECT stars, comment, created_at FROM reviews WHERE order_id = ?', o.id);
+  const view = assembleOrder(o, itemRows, review);
+  view.pixQrImage = opts.includePixImage ? (o.pix_qr_image || '') : '';
+  return view;
+}
+async function orderViews(db, orders) {
+  if (!orders.length) return [];
+  const ids = orders.map((o) => o.id);
+  const marks = ids.map(() => '?').join(',');
+  const itemRows = await all(db, `
+    SELECT i.order_id, i.id AS item_id, i.product_id, i.product_name, i.unit_price_cents, i.qty, i.line_total_cents, i.note,
+           a.addon_name, a.price_cents AS addon_price, a.qty AS addon_qty
+    FROM order_items i LEFT JOIN order_item_addons a ON a.order_item_id = i.id
+    WHERE i.order_id IN (${marks}) ORDER BY i.order_id, i.id, a.id`, ...ids);
+  const reviews = await all(db, `SELECT order_id, stars, comment, created_at FROM reviews WHERE order_id IN (${marks})`, ...ids);
+  const reviewByOrder = new Map(reviews.map((r) => [r.order_id, r]));
+  const itemsByOrder = new Map();
+  for (const r of itemRows) {
+    if (!itemsByOrder.has(r.order_id)) itemsByOrder.set(r.order_id, []);
+    itemsByOrder.get(r.order_id).push(r);
+  }
+  return orders.map((o) => {
+    const view = assembleOrder(o, itemsByOrder.get(o.id) || [], reviewByOrder.get(o.id));
+    view.pixQrImage = '';
+    return view;
+  });
+}
+
+async function requireOwner(env, db, request, storeId) {
+  const session = await auth.getSession(db, requestToken(request));
+  if (!session) return { error: fail(401, 'Sessão expirada ou ausente. Faça login no painel.', 'unauthorized') };
+  if (Number(session.establishment_id) !== Number(storeId)) {
+    return { error: fail(403, 'Esta sessão não tem acesso a esta loja.', 'forbidden_tenant') };
+  }
+  const store = await getStoreById(db, storeId);
+  if (!store) return { error: fail(404, 'Loja não encontrada.', 'not_found') };
+  if (store.suspended) return { error: storeSuspended() };
+  return { session, store };
+}
+
+/* --- super-admin --- */
+function adminRequestToken(request) {
+  const h = request.headers.get('authorization') || '';
+  if (h.startsWith('Bearer ')) return h.slice(7);
+  return parseCookies(request).admin_session || request.headers.get('x-admin-token') || '';
+}
+async function getAdminSession(db, token) {
+  if (!token) return null;
+  const hash = await sha256Hex(token);
+  const row = await one(db, 'SELECT * FROM admin_sessions WHERE token_hash = ?', hash);
+  if (!row) return null;
+  if (new Date(row.expires_at).getTime() < Date.now()) {
+    await run(db, 'DELETE FROM admin_sessions WHERE token_hash = ?', hash);
+    return null;
+  }
+  return row;
+}
+async function requireAdmin(env, db, request) {
+  if (await getAdminSession(db, adminRequestToken(request))) return true;
+  if (await adminOk(env, request)) return true;
+  return false;
+}
+
+/* Limite antiabuso do cadastro público (tabela rate_limits). */
+async function registerRateLimited(db, ip) {
+  const since = new Date(Date.now() - 3600_000).toISOString();
+  const row = await one(db, 'SELECT COUNT(*) AS n FROM rate_limits WHERE key = ? AND created_at >= ?', `register:${ip}`, since);
+  return !!row && row.n >= 10;
+}
+async function noteRegisterAttempt(db, ip) {
+  await batch(db, [
+    ['INSERT INTO rate_limits (key, created_at) VALUES (?, ?)', `register:${ip}`, nowIso()],
+    ['DELETE FROM rate_limits WHERE created_at < ?', new Date(Date.now() - 86400_000).toISOString()],
+  ]);
+}
+
+async function readJsonBody(request, limit = 1_000_000) {
+  const text = await request.text();
+  if (text.length > limit) throw new Error('body_too_large');
+  if (!text) return {};
+  try { return JSON.parse(text); } catch { throw new Error('invalid_json'); }
+}
+
+export async function handleApi(env, request, url) {
+  const db = env.DB;
+  const method = request.method;
+  const seg = url.pathname.split('/').filter(Boolean); // ['api', ...]
+  const origin = url.origin;
+  const secure = url.protocol === 'https:';
+
+  // --- webhook do WhatsApp (Meta) ---
+  if (url.pathname === '/api/whatsapp/webhook') {
+    if (method === 'GET') {
+      const mode = url.searchParams.get('hub.mode');
+      const token = url.searchParams.get('hub.verify_token');
+      const challenge = url.searchParams.get('hub.challenge');
+      const expected = env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '';
+      if (mode === 'subscribe' && expected && (await secureEqual(token, expected))) {
+        return new Response(challenge || '', { status: 200, headers: { 'Content-Type': 'text/plain' } });
+      }
+      return fail(403, 'Verificação do webhook recusada.', 'webhook_verify_failed');
+    }
+    if (method === 'POST') {
+      const raw = await request.arrayBuffer();
+      const secret = env.WHATSAPP_APP_SECRET || '';
+      if (secret) {
+        const sigHeader = request.headers.get('x-hub-signature-256') || '';
+        const m = /^sha256=([0-9a-f]+)$/i.exec(sigHeader);
+        let valid = false;
+        if (m) {
+          const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+          const sigBytes = new Uint8Array(m[1].match(/.{2}/g).map((h) => parseInt(h, 16)));
+          valid = await crypto.subtle.verify('HMAC', key, sigBytes, raw);
+        }
+        if (!valid) return fail(401, 'Assinatura do webhook inválida.', 'webhook_signature');
+      }
+      let payload = {};
+      try { payload = JSON.parse(new TextDecoder().decode(raw) || '{}'); } catch { payload = {}; }
+      const applied = [];
+      for (const reply of whatsapp.parseButtonReplies(payload)) {
+        const order = await one(db, 'SELECT * FROM orders WHERE id = ?', reply.orderId);
+        if (!order) continue;
+        const store = await getStoreById(db, order.establishment_id);
+        if (!store || store.suspended) continue;
+        if (!whatsapp.samePhone(reply.from, store.whatsapp)) continue;
+        if (!whatsapp.canAdvance(order.status, reply.status)) continue;
+        await run(db, 'UPDATE orders SET status = ? WHERE id = ?', reply.status, order.id);
+        const updated = await one(db, 'SELECT * FROM orders WHERE id = ?', order.id);
+        await whatsapp.notifyCustomer(env, db, updated, store, origin);
+        await auth.audit(db, store.id, 'order_status_whatsapp', `#${order.id} -> ${reply.status}`);
+        applied.push({ orderId: order.id, status: reply.status });
+      }
+      return json(200, { ok: true, applied });
+    }
+  }
+
+  const isUpload = method === 'POST' && seg[1] === 'owner' && seg[3] === 'uploads';
+  let body = {};
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    try { body = await readJsonBody(request, isUpload ? 4_000_000 : 1_000_000); }
+    catch (e) { return fail(400, 'Corpo da requisição inválido.', e.message); }
+  }
+
+  // --- saúde e configuração pública ---
+  if (method === 'GET' && url.pathname === '/api/health') {
+    return json(200, { ok: true, service: 'cardapio-digital-cloudflare', time: nowIso() });
+  }
+  if (method === 'GET' && url.pathname === '/api/config') {
+    const base = env.BASE_DOMAIN || '';
+    const cfg = payments.asaasConfig(env);
+    return json(200, {
+      publicTest: isPublicTest(env),
+      firstAccessRequiresSetupToken: isPublicTest(env),
+      baseDomain: base || null,
+      addresses: base
+        ? { cardapio: `https://cardapio.${base}`, painel: `https://painel.${base}`, admin: `https://admin.${base}`, api: `https://api.${base}` }
+        : { cardapio: '/loja/{slug}', painel: '/painel', admin: '/admin', api: '/api' },
+      payments: {
+        asaasConfigured: !!cfg.key,
+        asaasSandbox: cfg.sandbox,
+        pixRequiresCpf: !!cfg.key,
+      },
+      whatsapp: { businessApiConfigured: !!(env.WHATSAPP_API_TOKEN && env.WHATSAPP_PHONE_NUMBER_ID) },
+    });
+  }
+
+  // --- foto enviada pelo dono (pública para o cardápio mostrar) ---
+  if (method === 'GET' && seg[1] === 'uploads' && seg[2]) {
+    const row = await one(db, 'SELECT mime, data, byte_size FROM uploads WHERE id = ?', Number(seg[2]));
+    if (!row) return fail(404, 'Foto não encontrada.', 'not_found');
+    return new Response(row.data, {
+      status: 200,
+      headers: {
+        'Content-Type': row.mime,
+        'Content-Length': String(row.byte_size || (row.data ? row.data.byteLength : 0)),
+        'Cache-Control': 'public, max-age=86400',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  }
+
+  // --- lojas públicas (suspensas ficam fora da vitrine) ---
+  if (method === 'GET' && url.pathname === '/api/stores') {
+    const rows = await all(db, `${STORE_WITH_RATING} WHERE e.suspended = 0 ORDER BY e.id`);
+    return json(200, { stores: rows.map(publicStore) });
+  }
+
+  // --- cadastro público de loja: o dono se cadastra sozinho ---
+  if (method === 'POST' && url.pathname === '/api/stores/register') {
+    const ip = clientIp(request);
+    if (await registerRateLimited(db, ip)) return fail(429, 'Muitos cadastros seguidos. Aguarde um pouco e tente de novo.', 'register_rate_limited');
+    const name = str(body.name, 80);
+    const kind = str(body.kind, 30).toLowerCase();
+    const whatsappNumber = str(body.whatsapp, 30);
+    const password = String(body.password || '');
+    if (!name) return fail(400, 'Nome da loja é obrigatório.');
+    if (!STORE_KINDS.includes(kind)) return fail(400, 'Tipo de loja inválido. Escolha hamburgueria, pizzaria, restaurante ou outro.', 'kind_invalid');
+    if (whatsappNumber.replace(/\D/g, '').length < 10) return fail(400, 'Informe o WhatsApp da loja com DDD.', 'whatsapp_invalid');
+    if (password.length < 6) return fail(400, 'A senha do dono precisa ter pelo menos 6 caracteres.');
+    const slug = slugify(body.slug || name);
+    if (!slug || slug.length < 3 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) || RESERVED_SLUGS.has(slug)) {
+      return fail(400, 'Endereço da loja inválido. Use letras, números e hífens (mínimo 3 caracteres).', 'slug_invalid');
+    }
+    if (await getStoreBySlug(db, slug)) return fail(409, 'Este endereço de loja já está em uso. Escolha outro.', 'slug_taken');
+    await noteRegisterAttempt(db, ip);
+    const passwordHash = await auth.hashPassword(env, password);
+    const info = await run(db, `INSERT INTO establishments (slug, name, kind, tagline, address, whatsapp, delivery_fee_cents, eta_min, eta_max, free_above_cents, is_open, owner_password_hash, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      slug, name, kind, str(body.tagline, 120), str(body.address, 200), whatsappNumber,
+      intIn(body.deliveryFeeCents, 0, 100000, 0), intIn(body.etaMin, 0, 600, 30), intIn(body.etaMax, 0, 900, 50),
+      intIn(body.freeAboveCents, 0, 10000000, 0), passwordHash, nowIso());
+    const store = await getStoreById(db, lastId(info));
+    await batch(db, (INITIAL_CATEGORIES[kind] || INITIAL_CATEGORIES.outro).map((catName, i) => [
+      'INSERT INTO categories (establishment_id, name, sort) VALUES (?, ?, ?)', store.id, catName, i,
+    ]));
+    await auth.audit(db, store.id, 'store_registered', store.slug);
+    const s = await auth.createSession(env, db, store.id);
+    return json(201, {
+      token: s.token, expiresAt: s.expiresAt, store: publicStore(store),
+      menuUrl: `/loja/${store.slug}`,
+      categories: INITIAL_CATEGORIES[kind] || INITIAL_CATEGORIES.outro,
+    }, { 'Set-Cookie': sessionCookie('session', s.token, s.expiresAt, secure) });
+  }
+
+  if (method === 'POST' && url.pathname === '/api/stores') {
+    const adminToken = env.PLATFORM_ADMIN_TOKEN || '';
+    if (isPublicTest(env) && !(await adminOk(env, request))) return fail(403, 'Criação de lojas bloqueada no teste público sem token de administração.', 'admin_required');
+    if (!isPublicTest(env) && adminToken && !(await secureEqual(request.headers.get('x-admin-token'), adminToken))) return fail(401, 'Token de administração da plataforma exigido.', 'admin_required');
+    const name = str(body.name, 80);
+    const password = String(body.password || '');
+    if (!name) return fail(400, 'Nome da loja é obrigatório.');
+    if (password.length < 6) return fail(400, 'A senha do dono precisa ter pelo menos 6 caracteres.');
+    const slug = slugify(body.slug || name);
+    if (!slug || (await getStoreBySlug(db, slug))) return fail(409, 'Este endereço de loja (slug) já está em uso.', 'slug_taken');
+    const passwordHash = await auth.hashPassword(env, password);
+    const info = await run(db, `INSERT INTO establishments (slug, name, kind, tagline, address, whatsapp, delivery_fee_cents, eta_min, eta_max, free_above_cents, is_open, owner_password_hash, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      slug, name, str(body.kind, 30) || 'outro', str(body.tagline, 120), str(body.address, 200), str(body.whatsapp, 30),
+      intIn(body.deliveryFeeCents, 0, 100000, 0), intIn(body.etaMin, 0, 600, 30), intIn(body.etaMax, 0, 900, 50),
+      intIn(body.freeAboveCents, 0, 10000000, 0), passwordHash, nowIso());
+    const store = await getStoreById(db, lastId(info));
+    await auth.audit(db, store.id, 'store_created', store.slug);
+    return json(201, { store: publicStore(store) });
+  }
+
+  if (method === 'GET' && seg[1] === 'stores' && seg[3] === 'menu') {
+    const store = await getStoreBySlug(db, seg[2]);
+    if (!store) return fail(404, 'Loja não encontrada.', 'not_found');
+    if (store.suspended) return storeSuspended();
+    return json(200, await menuFor(db, store));
+  }
+
+  // --- avaliação pós-entrega (só quem comprou, uma vez, pelo código) ---
+  if (seg[1] === 'stores' && seg[3] === 'reviews' && seg[4]) {
+    const store = await getStoreBySlug(db, seg[2]);
+    if (!store) return fail(404, 'Loja não encontrada.', 'not_found');
+    const code = str(seg[4], 20).toUpperCase();
+    const order = await one(db, 'SELECT * FROM orders WHERE tracking_code = ? AND establishment_id = ?', code, store.id);
+    if (!order) return fail(404, 'Pedido não encontrado para este código nesta loja.', 'not_found');
+    const existing = await one(db, 'SELECT * FROM reviews WHERE order_id = ?', order.id);
+    if (method === 'GET') {
+      return json(200, {
+        store: { name: store.name, slug: store.slug, rating: ratingOf(store) },
+        order: { id: order.id, status: order.status, totalCents: order.total_cents },
+        canReview: order.status === 'entregue' && !existing,
+        alreadyReviewed: !!existing,
+        review: existing ? { stars: existing.stars, comment: existing.comment, createdAt: existing.created_at } : null,
+      });
+    }
+    if (method === 'POST') {
+      if (existing) return fail(409, 'Este pedido já foi avaliado. Obrigado!', 'already_reviewed');
+      if (order.status !== 'entregue') return fail(409, 'A avaliação abre depois que o pedido é entregue.', 'order_not_delivered');
+      const stars = Number(body.stars);
+      if (!Number.isInteger(stars) || stars < 1 || stars > 5) return fail(400, 'Escolha de 1 a 5 estrelas.', 'stars_invalid');
+      const info = await run(db, 'INSERT INTO reviews (order_id, establishment_id, stars, comment, created_at) VALUES (?, ?, ?, ?, ?)',
+        order.id, store.id, stars, str(body.comment, 500), nowIso());
+      await auth.audit(db, store.id, 'review_created', `pedido #${order.id}: ${stars} estrela(s)`);
+      const fresh = await getStoreById(db, store.id);
+      return json(201, { id: lastId(info), stars, rating: ratingOf(fresh) });
+    }
+  }
+
+  // --- pedido do cliente (preço recalculado no servidor) ---
+  if (method === 'POST' && seg[1] === 'stores' && seg[3] === 'orders') {
+    const store = await getStoreBySlug(db, seg[2]);
+    if (!store) return fail(404, 'Loja não encontrada.', 'not_found');
+    if (store.suspended) return storeSuspended();
+    if (!store.is_open) return fail(409, 'A loja está fechada no momento.', 'store_closed');
+    const customerName = str(body.customerName, 80);
+    const customerWhatsapp = str(body.customerWhatsapp, 30);
+    const fulfillment = body.fulfillment === 'retirada' ? 'retirada' : 'entrega';
+    const paymentMethod = ['pix', 'cartao', 'dinheiro'].includes(body.paymentMethod) ? body.paymentMethod : 'pix';
+    if (!customerName || customerWhatsapp.replace(/\D/g, '').length < 8) return fail(400, 'Informe nome e WhatsApp válido.');
+    if (fulfillment === 'entrega' && !str(body.address, 300)) return fail(400, 'Informe o endereço de entrega.');
+    const gatewayActive = !!payments.asaasConfig(env).key;
+    const customerCpfCnpj = gatewayActive && paymentMethod !== 'dinheiro'
+      ? payments.validCpfCnpj(body.customerCpfCnpj ?? body.cpfCnpj)
+      : '';
+    if (gatewayActive && paymentMethod !== 'dinheiro' && !customerCpfCnpj) {
+      return fail(400, 'Para pagar pelo Pix, informe um CPF ou CNPJ válido. Ele é usado só para gerar a cobrança.', 'cpf_required');
+    }
+    const itemsIn = Array.isArray(body.items) ? body.items : [];
+    if (!itemsIn.length) return fail(400, 'O pedido precisa de pelo menos um item.');
+
+    const productIds = [...new Set(itemsIn.map((it) => Number(it.productId)).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!productIds.length) return fail(400, 'Um dos produtos não está disponível nesta loja.', 'product_unavailable');
+    const marks = productIds.map(() => '?').join(',');
+    const productRows = await all(db, `SELECT * FROM products WHERE establishment_id = ? AND id IN (${marks})`, store.id, ...productIds);
+    const addonRows = await all(db, `SELECT * FROM addons WHERE product_id IN (${marks})`, ...productIds);
+    const productById = new Map(productRows.map((p) => [p.id, p]));
+    const addonById = new Map(addonRows.map((a) => [a.id, a]));
+
+    const lines = [];
+    let subtotal = 0;
+    for (const it of itemsIn) {
+      const product = productById.get(Number(it.productId));
+      if (!product || !product.available) return fail(400, 'Um dos produtos não está disponível nesta loja.', 'product_unavailable');
+      const qty = intIn(it.qty, 1, 50, 1);
+      const addons = [];
+      let addonsTotal = 0;
+      for (const ad of Array.isArray(it.addons) ? it.addons : []) {
+        const addon = addonById.get(Number(ad.addonId));
+        if (!addon || addon.product_id !== product.id) return fail(400, 'Adicional inválido para este produto.', 'addon_invalid');
+        const aq = intIn(ad.qty, 1, addon.max_qty, 1);
+        if (Number(ad.qty) > addon.max_qty) return fail(400, `Quantidade do adicional "${addon.name}" acima do máximo (${addon.max_qty}).`, 'addon_qty');
+        addons.push({ name: addon.name, priceCents: addon.price_cents, qty: aq });
+        addonsTotal += addon.price_cents * aq;
+      }
+      const lineTotal = (product.price_cents + addonsTotal) * qty;
+      subtotal += lineTotal;
+      lines.push({ product, qty, addons, lineTotal, note: str(it.note, 200) });
+    }
+    const fee = fulfillment === 'retirada' ? 0 : (store.free_above_cents > 0 && subtotal >= store.free_above_cents ? 0 : store.delivery_fee_cents);
+    const total = subtotal + fee;
+    let trackingCode = auth.randomTrackingCode();
+    while (await one(db, 'SELECT id FROM orders WHERE tracking_code = ?', trackingCode)) trackingCode = auth.randomTrackingCode();
+
+    const info = await run(db, `INSERT INTO orders (establishment_id, tracking_code, customer_name, customer_whatsapp, fulfillment, address, payment_method, payment_status, status, subtotal_cents, delivery_fee_cents, total_cents, note, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'aguardando_pagamento', 'novo', ?, ?, ?, ?, ?)`,
+      store.id, trackingCode, customerName, customerWhatsapp, fulfillment, str(body.address, 300), paymentMethod, subtotal, fee, total, str(body.note, 300), nowIso());
+    const orderId = lastId(info);
+    const itemResults = await batch(db, lines.map((line) => [
+      'INSERT INTO order_items (order_id, product_id, product_name, unit_price_cents, qty, line_total_cents, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      orderId, line.product.id, line.product.name, line.product.price_cents, line.qty, line.lineTotal, line.note,
+    ]));
+    const addonStmts = [];
+    lines.forEach((line, i) => {
+      const itemId = lastId(itemResults[i]);
+      for (const a of line.addons) {
+        addonStmts.push(['INSERT INTO order_item_addons (order_item_id, addon_name, price_cents, qty) VALUES (?, ?, ?, ?)', itemId, a.name, a.priceCents, a.qty]);
+      }
+    });
+    await batch(db, addonStmts);
+
+    let order = await one(db, 'SELECT * FROM orders WHERE id = ?', orderId);
+    try {
+      const charge = await payments.createCharge(env, db, { order, store, customerCpfCnpj });
+      await run(db, 'UPDATE orders SET payment_status = ?, payment_ref = ?, pix_payload = ?, pix_qr_image = ?, pix_expires_at = ?, asaas_customer_id = ? WHERE id = ?',
+        charge.status, charge.ref, charge.pixPayload || '', charge.pixQrImage || '', charge.pixExpiresAt || '', charge.asaasCustomerId || '', orderId);
+    } catch (err) {
+      await run(db, 'UPDATE orders SET payment_status = ?, payment_ref = ? WHERE id = ?', 'erro_gateway', String(err.message).slice(0, 200), orderId);
+    }
+    order = await one(db, 'SELECT * FROM orders WHERE id = ?', orderId);
+    const toStore = await whatsapp.sendOrderToStore(env, db, order, store);
+    const note = await whatsapp.notifyCustomer(env, db, order, store, origin);
+    return json(201, {
+      order: await orderView(db, order, { includePixImage: true }),
+      whatsapp: {
+        message: note.message, channel: note.channel, waLink: note.waLink,
+        storeForm: toStore.form, storeWaLink: toStore.waLink, storeChannel: toStore.channel,
+        storeButtonsSent: toStore.buttonsSent,
+      },
+    });
+  }
+
+  // --- acompanhamento com código ---
+  if (method === 'GET' && url.pathname === '/api/orders/track') {
+    const code = str(url.searchParams.get('code'), 20).toUpperCase();
+    if (!code) return fail(400, 'Informe o código de acompanhamento do pedido.', 'code_required');
+    let order = await one(db, 'SELECT * FROM orders WHERE tracking_code = ?', code);
+    if (!order) return fail(404, 'Pedido não encontrado para este código.', 'not_found');
+    order = await payments.refreshPixQr(env, db, order);
+    const store = await getStoreById(db, order.establishment_id);
+    const notifications = await all(db, "SELECT message, channel, created_at FROM notifications WHERE order_id = ? AND recipient = 'cliente' ORDER BY id", order.id);
+    const view = await orderView(db, order, { includePixImage: true });
+    return json(200, {
+      order: view,
+      store: { name: store.name, slug: store.slug, etaMin: store.eta_min, etaMax: store.eta_max, rating: ratingOf(store) },
+      notifications,
+      review: {
+        reviewed: !!view.review,
+        stars: view.review ? view.review.stars : null,
+        canReview: order.status === 'entregue' && !view.review,
+        reviewPath: whatsapp.reviewPath(store, order),
+      },
+    });
+  }
+
+  // --- webhook Asaas ---
+  if (method === 'POST' && url.pathname === '/api/payments/asaas/webhook') {
+    const r = await payments.handleAsaasWebhook(env, db, body, request.headers);
+    return json(r.status, { ok: r.ok, ignored: !!r.ignored });
+  }
+
+  // --- autenticação do dono ---
+  if (method === 'POST' && (url.pathname === '/api/auth/login' || url.pathname === '/api/auth/first-access')) {
+    const store = body.slug ? await getStoreBySlug(db, slugify(body.slug)) : await getStoreById(db, Number(body.storeId));
+    if (!store) return fail(404, 'Loja não encontrada.', 'not_found');
+    if (store.suspended) return storeSuspended();
+    const ip = clientIp(request);
+    if (await auth.isLocked(env, db, store.id, ip)) return fail(429, 'Muitas tentativas erradas. Aguarde alguns minutos e tente de novo.', 'locked');
+    const password = String(body.password || '');
+    if (url.pathname.endsWith('first-access')) {
+      if (store.owner_password_hash) return fail(409, 'Esta loja já tem senha do dono. Use o login normal.', 'password_exists');
+      if (isPublicTest(env) && !(await setupTokenOk(env, request))) {
+        await auth.recordAttempt(db, store.id, ip, false);
+        return fail(403, 'Definir a senha desta loja exige o token de configuração da plataforma.', 'setup_token_required');
+      }
+      if (password.length < 6) return fail(400, 'A senha precisa ter pelo menos 6 caracteres.');
+      await run(db, 'UPDATE establishments SET owner_password_hash = ? WHERE id = ?', await auth.hashPassword(env, password), store.id);
+      await auth.audit(db, store.id, 'first_access_password_set', store.slug);
+      const s = await auth.createSession(env, db, store.id);
+      return json(200, { token: s.token, expiresAt: s.expiresAt, store: publicStore(await getStoreById(db, store.id)) },
+        { 'Set-Cookie': sessionCookie('session', s.token, s.expiresAt, secure) });
+    }
+    if (!store.owner_password_hash) return fail(409, 'Esta loja ainda não tem senha do dono. Faça o primeiro acesso para definir a senha.', 'needs_first_access');
+    const ok = await auth.verifyPassword(env, password, store.owner_password_hash);
+    await auth.recordAttempt(db, store.id, ip, ok);
+    if (!ok) return fail(401, 'Senha do dono incorreta. Acesso ao painel negado.', 'bad_password');
+    const s = await auth.createSession(env, db, store.id);
+    return json(200, { token: s.token, expiresAt: s.expiresAt, store: publicStore(store) },
+      { 'Set-Cookie': sessionCookie('session', s.token, s.expiresAt, secure) });
+  }
+  if (method === 'POST' && url.pathname === '/api/auth/logout') {
+    await auth.destroySession(db, requestToken(request));
+    return json(200, { ok: true }, { 'Set-Cookie': clearCookie('session', secure) });
+  }
+  if (method === 'GET' && url.pathname === '/api/auth/me') {
+    const session = await auth.getSession(db, requestToken(request));
+    if (!session) return fail(401, 'Sessão expirada ou ausente.', 'unauthorized');
+    const meStore = await getStoreById(db, session.establishment_id);
+    if (!meStore) return fail(404, 'Loja não encontrada.', 'not_found');
+    if (meStore.suspended) return storeSuspended();
+    return json(200, { store: publicStore(meStore), expiresAt: session.expires_at });
+  }
+
+  // --- super-admin da plataforma (só a dona da plataforma) ---
+  if (seg[1] === 'admin') {
+    if (method === 'POST' && url.pathname === '/api/admin/login') {
+      const ip = clientIp(request);
+      if (await auth.isLocked(env, db, null, ip)) return fail(429, 'Muitas tentativas erradas. Aguarde alguns minutos e tente de novo.', 'locked');
+      const ok = await adminTokenValid(env, String(body.token || ''));
+      await auth.recordAttempt(db, null, ip, ok);
+      if (!ok) return fail(401, 'Token de administração incorreto.', 'admin_bad_token');
+      const token = randomToken();
+      const ttlHours = Number(env.ADMIN_SESSION_TTL_HOURS || 12);
+      const expiresAt = new Date(Date.now() + ttlHours * 3600 * 1000).toISOString();
+      await run(db, 'INSERT INTO admin_sessions (token_hash, expires_at, created_at) VALUES (?, ?, ?)',
+        await sha256Hex(token), expiresAt, nowIso());
+      await auth.audit(db, null, 'admin_login', '');
+      return json(200, { token, expiresAt }, { 'Set-Cookie': sessionCookie('admin_session', token, expiresAt, secure) });
+    }
+    if (method === 'POST' && url.pathname === '/api/admin/logout') {
+      const t = adminRequestToken(request);
+      if (t) await run(db, 'DELETE FROM admin_sessions WHERE token_hash = ?', await sha256Hex(t));
+      return json(200, { ok: true }, { 'Set-Cookie': clearCookie('admin_session', secure) });
+    }
+    if (!(await requireAdmin(env, db, request))) {
+      return fail(401, 'Acesso de administração exige login com o token da plataforma.', 'admin_unauthorized');
+    }
+    const storeStats = async (store) => {
+      const agg = await one(db, "SELECT COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS revenue, MAX(created_at) AS last FROM orders WHERE establishment_id = ? AND status != 'cancelado'", store.id);
+      return {
+        ...publicStore(store),
+        suspendedReason: store.suspended_reason || '',
+        ordersCount: agg.n, revenueCents: agg.revenue, lastOrderAt: agg.last || null,
+        createdAt: store.created_at,
+      };
+    };
+    if (method === 'GET' && url.pathname === '/api/admin/me') return json(200, { ok: true, role: 'platform_admin' });
+    if (method === 'GET' && url.pathname === '/api/admin/overview') {
+      const stores = await all(db, `${STORE_WITH_RATING} ORDER BY e.id`);
+      const totals = await one(db, "SELECT COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS revenue FROM orders WHERE status != 'cancelado'");
+      const reviews = await one(db, 'SELECT COUNT(*) AS n FROM reviews');
+      return json(200, {
+        storesTotal: stores.length,
+        storesActive: stores.filter((s) => !s.suspended).length,
+        storesSuspended: stores.filter((s) => s.suspended).length,
+        ordersTotal: totals.n,
+        revenueCents: totals.revenue,
+        reviewsTotal: reviews.n,
+      });
+    }
+    if (method === 'GET' && url.pathname === '/api/admin/stores') {
+      const stores = await all(db, `${STORE_WITH_RATING} ORDER BY e.id`);
+      const stats = [];
+      for (const s of stores) stats.push(await storeStats(s));
+      return json(200, { stores: stats });
+    }
+    if (seg[2] === 'stores' && seg[3]) {
+      const store = await getStoreById(db, Number(seg[3]));
+      if (!store) return fail(404, 'Loja não encontrada.', 'not_found');
+      if (method === 'PATCH' && seg[4] === 'suspend') {
+        const suspended = body.suspended === true;
+        await run(db, 'UPDATE establishments SET suspended = ?, suspended_reason = ? WHERE id = ?',
+          suspended ? 1 : 0, suspended ? str(body.reason, 200) : '', store.id);
+        if (suspended) await run(db, 'DELETE FROM sessions WHERE establishment_id = ?', store.id);
+        await auth.audit(db, store.id, suspended ? 'store_suspended' : 'store_reactivated', str(body.reason, 200));
+        return json(200, { store: await storeStats(await getStoreById(db, store.id)) });
+      }
+      if (method === 'POST' && seg[4] === 'reset-password') {
+        const newPassword = String(body.newPassword || '');
+        if (newPassword.length < 6) return fail(400, 'A nova senha precisa ter pelo menos 6 caracteres.');
+        await run(db, 'UPDATE establishments SET owner_password_hash = ? WHERE id = ?', await auth.hashPassword(env, newPassword), store.id);
+        await run(db, 'DELETE FROM sessions WHERE establishment_id = ?', store.id);
+        await auth.audit(db, store.id, 'admin_password_reset', '');
+        return json(200, { ok: true, store: await storeStats(await getStoreById(db, store.id)) });
+      }
+    }
+    return fail(404, 'Rota de administração não encontrada.', 'not_found');
+  }
+
+  // --- área do dono (isolamento multi-tenant) ---
+  if (seg[1] === 'owner') {
+    const storeId = Number(seg[2]);
+    const ctx = await requireOwner(env, db, request, storeId);
+    if (ctx.error) return ctx.error;
+    const { store } = ctx;
+    const rest = seg.slice(3);
+
+    if (method === 'GET' && rest.length === 1 && rest[0] === 'store') return json(200, { store: publicStore(store) });
+    if (method === 'GET' && rest.length === 1 && rest[0] === 'reviews') {
+      const rows = await all(db, 'SELECT * FROM reviews WHERE establishment_id = ? ORDER BY id DESC LIMIT 50', store.id);
+      return json(200, {
+        rating: ratingOf(store),
+        reviews: rows.map((r) => ({ id: r.id, orderId: r.order_id, stars: r.stars, comment: r.comment, createdAt: r.created_at })),
+      });
+    }
+    if (method === 'PUT' && rest.length === 1 && rest[0] === 'store') {
+      const newPassword = String(body.newPassword || '');
+      if (newPassword) {
+        if (!(await auth.verifyPassword(env, String(body.currentPassword || ''), store.owner_password_hash))) {
+          return fail(401, 'Senha atual incorreta para trocar a senha.', 'bad_password');
+        }
+        if (newPassword.length < 6) return fail(400, 'A nova senha precisa ter pelo menos 6 caracteres.');
+        await run(db, 'UPDATE establishments SET owner_password_hash = ? WHERE id = ?', await auth.hashPassword(env, newPassword), store.id);
+        await auth.audit(db, store.id, 'password_changed', '');
+      }
+      await run(db, `UPDATE establishments SET name = ?, kind = ?, tagline = ?, address = ?, whatsapp = ?, delivery_fee_cents = ?, eta_min = ?, eta_max = ?, free_above_cents = ?, is_open = ? WHERE id = ?`,
+        str(body.name, 80) || store.name, str(body.kind, 30) || store.kind, str(body.tagline, 120), str(body.address, 200), str(body.whatsapp, 30),
+        intIn(body.deliveryFeeCents, 0, 100000, store.delivery_fee_cents), intIn(body.etaMin, 0, 600, store.eta_min),
+        intIn(body.etaMax, 0, 900, store.eta_max), intIn(body.freeAboveCents, 0, 10000000, store.free_above_cents),
+        body.isOpen === false ? 0 : 1, store.id);
+      await auth.audit(db, store.id, 'store_updated', '');
+      return json(200, { store: publicStore(await getStoreById(db, store.id)) });
+    }
+    if (method === 'DELETE' && rest.length === 1 && rest[0] === 'store') {
+      if (!(await auth.verifyPassword(env, String(body.password || ''), store.owner_password_hash))) {
+        return fail(401, 'Senha incorreta para excluir a loja.', 'bad_password');
+      }
+      await run(db, 'DELETE FROM establishments WHERE id = ?', store.id);
+      return json(200, { ok: true });
+    }
+
+    if (rest[0] === 'uploads') {
+      if (method === 'POST' && rest.length === 1) {
+        const photo = parsePhotoDataUrl(body.dataUrl);
+        if (photo.error) return fail(400, photo.error, 'photo_invalid');
+        const count = await one(db, 'SELECT COUNT(*) AS n FROM uploads WHERE establishment_id = ?', store.id);
+        if (count.n >= 200) return fail(409, 'Limite de fotos da loja atingido. Exclua produtos antigos antes de enviar novas fotos.', 'photo_limit');
+        const info = await run(db, 'INSERT INTO uploads (establishment_id, mime, data, byte_size, created_at) VALUES (?, ?, ?, ?, ?)',
+          store.id, photo.mime, photo.bytes, photo.bytes.length, nowIso());
+        const id = lastId(info);
+        await auth.audit(db, store.id, 'product_photo_uploaded', `upload:${id} ${photo.mime} ${photo.bytes.length} bytes`);
+        return json(201, { id, image: `upload:${id}`, url: `/api/uploads/${id}`, byteSize: photo.bytes.length });
+      }
+    }
+
+    if (rest[0] === 'categories') {
+      if (method === 'GET') return json(200, { categories: (await menuFor(db, store)).categories });
+      if (method === 'POST') {
+        const name = str(body.name, 60);
+        if (!name) return fail(400, 'Nome da categoria é obrigatório.');
+        const info = await run(db, 'INSERT INTO categories (establishment_id, name, sort) VALUES (?, ?, ?)', store.id, name, intIn(body.sort, 0, 999, 0));
+        return json(201, { id: lastId(info), name });
+      }
+      const cat = await one(db, 'SELECT * FROM categories WHERE id = ? AND establishment_id = ?', Number(rest[1]), store.id);
+      if (!cat) return fail(404, 'Categoria não encontrada nesta loja.', 'not_found');
+      if (method === 'PUT') { await run(db, 'UPDATE categories SET name = ? WHERE id = ?', str(body.name, 60) || cat.name, cat.id); return json(200, { ok: true }); }
+      if (method === 'DELETE') { await run(db, 'DELETE FROM categories WHERE id = ?', cat.id); await auth.audit(db, store.id, 'category_deleted', cat.name); return json(200, { ok: true }); }
+    }
+
+    if (rest[0] === 'products') {
+      if (method === 'GET') return json(200, { categories: (await menuFor(db, store)).categories });
+      const saveAddons = async (productId) => {
+        const stmts = [['DELETE FROM addons WHERE product_id = ?', productId]];
+        for (const a of Array.isArray(body.addons) ? body.addons : []) {
+          stmts.push(['INSERT INTO addons (product_id, name, price_cents, max_qty) VALUES (?, ?, ?, ?)',
+            productId, str(a.name, 60), intIn(a.priceCents, 0, 1000000, 0), intIn(a.maxQty, 1, 20, 1)]);
+        }
+        await batch(db, stmts);
+      };
+      if (method === 'POST') {
+        const cat = await one(db, 'SELECT * FROM categories WHERE id = ? AND establishment_id = ?', Number(body.categoryId), store.id);
+        if (!cat) return fail(400, 'Categoria inválida para esta loja.');
+        const image = await validProductImage(db, store.id, body.image);
+        if (!image.ok) return fail(400, 'Foto inválida para esta loja. Envie a foto pelo painel antes de salvar o produto.', 'photo_invalid');
+        const info = await run(db, 'INSERT INTO products (establishment_id, category_id, name, description, price_cents, image, model_kind, available) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          store.id, cat.id, str(body.name, 80), str(body.description, 300), intIn(body.priceCents, 0, 10000000, 0), image.value, str(body.modelKind, 20) || 'plate', body.available === false ? 0 : 1);
+        const productId = lastId(info);
+        await saveAddons(productId);
+        await auth.audit(db, store.id, 'product_created', str(body.name, 80));
+        return json(201, { id: productId });
+      }
+      const product = await one(db, 'SELECT * FROM products WHERE id = ? AND establishment_id = ?', Number(rest[1]), store.id);
+      if (!product) return fail(404, 'Produto não encontrado nesta loja.', 'not_found');
+      if (method === 'PUT') {
+        const newPrice = intIn(body.priceCents, 0, 10000000, product.price_cents);
+        const image = await validProductImage(db, store.id, body.image === undefined ? product.image : body.image);
+        if (!image.ok) return fail(400, 'Foto inválida para esta loja. Envie a foto pelo painel antes de salvar o produto.', 'photo_invalid');
+        await run(db, 'UPDATE products SET name = ?, description = ?, price_cents = ?, image = ?, model_kind = ?, available = ? WHERE id = ?',
+          str(body.name, 80) || product.name, str(body.description, 300), newPrice, image.value || product.image, str(body.modelKind, 20) || product.model_kind, body.available === false ? 0 : 1, product.id);
+        await saveAddons(product.id);
+        if (image.value && image.value !== product.image) await deleteUploadIfOwned(db, store.id, product.image);
+        if (newPrice !== product.price_cents) await auth.audit(db, store.id, 'price_changed', `${product.name}: ${product.price_cents} -> ${newPrice}`);
+        return json(200, { ok: true });
+      }
+      if (method === 'DELETE') {
+        await run(db, 'DELETE FROM products WHERE id = ?', product.id);
+        await deleteUploadIfOwned(db, store.id, product.image);
+        await auth.audit(db, store.id, 'product_deleted', product.name);
+        return json(200, { ok: true });
+      }
+    }
+
+    if (rest[0] === 'orders') {
+      if (method === 'GET' && rest.length === 1) {
+        const limit = intIn(url.searchParams.get('limit'), 1, 100, 60);
+        const rows = await all(db, 'SELECT * FROM orders WHERE establishment_id = ? ORDER BY id DESC LIMIT ?', store.id, limit);
+        return json(200, { orders: await orderViews(db, rows) });
+      }
+      const order = await one(db, 'SELECT * FROM orders WHERE id = ? AND establishment_id = ?', Number(rest[1]), store.id);
+      if (!order) return fail(404, 'Pedido não encontrado nesta loja.', 'not_found');
+      if (method === 'GET' && rest[2] === 'notifications') {
+        const rows = await all(db, 'SELECT * FROM notifications WHERE order_id = ? ORDER BY id', order.id);
+        return json(200, { notifications: rows.map((n) => ({ id: n.id, message: n.message, channel: n.channel, waLink: n.wa_link, recipient: n.recipient || 'cliente', createdAt: n.created_at })) });
+      }
+      if (method === 'PATCH' && rest[2] === 'status') {
+        const status = str(body.status, 30);
+        if (!ORDER_STATUSES.includes(status)) return fail(400, 'Status inválido.');
+        if (TERMINAL.includes(order.status)) return fail(409, 'Pedido já encerrado; o status não pode mudar.', 'order_closed');
+        if (!(STATUS_TRANSITIONS[order.status] || []).includes(status)) {
+          return fail(409, `Transição de status inválida: ${order.status} -> ${status}.`, 'invalid_transition');
+        }
+        await run(db, 'UPDATE orders SET status = ? WHERE id = ?', status, order.id);
+        const updated = await one(db, 'SELECT * FROM orders WHERE id = ?', order.id);
+        const note = await whatsapp.notifyCustomer(env, db, updated, store, origin);
+        await auth.audit(db, store.id, 'order_status', `#${order.id} -> ${status}`);
+        return json(200, { order: await orderView(db, updated), whatsapp: { message: note.message, channel: note.channel, waLink: note.waLink } });
+      }
+    }
+
+    if (method === 'GET' && rest[0] === 'finance') {
+      const tz = env.TZ_NAME || 'America/Sao_Paulo';
+      const today = dayKey(nowIso(), tz);
+      // created_at é UTC; America/Sao_Paulo é UTC-3 sem horário de verão desde 2019.
+      const agg = await one(db, `
+        SELECT
+          COALESCE(SUM(CASE WHEN date(created_at, '-3 hours') = ? THEN total_cents ELSE 0 END), 0) AS today_cents,
+          SUM(CASE WHEN date(created_at, '-3 hours') = ? THEN 1 ELSE 0 END) AS today_orders,
+          COALESCE(SUM(CASE WHEN date(created_at, '-3 hours') >= ? THEN total_cents ELSE 0 END), 0) AS week_cents,
+          SUM(CASE WHEN date(created_at, '-3 hours') >= ? THEN 1 ELSE 0 END) AS week_orders,
+          COALESCE(SUM(CASE WHEN date(created_at, '-3 hours') >= ? THEN total_cents ELSE 0 END), 0) AS month_cents,
+          SUM(CASE WHEN date(created_at, '-3 hours') >= ? THEN 1 ELSE 0 END) AS month_orders,
+          SUM(CASE WHEN status = 'novo' THEN 1 ELSE 0 END) AS pending
+        FROM orders WHERE establishment_id = ? AND status != 'cancelado'`,
+        today, today, shiftDay(today, -6), shiftDay(today, -6), shiftDay(today, -29), shiftDay(today, -29), store.id);
+      const dailyRows = await all(db, `
+        SELECT date(created_at, '-3 hours') AS day, COALESCE(SUM(total_cents), 0) AS total
+        FROM orders WHERE establishment_id = ? AND status != 'cancelado' AND date(created_at, '-3 hours') >= ?
+        GROUP BY day`, store.id, shiftDay(today, -6));
+      const dailyByKey = new Map(dailyRows.map((r) => [r.day, r.total]));
+      const daily = [];
+      for (let i = 6; i >= 0; i--) {
+        const key = shiftDay(today, -i);
+        daily.push({ day: dayLabel(key), totalCents: dailyByKey.get(key) || 0 });
+      }
+      const topProducts = await all(db, `
+        SELECT i.product_name AS name, SUM(i.qty) AS qty, SUM(i.line_total_cents) AS total_cents
+        FROM order_items i JOIN orders o ON o.id = i.order_id
+        WHERE o.establishment_id = ? AND o.status != 'cancelado' AND date(o.created_at, '-3 hours') >= ?
+        GROUP BY i.product_name ORDER BY qty DESC LIMIT 5`, store.id, shiftDay(today, -29));
+      return json(200, {
+        todayCents: agg.today_cents, todayOrders: agg.today_orders || 0,
+        weekCents: agg.week_cents, weekOrders: agg.week_orders || 0,
+        monthCents: agg.month_cents, monthOrders: agg.month_orders || 0,
+        avgTicketCents: agg.month_orders ? Math.round(agg.month_cents / agg.month_orders) : 0,
+        pendingCount: agg.pending || 0,
+        daily,
+        topProducts: topProducts.map((t) => ({ name: t.name, qty: t.qty, totalCents: t.total_cents })),
+      });
+    }
+
+    if (rest[0] === 'inventory') {
+      const view = (r) => ({ id: r.id, name: r.name, qty: r.qty, unit: r.unit, minQty: r.min_qty, low: r.qty <= r.min_qty });
+      if (method === 'GET') {
+        const rows = await all(db, 'SELECT * FROM inventory_items WHERE establishment_id = ? ORDER BY name', store.id);
+        return json(200, { items: rows.map(view) });
+      }
+      if (method === 'POST' && rest.length === 1) {
+        const info = await run(db, 'INSERT INTO inventory_items (establishment_id, name, qty, unit, min_qty) VALUES (?, ?, ?, ?, ?)',
+          store.id, str(body.name, 80), Number(body.qty) || 0, str(body.unit, 10) || 'un', Number(body.minQty) || 0);
+        return json(201, { id: lastId(info) });
+      }
+      const item = await one(db, 'SELECT * FROM inventory_items WHERE id = ? AND establishment_id = ?', Number(rest[1]), store.id);
+      if (!item) return fail(404, 'Item de estoque não encontrado nesta loja.', 'not_found');
+      if (method === 'POST' && rest[2] === 'adjust') {
+        const next = Math.max(0, item.qty + (Number(body.delta) || 0));
+        await run(db, 'UPDATE inventory_items SET qty = ? WHERE id = ?', next, item.id);
+        return json(200, { item: view({ ...item, qty: next }) });
+      }
+      if (method === 'PUT') {
+        await run(db, 'UPDATE inventory_items SET name = ?, qty = ?, unit = ?, min_qty = ? WHERE id = ?',
+          str(body.name, 80) || item.name, Number(body.qty ?? item.qty), str(body.unit, 10) || item.unit, Number(body.minQty ?? item.min_qty), item.id);
+        return json(200, { ok: true });
+      }
+      if (method === 'DELETE') { await run(db, 'DELETE FROM inventory_items WHERE id = ?', item.id); return json(200, { ok: true }); }
+    }
+
+    if (rest[0] === 'shopping') {
+      const view = (r) => ({ id: r.id, name: r.name, qty: r.qty, unit: r.unit, bought: !!r.bought, createdAt: r.created_at });
+      if (method === 'GET') {
+        const rows = await all(db, 'SELECT * FROM shopping_items WHERE establishment_id = ? ORDER BY bought, id DESC', store.id);
+        return json(200, { items: rows.map(view) });
+      }
+      if (method === 'POST' && rest[1] === 'from-low-stock') {
+        const low = await all(db, 'SELECT * FROM inventory_items WHERE establishment_id = ? AND qty <= min_qty', store.id);
+        const existing = await all(db, 'SELECT name FROM shopping_items WHERE establishment_id = ? AND bought = 0', store.id);
+        const existingNames = new Set(existing.map((r) => r.name));
+        const stmts = low.filter((item) => !existingNames.has(item.name)).map((item) => [
+          'INSERT INTO shopping_items (establishment_id, name, qty, unit, bought, created_at) VALUES (?, ?, ?, ?, 0, ?)',
+          store.id, item.name, Math.max(1, item.min_qty - item.qty + 1), item.unit, nowIso(),
+        ]);
+        await batch(db, stmts);
+        return json(200, { added: stmts.length });
+      }
+      if (method === 'POST') {
+        const info = await run(db, 'INSERT INTO shopping_items (establishment_id, name, qty, unit, bought, created_at) VALUES (?, ?, ?, ?, 0, ?)',
+          store.id, str(body.name, 80), Number(body.qty) || 1, str(body.unit, 10) || 'un', nowIso());
+        return json(201, { id: lastId(info) });
+      }
+      const item = await one(db, 'SELECT * FROM shopping_items WHERE id = ? AND establishment_id = ?', Number(rest[1]), store.id);
+      if (!item) return fail(404, 'Item da lista não encontrado nesta loja.', 'not_found');
+      if (method === 'PUT') {
+        await run(db, 'UPDATE shopping_items SET name = ?, qty = ?, unit = ?, bought = ? WHERE id = ?',
+          str(body.name, 80) || item.name, Number(body.qty ?? item.qty), str(body.unit, 10) || item.unit, body.bought ? 1 : 0, item.id);
+        return json(200, { ok: true });
+      }
+      if (method === 'DELETE') { await run(db, 'DELETE FROM shopping_items WHERE id = ?', item.id); return json(200, { ok: true }); }
+    }
+
+    if (method === 'GET' && rest[0] === 'audit') {
+      const rows = await all(db, 'SELECT * FROM audit_log WHERE establishment_id = ? ORDER BY id DESC LIMIT 50', store.id);
+      return json(200, { entries: rows.map((r) => ({ id: r.id, action: r.action, detail: r.detail, createdAt: r.created_at })) });
+    }
+  }
+
+  return fail(404, 'Rota da API não encontrada.', 'not_found');
+}
