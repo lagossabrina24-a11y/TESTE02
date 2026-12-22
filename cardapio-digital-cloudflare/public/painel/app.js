@@ -2165,8 +2165,18 @@ async function renderImport() {
         showLowQuality(err.data && err.data.quality);
         return;
       }
-      showError(`<div class="error-box">Li o cardápio, mas não consegui subir agora (${esc(err.message)}).
-        Nada foi publicado; tente de novo em instantes.</div>`);
+      /* A leitura NÃO se perde num erro de envio: o draft fica guardado
+         e o botão reenvia as informações lidas sem precisar da foto. */
+      showError(`<div class="error-box">Li o cardápio, mas o envio falhou agora (${esc(err.message)}).
+        As informações lidas estão guardadas aqui — toque para enviar de novo, sem anexar a foto outra vez.</div>
+        <div class="row-actions" style="margin-top:10px">
+          <button class="btn" id="importRetryUpload" type="button">Enviar as informações lidas</button>
+        </div>`);
+      document.getElementById('importRetryUpload').addEventListener('click', async () => {
+        setBusy(true);
+        try { await processDraft(showProgress(2, 10), fromPhoto); }
+        finally { setBusy(false); }
+      });
     }
   }
 

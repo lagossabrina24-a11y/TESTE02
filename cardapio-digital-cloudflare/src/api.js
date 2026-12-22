@@ -808,25 +808,37 @@ async function importMenu(db, store, categories, skippedNoPrice = [], skippedSus
   /* Estado atual da loja para deduplicar: categoria pelo nome normalizado
      e produtos já existentes dentro de cada categoria. */
   const existingRows = await all(db, `
-    SELECT c.id AS cid, c.name AS cname, p.name AS pname
-    FROM categories c LEFT JOIN products p ON p.category_id = c.id
+    SELECT c.id AS cid, c.name AS cname, p.id AS pid, p.name AS pname, a.name AS aname
+    FROM categories c
+    LEFT JOIN products p ON p.category_id = c.id
+    LEFT JOIN addons a ON a.product_id = p.id
     WHERE c.establishment_id = ?`, store.id);
   const byCategory = new Map();
   for (const row of existingRows) {
     const key = importNameKey(row.cname);
-    if (!byCategory.has(key)) byCategory.set(key, { id: row.cid, productKeys: new Set() });
-    if (row.pname) byCategory.get(key).productKeys.add(importNameKey(row.pname));
+    if (!byCategory.has(key)) byCategory.set(key, { id: row.cid, products: new Map() });
+    if (row.pname) {
+      const entry = byCategory.get(key);
+      const prodKey = importNameKey(row.pname);
+      if (!entry.products.has(prodKey)) entry.products.set(prodKey, { id: row.pid, addonKeys: new Set() });
+      if (row.aname) entry.products.get(prodKey).addonKeys.add(importNameKey(row.aname));
+    }
   }
   const baseSort = byCategory.size;
   const skippedDuplicates = [];
   const newCategories = [];
   const productRows = [];
+  /* Adicionais faltantes de produto já existente: se uma importação
+     anterior gravou o produto mas falhou nos adicionais (ex.: batch
+     grande recusado pelo D1), reimportar a mesma foto completa o que
+     falta em vez de só pular o duplicado para sempre. */
+  const missingAddonStmts = [];
   let reusedCategories = 0;
   for (const cat of categories) {
     const catKey = importNameKey(cat.name);
     let entry = byCategory.get(catKey);
     if (!entry) {
-      entry = { id: null, productKeys: new Set(), planIndex: newCategories.length };
+      entry = { id: null, products: new Map(), planIndex: newCategories.length };
       byCategory.set(catKey, entry);
       newCategories.push(cat);
     } else if (entry.id !== null && !entry.countedReuse) {
@@ -835,11 +847,21 @@ async function importMenu(db, store, categories, skippedNoPrice = [], skippedSus
     }
     for (const p of cat.products) {
       const prodKey = importNameKey(p.name);
-      if (entry.productKeys.has(prodKey)) {
+      const existing = entry.products.get(prodKey);
+      if (existing) {
         skippedDuplicates.push({ category: cat.name, name: p.name, kind: 'produto' });
+        if (existing.id) {
+          for (const a of p.addons || []) {
+            const addonKey = importNameKey(a.name);
+            if (existing.addonKeys.has(addonKey)) continue;
+            existing.addonKeys.add(addonKey);
+            missingAddonStmts.push(['INSERT INTO addons (product_id, name, price_cents, max_qty) VALUES (?, ?, ?, ?)',
+              existing.id, a.name, a.priceCents, a.maxQty]);
+          }
+        }
         continue;
       }
-      entry.productKeys.add(prodKey);
+      entry.products.set(prodKey, { id: null, addonKeys: new Set((p.addons || []).map((a) => importNameKey(a.name))) });
       productRows.push({ categoryEntry: entry, ...p });
     }
   }
@@ -863,8 +885,11 @@ async function importMenu(db, store, categories, skippedNoPrice = [], skippedSus
       addonStmts.push(['INSERT INTO addons (product_id, name, price_cents, max_qty) VALUES (?, ?, ?, ?)', productId, a.name, a.priceCents, a.maxQty]);
     }
   });
-  await batch(db, addonStmts);
-  const counts = { categories: categoriesToCreate.length, products: productRows.length, addons: addonStmts.length };
+  await batch(db, [...addonStmts, ...missingAddonStmts]);
+  const counts = {
+    categories: categoriesToCreate.length, products: productRows.length,
+    addons: addonStmts.length + missingAddonStmts.length,
+  };
   await auth.audit(db, store.id, 'menu_imported',
     `${counts.categories} categorias, ${counts.products} produtos, ${counts.addons} adicionais`
     + (skippedNoPrice.length ? `, ${skippedNoPrice.length} sem preço fora` : '')

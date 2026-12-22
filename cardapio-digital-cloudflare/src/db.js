@@ -15,10 +15,24 @@ export async function all(db, sql, ...params) {
 export async function run(db, sql, ...params) {
   return db.prepare(sql).bind(...params).run();
 }
-/** Executa várias escritas em um único batch; devolve os resultados. */
+/**
+ * Executa várias escritas em batches; devolve os resultados na ordem.
+ * O D1 em produção recusa batch grande demais (D1_BATCH_TOO_LARGE, teto
+ * de ~100 statements por batch): a importação da foto da pizzaria gera
+ * ~270 inserts de adicionais (13 adicionais × 20 pizzas) e a gravação
+ * inteira falhava depois da leitura — "lê mas não envia". Por isso
+ * fatiamos em lotes de 50 statements por db.batch(). Cada lote continua
+ * transacional; entre lotes, quem chama já tolera reexecução (ex.: a
+ * importação deduplica e completa adicionais faltantes ao reimportar).
+ */
+const BATCH_CHUNK = 50;
 export async function batch(db, statements) {
-  if (!statements.length) return [];
-  return db.batch(statements.map(([sql, ...params]) => db.prepare(sql).bind(...params)));
+  const results = [];
+  for (let i = 0; i < statements.length; i += BATCH_CHUNK) {
+    const chunk = statements.slice(i, i + BATCH_CHUNK);
+    results.push(...await db.batch(chunk.map(([sql, ...params]) => db.prepare(sql).bind(...params))));
+  }
+  return results;
 }
 export function lastId(result) {
   return Number(result?.meta?.last_row_id || 0);

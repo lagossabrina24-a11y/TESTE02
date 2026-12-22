@@ -1053,6 +1053,78 @@ try {
     r.status === 201 && r.data.created.products === 1,
     JSON.stringify(r.data));
 
+  /* Caso real 22/12 18:53 ("lê mas não envia as informações"): a foto da
+     pizzaria lida pela visão gera 26 produtos e ~270 adicionais (13 por
+     pizza + tamanhos). Gravar isso num batch D1 único estoura o teto de
+     statements do D1 em produção e o envio inteiro falhava. O fluxo
+     visão (parseVisionMenu) -> painel (autoPublish) -> servidor precisa
+     publicar tudo, e reimportar não duplica nem perde adicional. */
+  const fotoAddons = [['Borda recheada', 1000], ['Catupiry', 600], ['Cheddar', 600],
+    ['Mussarela extra', 700], ['Bacon', 700], ['Calabresa', 600], ['Frango', 600],
+    ['Presunto', 500], ['Milho', 400], ['Ovo', 300], ['Cebola', 300], ['Azeitona', 300],
+    ['Chocolate extra', 600]].map(([name, priceCents]) => ({ name, priceCents, maxQty: 1 }));
+  const fotoPizza = (name, priceCents) => ({
+    name, description: 'mussarela e molho de tomate', priceCents,
+    addons: [{ name: 'Tamanho Média', priceCents: 1000, maxQty: 1 },
+      { name: 'Tamanho Grande', priceCents: 2000, maxQty: 1 }, ...fotoAddons],
+  });
+  const visionJson = JSON.stringify({ categories: [
+    { name: 'Pizzas Tradicionais Foto', products: ['Mussarela', 'Calabresa', 'Marguerita', 'Portuguesa',
+      'Frango', 'Frango com Catupiry', 'Presunto', 'Milho com Bacon', 'Napolitana', 'Baiana']
+      .map((n) => fotoPizza(n, 3500)) },
+    { name: 'Pizzas Especiais Foto', products: ['4 Queijos', '5 Queijos', 'Bacon Especial',
+      'Lombo Canadense', 'Moda da Casa', 'Carne de Sol', 'Pepperoni', 'Filé com Cheddar']
+      .map((n) => fotoPizza(n, 4200)) },
+    { name: 'Pizzas Doces Foto', products: ['Chocolate', 'Prestígio']
+      .map((n) => ({ name: n, description: 'chocolate', priceCents: 3800, addons: [] })) },
+    { name: 'Bebidas Foto', products: [['Refrigerante lata 350 ml', 600], ['Refrigerante 600 ml', 900],
+      ['Refrigerante 1 litro', 1100], ['Refrigerante 2 litros', 1500], ['Água mineral 500 ml', 350],
+      ['Suco lata', 700]].map(([name, priceCents]) => ({ name, description: '', priceCents, addons: [] })) },
+  ] });
+  const fotoCategories = parseVisionMenu(visionJson).categories;
+  r = await req('POST', '/api/owner/menu/import', {
+    cookie: ownerCookie,
+    body: { categories: fotoCategories, autoPublish: true, manualReview: false },
+  });
+  check('foto da pizzaria inteira publica: 26 produtos e 270 adicionais enviados',
+    r.status === 201 && r.data.created.categories === 4 && r.data.created.products === 26
+    && r.data.created.addons === 270,
+    `status=${r.status} ${JSON.stringify(r.data).slice(0, 300)}`);
+  r = await req('POST', '/api/owner/menu/import', {
+    cookie: ownerCookie,
+    body: { categories: fotoCategories, autoPublish: true, manualReview: false },
+  });
+  check('reimportar a mesma foto não duplica produto nem adicional',
+    r.status === 201 && r.data.created.products === 0 && r.data.created.addons === 0
+    && (r.data.skippedDuplicates || []).length === 26,
+    `status=${r.status} ${JSON.stringify(r.data).slice(0, 300)}`);
+
+  /* Importação anterior que gravou produto sem adicionais: reimportar
+     completa os adicionais faltantes em vez de pular o duplicado. */
+  r = await req('POST', '/api/owner/menu/import', {
+    cookie: ownerCookie,
+    body: { autoPublish: true, categories: [{ name: 'Foto Incompleta', products: [
+      { name: 'Pizza Sem Adicional', priceCents: 4000, addons: [] },
+      { name: 'Pizza Companheira Um', priceCents: 4100, addons: [] },
+      { name: 'Pizza Companheira Dois', priceCents: 4200, addons: [] },
+    ] }] },
+  });
+  const incompletaStatus = r.status;
+  r = await req('POST', '/api/owner/menu/import', {
+    cookie: ownerCookie,
+    body: { autoPublish: true, categories: [{ name: 'Foto Incompleta', products: [
+      { name: 'Pizza Sem Adicional', priceCents: 4000,
+        addons: [{ name: 'Borda recheada', priceCents: 1000, maxQty: 1 },
+          { name: 'Catupiry', priceCents: 600, maxQty: 1 }] },
+      { name: 'Pizza Companheira Um', priceCents: 4100, addons: [] },
+      { name: 'Pizza Companheira Dois', priceCents: 4200, addons: [] },
+    ] }] },
+  });
+  check('reimportar completa adicionais faltantes de produto já existente',
+    incompletaStatus === 201 && r.status === 201 && r.data.created.products === 0
+    && r.data.created.addons === 2,
+    `status=${r.status} ${JSON.stringify(r.data).slice(0, 300)}`);
+
   /* super-admin */
   r = await req('GET', '/api/admin/stores');
   check('admin sem token é recusado', r.status === 401);
