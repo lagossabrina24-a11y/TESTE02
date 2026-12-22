@@ -33,6 +33,68 @@ function imageUrl(image) {
   if (m) return `/api/uploads/${m[1]}`;
   return `/cliente/assets/${image}`;
 }
+/* Fotos de demonstração de pizza: produto de pizzaria SEM foto própria
+   mostra a imagem do sabor pelo nome, só na exibição (nada muda nos
+   dados da loja). A foto enviada pelo dono tem prioridade e substitui
+   na hora. As imagens vivem embutidas em pizza-images.js (texto) e só
+   são carregadas quando a loja é pizzaria. */
+const DEMO_PIZZA_IMAGES = [
+  [/chocolate|prestigio|nutella|doce|morango|banana|brigadeiro/, 'doce'],
+  [/queijo/, 'queijos'],
+  [/calabresa|pepperoni|baiana|bacon/, 'calabresa'],
+  [/portuguesa|frango|presunto|milho|lombo|carne de sol|file|moda/, 'portuguesa'],
+  [/mussarela|marguerita|margherita|napolitana/, 'mussarela'],
+];
+let pizzaImagesPromise = null;
+function demoPizzaData(key) {
+  return (window.DEMO_PIZZA_DATA && window.DEMO_PIZZA_DATA[key]) || null;
+}
+function ensurePizzaImages() {
+  if (window.DEMO_PIZZA_DATA) return Promise.resolve();
+  if (!pizzaImagesPromise) {
+    pizzaImagesPromise = new Promise((resolve) => {
+      const script = document.createElement('script');
+      script.src = '/cliente/pizza-images.js?v=20261222j';
+      script.onload = () => resolve();
+      script.onerror = () => resolve();
+      document.head.appendChild(script);
+    });
+  }
+  return pizzaImagesPromise;
+}
+function menuNeedsPizzaImages(menu) {
+  const store = menu.store || {};
+  if (store.kind === 'pizzaria' || /pizza/.test(plainText(store.name))) return true;
+  return (menu.categories || []).some((cat) => /pizza/.test(plainText(cat.name))
+    || cat.products.some((p) => !p.image && /pizza/.test(plainText(p.name))));
+}
+function plainText(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+function productImageUrl(product, categoryName) {
+  if (product && product.image) return imageUrl(product.image);
+  const name = plainText(product && product.name);
+  const cat = plainText(categoryName);
+  const store = state.store || {};
+  const isPizzeria = store.kind === 'pizzaria' || /pizza/.test(plainText(store.name)) || /pizza/.test(cat) || /pizza/.test(name);
+  if (isPizzeria) {
+    if (/bebida|refrigerante|suco|agua|cerveja/.test(cat) || /refrigerante|suco|agua mineral|cerveja/.test(name)) {
+      return /refrigerante/.test(name) ? '/cliente/assets/refrigerante.jpg' : '/cliente/assets/placeholder-drink.svg';
+    }
+    for (const [pattern, key] of DEMO_PIZZA_IMAGES) {
+      if (pattern.test(name)) return demoPizzaData(key) || '/cliente/assets/placeholder-drink.svg';
+    }
+    if (/doce/.test(cat)) return demoPizzaData('doce') || '/cliente/assets/placeholder-drink.svg';
+    return demoPizzaData('generica') || '/cliente/assets/placeholder-drink.svg';
+  }
+  return imageUrl(product && product.image);
+}
+function categoryNameOf(productId) {
+  for (const cat of (state.menu ? state.menu.categories : [])) {
+    if (cat.products.some((p) => p.id === productId)) return cat.name;
+  }
+  return '';
+}
 /* Tema de cores da loja: vem do payload público (store.theme) e é aplicado
    nas variáveis CSS da página. 'atual' é a identidade padrão. */
 const THEME_VARS = {
@@ -130,6 +192,9 @@ async function renderMenu(slug) {
     applyStoreTheme(menu.store);
     footer.textContent = `${menu.store.name} · cardápio digital`;
     drawMenu();
+    if (menuNeedsPizzaImages(menu) && !window.DEMO_PIZZA_DATA) {
+      ensurePizzaImages().then(() => { if (state.menu === menu) drawMenu(); });
+    }
   } catch (err) {
     app.innerHTML = `<div class="glass"><h1 style="margin-top:0">Cardápio indisponível</h1><p>${esc(err.message)}</p><p><a href="/" style="color:var(--accent-2)">Ver outras lojas</a></p></div>`;
   }
@@ -159,7 +224,7 @@ function drawMenu() {
       <div class="product-grid ${s.productLayout === 'grade' ? 'layout-grade' : 'layout-lista'}">
         ${cat.products.map((p) => `
           <button class="product-card ${p.available ? '' : 'unavailable'}" type="button" data-product="${p.id}" ${p.available ? '' : 'disabled'}>
-            <img src="${esc(imageUrl(p.image))}" alt="${esc(p.name)}" loading="lazy">
+            <img src="${esc(productImageUrl(p, cat.name))}" alt="${esc(p.name)}" loading="lazy">
             <span class="info">
               <h3>${esc(p.name)}</h3>
               <p>${esc(p.description)}</p>
@@ -192,7 +257,6 @@ function drawMenu() {
    capa/logo/slogan ganha o padrão do segmento — nunca fica vazia. */
 const KIND_COVER = {
   hamburgueria: '/cliente/assets/smash.jpg',
-  pizzaria: '/cliente/assets/combo.jpg',
   restaurante: '/cliente/assets/duplo.jpg',
   outro: '/cliente/assets/combo.jpg',
 };
@@ -203,7 +267,7 @@ const KIND_SLOGAN = {
   outro: 'Peça sem sair de casa',
 };
 function storeHero(s) {
-  const cover = s.coverUrl || KIND_COVER[s.kind] || KIND_COVER.outro;
+  const cover = s.coverUrl || (s.kind === 'pizzaria' ? (demoPizzaData('generica') || KIND_COVER.outro) : KIND_COVER[s.kind]) || KIND_COVER.outro;
   const slogan = (s.tagline || '').trim() || KIND_SLOGAN[s.kind] || KIND_SLOGAN.outro;
   const hours = (s.openingHours || '').trim();
   const call = (s.heroCall || '').trim() || 'Peça já a sua!';
@@ -290,7 +354,7 @@ function openProduct(productId) {
   openSheet(`
     <h2>${esc(product.name)}</h2>
     <p class="desc">${esc(product.description)}</p>
-    <img class="product-photo" src="${esc(imageUrl(product.image))}" alt="${esc(product.name)}">
+    <img class="product-photo" src="${esc(productImageUrl(product, categoryNameOf(product.id)))}" alt="${esc(product.name)}">
     ${isBurger ? '<div class="viewer3d" id="viewer3d"><div class="hint">Arraste para girar · os adicionais aparecem no lanche</div></div>' : ''}
     <div id="addonList">
       ${product.addons.map((a) => `

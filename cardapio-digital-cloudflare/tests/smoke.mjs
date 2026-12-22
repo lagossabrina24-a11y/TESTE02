@@ -1146,14 +1146,15 @@ try {
   check('/painel redireciona para /painel/', r.status === 302);
   r = await req('GET', '/cliente/assets/smash.jpg');
   check('foto do cardápio servida como arquivo estático', r.status === 200);
-  for (const foto of ['pizza-mussarela.jpg', 'pizza-calabresa.jpg', 'pizza-portuguesa.jpg',
-    'pizza-4queijos.jpg', 'pizza-doce.jpg', 'pizza-generica.jpg']) {
-    r = await req('GET', `/cliente/assets/${foto}`);
-    check(`foto de demonstração ${foto} servida`, r.status === 200);
-  }
+  r = await req('GET', '/cliente/pizza-images.js');
+  check('fotos de demonstração de pizza embutidas em texto (data URI)',
+    r.status === 200 && ['doce', 'queijos', 'calabresa', 'portuguesa', 'mussarela', 'generica']
+      .every((k) => r.text.includes(`${k}: 'data:image/jpeg;base64,`)));
   r = await req('GET', '/cliente/app.js');
-  check('pizza sem foto própria ganha imagem do sabor; foto do dono tem prioridade',
-    r.text.includes('DEMO_PIZZA_IMAGES') && r.text.includes('pizza-doce.jpg')
+  check('pizza sem foto própria ganha imagem do sabor; foto do dono tem prioridade; carga preguiçosa',
+    r.text.includes('DEMO_PIZZA_IMAGES') && r.text.includes("demoPizzaData('doce')")
+    && r.text.includes('ensurePizzaImages') && r.text.includes('menuNeedsPizzaImages')
+    && !r.text.includes('pizza-generica.jpg')
     && r.text.includes('if (product && product.image) return imageUrl(product.image)'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
