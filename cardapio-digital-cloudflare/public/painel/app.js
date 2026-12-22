@@ -903,10 +903,15 @@ async function renderSalao() {
       ${salon.tables.length ? `<div class="salon-grid">${salon.tables.map((t) => `
         <div class="table-card ${t.occupied ? 'occupied' : ''}">
           <div class="order-head"><span class="big-name">${esc(t.name)}</span>
-          <span class="state ${t.occupied ? 'busy' : 'free'}">${t.occupied ? 'Ocupada' : 'Livre'}</span></div>
-          <p><small class="dim">${t.seats ? `${t.seats} lugares · ` : ''}${t.occupied
+          <span class="state ${t.occupied ? 'busy' : 'free'}">${t.occupied ? 'Ocupada' : 'Desocupada'}</span></div>
+          <p><small class="dim">${t.seats ? `${t.seats} lugares · ` : ''}${t.hasOpenTab
             ? `${t.openTabs} comanda(s) · ${money(t.openTotalCents)} em aberto`
-            : 'Nenhuma comanda aberta'}</small></p>
+            : (t.occupied ? 'Ocupada, sem comanda aberta ainda' : 'Nenhuma comanda aberta')}</small></p>
+          <label class="open-toggle table-occupied-toggle">
+            <span>${t.occupied ? 'Mesa ocupada' : 'Mesa desocupada'}</span>
+            <input type="checkbox" data-occupied-toggle="${t.id}" ${t.occupied ? 'checked' : ''}>
+            <span class="switch" aria-hidden="true"></span>
+          </label>
           ${t.occupied ? `<p class="table-times">
             <span data-since="${esc(t.openedAt || '')}" data-prefix="no local há ">no local há ${elapsedLabel(t.openedAt)}</span> ·
             ${t.hasOrdered
@@ -914,7 +919,8 @@ async function renderSalao() {
               : `<span class="late" data-since="${esc(t.openedAt || '')}" data-prefix="sem pedido ainda · " data-alert-after="15">sem pedido ainda · ${elapsedLabel(t.openedAt)}</span>`}
           </p>` : ''}
           <div class="row-actions">
-            <button class="btn" data-open-tab="${t.id}" type="button">Nova comanda</button>
+            <button class="btn" data-access-table="${t.id}" type="button">Acessar mesa</button>
+            <button class="btn-ghost" data-open-tab="${t.id}" type="button">Nova comanda</button>
             ${t.occupied ? '' : `<button class="btn-danger" data-del-table="${t.id}" type="button">Excluir mesa</button>`}
           </div>
         </div>`).join('')}</div>`
@@ -929,7 +935,7 @@ async function renderSalao() {
         </div><button class="btn-ghost" type="submit">Adicionar mesa</button></form></div>
       <h2>Comandas abertas (${salon.openTabs.length})</h2>
       ${salon.openTabs.length ? salon.openTabs.map((t) => `
-      <div class="order-card">
+      <div class="order-card" id="tab-card-${t.id}">
         <div class="order-head"><strong>Comanda #${t.id} · ${esc(t.tableName || 'Balcão')}${t.customerName ? ` · ${esc(t.customerName)}` : ''}</strong>
         <span class="status-chip" data-since="${esc(t.openedAt)}" data-prefix="aberta há " data-alert-after="120">aberta há ${elapsedLabel(t.openedAt)}</span></div>
         <p class="table-times">${t.hasOrdered
@@ -937,8 +943,13 @@ async function renderSalao() {
           : `<span class="late" data-since="${esc(t.openedAt)}" data-prefix="sem pedido ainda · " data-alert-after="15">sem pedido ainda · ${elapsedLabel(t.openedAt)}</span>`}
         ${(Date.now() - new Date(t.openedAt).getTime()) > 2 * 3600 * 1000 ? ' · <strong class="late">comanda aberta há mais de 2h</strong>' : ''}</p>
         ${t.items.length ? `<div class="order-items">${t.items.map((i) => `
-          <div>${i.qty}x ${esc(i.productName)}${i.addons.length ? ` (${i.addons.map((a) => `${a.qty}x ${esc(a.name)}`).join(', ')})` : ''}${i.note ? ` — ${esc(i.note)}` : ''} — ${money(i.lineTotalCents)}
-          <button class="icon-btn" data-remove-item="${t.id}:${i.id}" type="button">Remover</button></div>`).join('')}</div>`
+          <div class="tab-item-row"><span>${esc(i.productName)}${i.addons.length ? ` (${i.addons.map((a) => `${a.qty}x ${esc(a.name)}`).join(', ')})` : ''}${i.note ? ` — ${esc(i.note)}` : ''} — <strong>${money(i.lineTotalCents)}</strong></span>
+          <span class="qty-stepper">
+            <button class="icon-btn" data-item-qty="${t.id}:${i.id}:${i.qty - 1}" type="button" aria-label="Diminuir quantidade">−</button>
+            <strong>${i.qty}</strong>
+            <button class="icon-btn" data-item-qty="${t.id}:${i.id}:${i.qty + 1}" type="button" aria-label="Aumentar quantidade">+</button>
+            <button class="icon-btn" data-remove-item="${t.id}:${i.id}" type="button">Remover</button>
+          </span></div>`).join('')}</div>`
           : '<p><small class="dim">Nenhum item ainda.</small></p>'}
         <p><strong>Total: ${money(t.totalCents)}</strong></p>
         <form class="tab-add" data-add-item="${t.id}">
@@ -982,6 +993,37 @@ async function renderSalao() {
     box.querySelectorAll('[data-del-table]').forEach((b) => b.addEventListener('click', guard(async () => {
       if (!confirm('Excluir esta mesa?')) return;
       await ownerApi(`/tables/${b.dataset.delTable}`, { method: 'DELETE' }); renderSalao();
+    })));
+    box.querySelectorAll('[data-occupied-toggle]').forEach((input) => input.addEventListener('change', guard(async () => {
+      const wanted = input.checked;
+      input.disabled = true;
+      try {
+        await ownerApi(`/tables/${input.dataset.occupiedToggle}/occupied`, { method: 'PUT', body: { occupied: wanted } });
+      } catch (err) {
+        // Ex.: desocupar com comanda aberta com itens — o servidor recusa
+        // sem perder nada e a tela volta ao estado real.
+        alert(err.message);
+      }
+      renderSalao();
+    })));
+    box.querySelectorAll('[data-access-table]').forEach((b) => b.addEventListener('click', guard(async () => {
+      const tableId = Number(b.dataset.accessTable);
+      const tab = salon.openTabs.find((t) => t.tableId === tableId);
+      if (tab) {
+        const card = document.getElementById(`tab-card-${tab.id}`);
+        if (card) {
+          card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          card.classList.add('highlight');
+          setTimeout(() => card.classList.remove('highlight'), 2200);
+        }
+        return;
+      }
+      if (confirm('Esta mesa ainda não tem comanda aberta. Abrir uma comanda agora?')) await openTab(tableId);
+    })));
+    box.querySelectorAll('[data-item-qty]').forEach((b) => b.addEventListener('click', guard(async () => {
+      const [tabId, itemId, qty] = b.dataset.itemQty.split(':');
+      await ownerApi(`/tabs/${tabId}/items/${itemId}`, { method: 'PUT', body: { qty: Number(qty) } });
+      renderSalao();
     })));
     document.getElementById('tableForm').addEventListener('submit', guard(async (e) => {
       e.preventDefault();
@@ -1598,6 +1640,31 @@ async function renderPersonalizacao() {
         </div>
       </div>
       <div class="card">
+        <h2>Topo da loja</h2>
+        <p><small class="dim">É a primeira tela que o cliente vê: capa com foto borrada, logo e nome em
+        destaque, slogan e a barra de informações. Mude quando quiser — vale na hora no cardápio,
+        sem republicar nada. Campo vazio usa o padrão bonito da plataforma.</small></p>
+        <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+          ${s.coverUrl ? `<img class="cover-preview" src="${esc(s.coverUrl)}" alt="Capa atual">` : '<p><small class="dim">Sem capa própria: o cardápio usa a foto padrão do segmento, borrada ao fundo.</small></p>'}
+          <div>
+            <label class="field">Foto de capa
+              <input id="coverFile" type="file" accept="image/jpeg,image/png,image/webp">
+            </label>
+            ${s.coverUrl ? '<div class="row-actions"><button class="btn-danger" id="coverRemove" type="button">Remover capa</button></div>' : ''}
+          </div>
+        </div>
+        <div class="field"><label>Slogan (embaixo do nome da loja)</label>
+          <input id="heroTagline" type="text" maxlength="120" value="${esc(s.tagline || '')}" placeholder="Ex.: Sabor em cada fatia"></div>
+        <div class="field"><label>Horário de funcionamento</label>
+          <input id="heroHours" type="text" maxlength="120" value="${esc(s.openingHours || '')}" placeholder="Ex.: Todos os dias, das 18h às 23h"></div>
+        <div class="field"><label>Chamada do topo</label>
+          <input id="heroCall" type="text" maxlength="60" value="${esc(s.heroCall || '')}" placeholder="Peça já a sua!"></div>
+        <div class="row-actions">
+          <button class="btn" id="heroSave" type="button">Salvar topo da loja</button>
+          <a class="btn-ghost" href="/loja/${esc(s.slug)}" target="_blank" rel="noopener" style="text-decoration:none">Ver como ficou</a>
+        </div>
+      </div>
+      <div class="card">
         <h2>QR Code do cardápio</h2>
         <p><small class="dim">Imprima para a mesa, a embalagem ou a vitrine. Aponta para o link público da sua loja:</small></p>
         <div class="link-box">${esc(menuUrl)}</div>
@@ -1646,6 +1713,30 @@ async function renderPersonalizacao() {
     const logoRemove = document.getElementById('logoRemove');
     if (logoRemove) logoRemove.addEventListener('click', async () => {
       try { await saveSettings({ logoUploadId: null }); renderPanel(); } catch (err) { failMsg(err); }
+    });
+    document.getElementById('coverFile').addEventListener('change', async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      try {
+        const dataUrl = await resizePhoto(file);
+        const uploaded = await ownerApi('/uploads', { method: 'POST', body: { dataUrl } });
+        await saveSettings({ coverUploadId: uploaded.id });
+        renderPersonalizacao();
+      } catch (err) { failMsg(err); }
+    });
+    const coverRemove = document.getElementById('coverRemove');
+    if (coverRemove) coverRemove.addEventListener('click', async () => {
+      try { await saveSettings({ coverUploadId: null }); renderPersonalizacao(); } catch (err) { failMsg(err); }
+    });
+    document.getElementById('heroSave').addEventListener('click', async () => {
+      try {
+        await saveSettings({
+          tagline: document.getElementById('heroTagline').value.trim(),
+          openingHours: document.getElementById('heroHours').value.trim(),
+          heroCall: document.getElementById('heroCall').value.trim(),
+        });
+        errBox.innerHTML = '<div class="ok-box">Topo da loja salvo. Já está valendo no cardápio do cliente.</div>';
+      } catch (err) { failMsg(err); }
     });
     document.getElementById('qrCopy').addEventListener('click', async (event) => {
       try {

@@ -134,6 +134,9 @@ function publicStore(row) {
     theme: STORE_THEMES.includes(row.theme) ? row.theme : 'atual',
     productLayout: PRODUCT_LAYOUTS.includes(row.product_layout) ? row.product_layout : 'lista',
     logoUrl: row.logo_upload_id ? `/api/uploads/${row.logo_upload_id}` : null,
+    coverUrl: row.cover_upload_id ? `/api/uploads/${row.cover_upload_id}` : null,
+    openingHours: row.opening_hours || '',
+    heroCall: row.hero_call || '',
     rating: ratingOf(row),
   };
 }
@@ -144,6 +147,11 @@ function settingsOf(row) {
     productLayout: PRODUCT_LAYOUTS.includes(row.product_layout) ? row.product_layout : 'lista',
     logoUploadId: row.logo_upload_id ? Number(row.logo_upload_id) : null,
     logoUrl: row.logo_upload_id ? `/api/uploads/${row.logo_upload_id}` : null,
+    coverUploadId: row.cover_upload_id ? Number(row.cover_upload_id) : null,
+    coverUrl: row.cover_upload_id ? `/api/uploads/${row.cover_upload_id}` : null,
+    openingHours: row.opening_hours || '',
+    heroCall: row.hero_call || '',
+    tagline: row.tagline || '',
     isOpen: !!row.is_open,
     whatsappAiEnabled: !!row.whatsapp_ai_enabled,
     dashboardTheme: DASHBOARD_THEMES.includes(row.dashboard_theme) ? row.dashboard_theme : 'escuro',
@@ -302,6 +310,14 @@ async function recalcTabTotal(db, tabId) {
   await run(db, 'UPDATE tabs SET total_cents = ? WHERE id = ?', row.total, tabId);
   return row.total;
 }
+/* Fecha o ciclo mesa/comanda: abrir comanda marca a mesa ocupada;
+   encerrar a última comanda aberta libera a mesa (o dono pode remarcar
+   ocupada no botão alternável quando quiser). */
+async function syncTableOccupied(db, tableId) {
+  if (!tableId) return;
+  const open = await one(db, "SELECT COUNT(*) AS n FROM tabs WHERE table_id = ? AND status = 'aberta'", tableId);
+  await run(db, 'UPDATE dining_tables SET occupied = ? WHERE id = ?', open.n > 0 ? 1 : 0, tableId);
+}
 async function salonView(db, store, tz) {
   const tableRows = await all(db, `
     SELECT * FROM dining_tables WHERE establishment_id = ? ORDER BY sort, id`, store.id);
@@ -314,7 +330,10 @@ async function salonView(db, store, tz) {
     const openedAt = tabsHere.length ? tabsHere.map((t) => t.openedAt).sort()[0] : null;
     const itemTimes = tabsHere.map((t) => t.lastItemAt).filter(Boolean).sort();
     return {
-      id: r.id, name: r.name, seats: r.seats, occupied: tabsHere.length > 0, openTabs: tabsHere.length,
+      id: r.id, name: r.name, seats: r.seats,
+      occupied: !!r.occupied || tabsHere.length > 0,
+      manualOccupied: !!r.occupied, hasOpenTab: tabsHere.length > 0,
+      openTabs: tabsHere.length,
       openTotalCents: tabsHere.reduce((sum, t) => sum + t.totalCents, 0),
       oldestOpenedAt: openedAt, openedAt,
       lastOrderAt: itemTimes.length ? itemTimes[itemTimes.length - 1] : null,
@@ -503,8 +522,9 @@ async function requireOwner(env, db, request, storeId) {
 /* --- personalização / configurações do dono ---
    PUT /api/owner/store/settings (e /api/owner/:id/store/settings):
    aceita qualquer subconjunto de {theme, productLayout, logoUploadId,
-   isOpen, whatsappAiEnabled, dashboardTheme, dashboardAccent}. A logo
-   precisa ser um upload da própria
+   coverUploadId, tagline, openingHours, heroCall, isOpen,
+   whatsappAiEnabled, dashboardTheme, dashboardAccent}. Logo e capa
+   precisam ser uploads da própria
    loja. whatsappAiEnabled é só a preferência do dono: a IA do WhatsApp
    ainda NÃO responde — depende da API oficial do WhatsApp Business
    (ver src/whatsapp.js); o toggle passa a valer quando conectar. */
@@ -529,6 +549,26 @@ async function updateStoreSettings(db, store, body) {
       if (!row) return { error: fail(403, 'Esta foto não pertence à sua loja.', 'logo_forbidden') };
       sets.push('logo_upload_id = ?'); params.push(logoId);
     }
+  }
+  if (body.coverUploadId !== undefined) {
+    if (body.coverUploadId === null) {
+      sets.push('cover_upload_id = NULL');
+    } else {
+      const coverId = Number(body.coverUploadId);
+      if (!Number.isInteger(coverId) || coverId <= 0) return { error: fail(400, 'Capa inválida. Envie a foto pelo painel antes de salvar.', 'cover_invalid') };
+      const row = await one(db, 'SELECT id FROM uploads WHERE id = ? AND establishment_id = ?', coverId, store.id);
+      if (!row) return { error: fail(403, 'Esta foto não pertence à sua loja.', 'cover_forbidden') };
+      sets.push('cover_upload_id = ?'); params.push(coverId);
+    }
+  }
+  if (body.tagline !== undefined) {
+    sets.push('tagline = ?'); params.push(str(body.tagline, 120));
+  }
+  if (body.openingHours !== undefined) {
+    sets.push('opening_hours = ?'); params.push(str(body.openingHours, 120));
+  }
+  if (body.heroCall !== undefined) {
+    sets.push('hero_call = ?'); params.push(str(body.heroCall, 60));
   }
   if (body.isOpen !== undefined) {
     if (typeof body.isOpen !== 'boolean') return { error: fail(400, 'Informe se a loja está aberta (true) ou fechada (false).', 'is_open_invalid') };
@@ -1965,6 +2005,28 @@ export async function handleApi(env, request, url) {
           await auth.audit(db, store.id, 'table_deleted', table.name);
           return json(200, { ok: true });
         }
+        if (method === 'PUT' && rest[2] === 'occupied' && rest.length === 3) {
+          if (typeof body.occupied !== 'boolean') return fail(400, 'Informe se a mesa está ocupada (true) ou desocupada (false).', 'occupied_invalid');
+          if (!body.occupied) {
+            // Desocupar com comanda aberta com itens NUNCA perde itens em
+            // silêncio: recusa e orienta fechar/cancelar a comanda antes.
+            // Comanda aberta vazia é cancelada (nada a perder) e libera.
+            const openTabs = await all(db, "SELECT id FROM tabs WHERE table_id = ? AND status = 'aberta'", table.id);
+            for (const t of openTabs) {
+              const items = await one(db, 'SELECT COUNT(*) AS n FROM tab_items WHERE tab_id = ?', t.id);
+              if (items.n > 0) {
+                return fail(409, `A ${table.name} tem comanda aberta com itens. Feche a comanda (recebendo o pagamento) ou cancele antes de marcar desocupada — nada foi alterado.`, 'table_has_open_tab');
+              }
+            }
+            for (const t of openTabs) {
+              await run(db, "UPDATE tabs SET status = 'cancelada', closed_at = ? WHERE id = ?", nowIso(), t.id);
+              await auth.audit(db, store.id, 'tab_cancelled', `#${t.id} (mesa desocupada sem itens)`);
+            }
+          }
+          await run(db, 'UPDATE dining_tables SET occupied = ? WHERE id = ?', body.occupied ? 1 : 0, table.id);
+          await auth.audit(db, store.id, body.occupied ? 'table_occupied' : 'table_freed', table.name);
+          return json(200, await salonView(db, store, tz));
+        }
       }
       if (rest[0] === 'tabs') {
         const ownTable = async (tableId) => {
@@ -1979,6 +2041,7 @@ export async function handleApi(env, request, url) {
             VALUES (?, ?, ?, ?, 'aberta', ?)`,
             store.id, table ? table.id : null, table ? table.name : '', str(body.customerName, 80), nowIso());
           const tab = await one(db, 'SELECT * FROM tabs WHERE id = ?', lastId(info));
+          if (table) await run(db, 'UPDATE dining_tables SET occupied = 1 WHERE id = ?', table.id);
           await auth.audit(db, store.id, 'tab_opened', `#${tab.id} ${table ? table.name : 'balcão'}`);
           return json(201, { tab: await tabView(db, tab) });
         }
@@ -2019,6 +2082,26 @@ export async function handleApi(env, request, url) {
           await auth.audit(db, store.id, 'tab_item_added', `#${tab.id} ${qty}x ${product.name}`);
           return json(201, { tab: await freshTab() });
         }
+        if (method === 'PUT' && rest[2] === 'items' && rest.length === 4) {
+          if (closedError) return closedError;
+          const item = await one(db, 'SELECT * FROM tab_items WHERE id = ? AND tab_id = ?', Number(rest[3]), tab.id);
+          if (!item) return fail(404, 'Item não encontrado nesta comanda.', 'not_found');
+          const qty = Number(body.qty);
+          if (!Number.isInteger(qty) || qty < 0 || qty > 50) return fail(400, 'Quantidade inválida. Use de 0 (remove o item) a 50.', 'qty_invalid');
+          if (qty === 0) {
+            await run(db, 'DELETE FROM tab_items WHERE id = ?', item.id);
+            await auth.audit(db, store.id, 'tab_item_removed', `#${tab.id} ${item.product_name}`);
+          } else {
+            // Total da linha recalculado no servidor: preço unitário e
+            // adicionais já lançados (preço do navegador é ignorado).
+            const addons = await one(db, 'SELECT COALESCE(SUM(price_cents * qty), 0) AS total FROM tab_item_addons WHERE tab_item_id = ?', item.id);
+            await run(db, 'UPDATE tab_items SET qty = ?, line_total_cents = ? WHERE id = ?',
+              qty, (item.unit_price_cents + addons.total) * qty, item.id);
+            await auth.audit(db, store.id, 'tab_item_qty', `#${tab.id} ${item.product_name} -> ${qty}x`);
+          }
+          await recalcTabTotal(db, tab.id);
+          return json(200, { tab: await freshTab() });
+        }
         if (method === 'DELETE' && rest[2] === 'items' && rest.length === 4) {
           if (closedError) return closedError;
           const item = await one(db, 'SELECT * FROM tab_items WHERE id = ? AND tab_id = ?', Number(rest[3]), tab.id);
@@ -2032,7 +2115,10 @@ export async function handleApi(env, request, url) {
           if (closedError) return closedError;
           const { table, error } = await ownTable(body.tableId);
           if (error) return error;
+          const previousTableId = tab.table_id;
           await run(db, 'UPDATE tabs SET table_id = ?, table_name = ? WHERE id = ?', table ? table.id : null, table ? table.name : '', tab.id);
+          await syncTableOccupied(db, previousTableId);
+          if (table) await run(db, 'UPDATE dining_tables SET occupied = 1 WHERE id = ?', table.id);
           await auth.audit(db, store.id, 'tab_transferred', `#${tab.id} -> ${table ? table.name : 'balcão'}`);
           return json(200, { tab: await freshTab() });
         }
@@ -2047,12 +2133,14 @@ export async function handleApi(env, request, url) {
           // não cobrança automática pelo gateway.
           await run(db, "UPDATE tabs SET status = 'fechada', payment_method = ?, total_cents = ?, closed_at = ? WHERE id = ?",
             paymentMethod, total, nowIso(), tab.id);
+          await syncTableOccupied(db, tab.table_id);
           await auth.audit(db, store.id, 'tab_closed', `#${tab.id} ${paymentMethod} ${total}`);
           return json(200, { tab: await freshTab() });
         }
         if (method === 'POST' && rest[2] === 'cancel') {
           if (closedError) return closedError;
           await run(db, "UPDATE tabs SET status = 'cancelada', closed_at = ? WHERE id = ?", nowIso(), tab.id);
+          await syncTableOccupied(db, tab.table_id);
           await auth.audit(db, store.id, 'tab_cancelled', `#${tab.id}`);
           return json(200, { tab: await freshTab() });
         }

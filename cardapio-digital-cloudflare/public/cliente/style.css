@@ -235,3 +235,81 @@ body {
 .product-grid.layout-grade { grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); }
 .product-grid.layout-grade .product-card { flex-direction: column; }
 .product-grid.layout-grade .product-card img { width: 100%; height: 118px; }
+
+/* Topo padrão da loja: capa borrada, logo/nome, slogan, barra de infos
+   translúcida e divisor "Nosso Cardápio" (personalizável pelo dono). */
+.store-hero {
+  position: relative; overflow: hidden; border-radius: 22px;
+  border: 1px solid var(--line); margin-bottom: 6px;
+  background: #160f0a;
+}
+.hero-cover {
+  position: absolute; inset: -24px; width: calc(100% + 48px); height: calc(100% + 48px);
+  object-fit: cover; filter: blur(14px) brightness(0.55) saturate(1.15);
+}
+.hero-shade {
+  position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(10,6,3,0.25), rgba(10,6,3,0.55) 55%, rgba(10,6,3,0.82));
+}
+.hero-body {
+  position: relative; text-align: center;
+  padding: 30px 18px 20px;
+  display: flex; flex-direction: column; align-items: center;
+}
+.hero-logo {
+  width: min(190px, 55vw); max-height: 150px; object-fit: contain;
+  border-radius: 18px; margin-bottom: 10px;
+  filter: drop-shadow(0 10px 24px rgba(0,0,0,0.55));
+}
+.hero-name {
+  margin: 0; font-size: clamp(32px, 8.5vw, 48px); font-weight: 900;
+  letter-spacing: -0.01em; line-height: 1.05;
+  text-shadow: 0 4px 22px rgba(0,0,0,0.6);
+}
+.hero-slogan {
+  margin: 8px 0 0; font-size: 13px; font-weight: 700;
+  letter-spacing: 0.28em; text-transform: uppercase; color: var(--ink);
+  text-shadow: 0 2px 12px rgba(0,0,0,0.7);
+}
+.hero-slogan::after {
+  content: ""; display: block; width: 120px; height: 3px; margin: 10px auto 0;
+  border-radius: 999px; background: var(--accent);
+}
+.hero-info {
+  margin-top: 20px; width: 100%;
+  display: grid; grid-template-columns: 1.25fr 1.25fr 0.9fr;
+  background: var(--glass-strong); border: 1px solid var(--line);
+  border-radius: 18px; backdrop-filter: blur(16px);
+  padding: 14px 6px;
+}
+.hero-info-block {
+  display: flex; align-items: center; gap: 9px; text-align: left;
+  padding: 0 12px; min-width: 0;
+}
+.hero-info-block + .hero-info-block { border-left: 1px solid var(--line); }
+.hero-info-block small { display: block; color: var(--ink-dim); font-size: 11.5px; }
+.hero-info-block strong { display: block; font-size: 14.5px; line-height: 1.25; }
+.hero-info-block em { display: block; font-style: normal; font-size: 12px; color: var(--accent-2); }
+.hero-info-block em.ok { color: var(--ok); }
+.hero-info-block em.closed { color: var(--danger); }
+.hero-info-icon { flex: none; color: var(--accent-2); display: flex; }
+.hero-info-icon svg { width: 30px; height: 30px; }
+.hero-call { justify-content: center; text-align: center; }
+.hero-call strong {
+  font-size: clamp(17px, 4.6vw, 22px); font-style: italic; font-weight: 800;
+  color: var(--ink); line-height: 1.15;
+}
+.hero-rating { margin: 14px 0 0; color: var(--accent-2); font-size: 14px; font-weight: 700; }
+.hero-address { margin: 6px 0 0; color: var(--ink-dim); font-size: 13.5px; }
+.menu-divider {
+  display: flex; align-items: center; gap: 14px;
+  margin: 20px 2px 14px; font-size: clamp(20px, 5.5vw, 27px); font-weight: 800;
+}
+.menu-divider::before, .menu-divider::after {
+  content: ""; flex: 1; height: 2px; border-radius: 999px; background: var(--accent);
+}
+@media (max-width: 430px) {
+  .hero-info { grid-template-columns: 1fr 1fr; }
+  .hero-call { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+  .hero-info-icon svg { width: 24px; height: 24px; }
+}

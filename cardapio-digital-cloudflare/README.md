@@ -36,6 +36,15 @@ Nova versão (22/12/2026):
   sem duplicar em recompra. Estoque com custo unitário e alerta de falta.
 - **Salão com tempos**: tempo da mesa no local, último pedido, alerta de
   mesa sem pedido há mais de 15 min e comanda aberta há mais de 2h.
+  Cada mesa tem **botão alternável ocupada/desocupada** persistido no
+  servidor (`PUT /api/owner/tables/:id/occupied`): abrir comanda marca
+  ocupada e encerrar a última libera; desocupar com comanda aberta com
+  itens é recusado (409, nada se perde — feche ou cancele antes) e com
+  comanda vazia cancela a comanda e libera. **Acessar mesa** leva à
+  comanda aberta, onde o dono vê tudo que a mesa pediu e altera
+  (adicionar/remover item, mudar quantidade via
+  `PUT /api/owner/tabs/:id/items/:itemId`, fechar comanda); preço sempre
+  recalculado no servidor e comanda sem taxa de R$ 0,99.
 - **Painel com menu lateral** (sidebar no computador, drawer no celular):
   Pedidos, Financeiro, Mesas e Comandas, Produtos, Categorias, Adicionais,
   Estoque, Lista de Mercado, Avaliações, WhatsApp, Personalização,
@@ -47,7 +56,13 @@ Nova versão (22/12/2026):
   aplicados ao cardápio do cliente) e "Tema da dashboard" (escuro/claro +
   cor de destaque da paleta ou seletor de cor, só no painel do dono,
   `dashboardTheme`/`dashboardAccent` nas settings, fora do payload
-  público), layout lista/grade, logo (upload do painel) e
+  público), layout lista/grade, logo (upload do painel), **topo da loja**
+  (capa com foto de comida borrada, logo/nome em destaque, slogan,
+  barra de informações com funcionamento/entrega/chamada "Peça já a
+  sua!" e divisor "Nosso Cardápio" — padrão de toda loja, com foto e
+  textos padrão do segmento quando o dono não personaliza; capa, slogan,
+  horário e chamada editáveis a qualquer momento na aba Personalização,
+  valendo na hora no cardápio) e
   **QR Code** do link público (baixar PNG, compartilhar no WhatsApp,
   copiar link, logo no centro opcional, cor do tema; biblioteca via CDN
   sob demanda, com o link como fallback). Endpoints do contrato:

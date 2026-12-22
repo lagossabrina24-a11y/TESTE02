@@ -151,18 +151,7 @@ function drawMenu() {
   })).filter((cat) => cat.products.length);
 
   app.innerHTML = `
-    <section class="glass store-head">
-      ${s.logoUrl ? `<img class="store-logo big" src="${esc(s.logoUrl)}" alt="">` : ''}
-      <h1>${esc(s.name)}</h1>
-      <p class="tagline">${esc(s.tagline || '')}</p>
-      <div class="meta-row">
-        <span class="chip ${s.isOpen ? 'open' : 'closed'}">${s.isOpen ? 'Aberta agora' : 'Fechada no momento'}</span>
-        <span class="chip">Entrega ${money(s.deliveryFeeCents)}${s.freeAboveCents ? ` · grátis acima de ${money(s.freeAboveCents)}` : ''}</span>
-        <span class="chip">${s.etaMin}–${s.etaMax} min</span>
-        ${s.rating.count ? `<span class="chip">★ ${s.rating.average.toFixed(1)} (${s.rating.count} avaliações)</span>` : ''}
-      </div>
-      ${s.address ? `<p style="margin:10px 0 0;color:var(--ink-dim);font-size:14px">${esc(s.address)}</p>` : ''}
-    </section>
+    ${storeHero(s)}
     ${s.isOpen ? '' : '<div class="closed-banner" role="status">A loja está fechada no momento. Você pode ver o cardápio, mas os pedidos voltam quando ela abrir.</div>'}
     <input class="search" id="search" type="search" placeholder="Buscar no cardápio…" value="${esc(state.search)}">
     ${cats.length ? cats.map((cat) => `
@@ -192,6 +181,59 @@ function drawMenu() {
     btn.addEventListener('click', () => openProduct(Number(btn.dataset.product)));
   });
   updateCartBar();
+}
+
+
+/* ---------- topo padrão da loja ----------
+   Capa com foto de comida borrada, logo/nome em destaque, slogan, barra
+   de informações translúcida e divisor "Nosso Cardápio". É o padrão de
+   toda loja; o dono muda capa, logo, slogan, horário e chamada a
+   qualquer momento na personalização da loja. Loja sem
+   capa/logo/slogan ganha o padrão do segmento — nunca fica vazia. */
+const KIND_COVER = {
+  hamburgueria: '/cliente/assets/smash.jpg',
+  pizzaria: '/cliente/assets/combo.jpg',
+  restaurante: '/cliente/assets/duplo.jpg',
+  outro: '/cliente/assets/combo.jpg',
+};
+const KIND_SLOGAN = {
+  hamburgueria: 'Sabor de verdade, direto da chapa',
+  pizzaria: 'Sabor em cada fatia',
+  restaurante: 'Comida feita com capricho',
+  outro: 'Peça sem sair de casa',
+};
+function storeHero(s) {
+  const cover = s.coverUrl || KIND_COVER[s.kind] || KIND_COVER.outro;
+  const slogan = (s.tagline || '').trim() || KIND_SLOGAN[s.kind] || KIND_SLOGAN.outro;
+  const hours = (s.openingHours || '').trim();
+  const call = (s.heroCall || '').trim() || 'Peça já a sua!';
+  const deliveryText = s.deliveryFeeCents
+    ? `Entrega ${money(s.deliveryFeeCents)}${s.freeAboveCents ? ` · grátis acima de ${money(s.freeAboveCents)}` : ''}`
+    : 'Entrega grátis';
+  return `
+    <section class="store-hero">
+      <img class="hero-cover" src="${esc(cover)}" alt="" fetchpriority="high" decoding="async">
+      <div class="hero-shade" aria-hidden="true"></div>
+      <div class="hero-body">
+        ${s.logoUrl ? `<img class="hero-logo" src="${esc(s.logoUrl)}" alt="Logo de ${esc(s.name)}">` : ''}
+        <h1 class="hero-name">${esc(s.name)}</h1>
+        <p class="hero-slogan">${esc(slogan)}</p>
+        <div class="hero-info">
+          <div class="hero-info-block">
+            <span class="hero-info-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+            <span><small>Funcionamento</small><strong>${esc(hours || (s.isOpen ? 'Aberta agora' : 'Fechada no momento'))}</strong>${hours ? `<em class="${s.isOpen ? 'ok' : 'closed'}">${s.isOpen ? 'Aberta agora' : 'Fechada no momento'}</em>` : ''}</span>
+          </div>
+          <div class="hero-info-block">
+            <span class="hero-info-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17h2l2-6h8l3 4h3"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/><path d="M9 18h6M13 7h4l2 4"/></svg></span>
+            <span><small>Entrega rápida e segura</small><strong>${s.etaMin}–${s.etaMax} min</strong><em>${esc(deliveryText)}</em></span>
+          </div>
+          <div class="hero-info-block hero-call"><strong>${esc(call)}</strong></div>
+        </div>
+        ${s.rating.count ? `<p class="hero-rating">★ ${s.rating.average.toFixed(1)} (${s.rating.count} avaliações)</p>` : ''}
+        ${s.address ? `<p class="hero-address">${esc(s.address)}</p>` : ''}
+      </div>
+    </section>
+    <div class="menu-divider" aria-hidden="true"><span>Nosso Cardápio</span></div>`;
 }
 
 function findProduct(id) {

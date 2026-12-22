@@ -285,3 +285,8 @@ small.dim { color: var(--ink-dim); }
   border-radius: 10px; border: 1px solid var(--line);
   background: var(--panel); color: var(--ink);
 }
+.cover-preview { width: 168px; height: 96px; object-fit: cover; border-radius: 14px; border: 1px solid var(--line); }
+.table-occupied-toggle { margin: 8px 0 4px; }
+.tab-item-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 0; }
+.qty-stepper { display: inline-flex; align-items: center; gap: 8px; }
+.order-card.highlight { outline: 2px solid var(--accent, #ff7a1a); outline-offset: 2px; }

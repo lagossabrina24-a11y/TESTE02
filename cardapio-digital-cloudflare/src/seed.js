@@ -14,7 +14,7 @@
  * Upgrade de schema (dez/2026 — taxa de serviço, financeiro, lista com
  * preços): bancos já existentes ganham as colunas/tabela novas aqui, de
  * forma idempotente (PRAGMA table_info), sem precisar rodar migration.
- * As migrations 0004/0005/0006 fazem o mesmo para quem usa o wrangler no D1
+ * As migrations 0004/0005/0006/0007/0008 fazem o mesmo para quem usa o wrangler no D1
  * remoto (não aplicar a 0005/0006 depois que este bootstrap já criou as
  * colunas: o SQLite não tem ADD COLUMN IF NOT EXISTS).
  * Os dados [demo] do financeiro/pedidos da teste.01 também são garantidos
@@ -32,7 +32,7 @@ export const SERVICE_FEE_CENTS = 99;
 export const DEMO_SLUG = 'teste-01';
 export const DEMO_PASSWORD = 'teste00';
 
-/* Colunas novas por tabela (espelho das migrations 0004, 0005 e 0006). */
+/* Colunas novas por tabela (espelho das migrations 0004, 0005, 0006, 0007 e 0008). */
 const COLUMN_UPGRADES = {
   establishments: [
     ['theme', "TEXT NOT NULL DEFAULT 'atual'"],
@@ -41,6 +41,9 @@ const COLUMN_UPGRADES = {
     ['whatsapp_ai_enabled', 'INTEGER NOT NULL DEFAULT 0'],
     ['dashboard_theme', "TEXT NOT NULL DEFAULT 'escuro'"],
     ['dashboard_accent', "TEXT NOT NULL DEFAULT '#ff7a1a'"],
+    ['cover_upload_id', 'INTEGER'],
+    ['opening_hours', "TEXT NOT NULL DEFAULT ''"],
+    ['hero_call', "TEXT NOT NULL DEFAULT ''"],
   ],
   orders: [
     ['service_fee_cents', 'INTEGER NOT NULL DEFAULT 0'],
@@ -54,6 +57,9 @@ const COLUMN_UPGRADES = {
   ],
   inventory_items: [
     ['cost_cents', 'INTEGER NOT NULL DEFAULT 0'],
+  ],
+  dining_tables: [
+    ['occupied', 'INTEGER NOT NULL DEFAULT 0'],
   ],
 };
 const FINANCE_TABLE_SQL = `CREATE TABLE IF NOT EXISTS finance_entries (

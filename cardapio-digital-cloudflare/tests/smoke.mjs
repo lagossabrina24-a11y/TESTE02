@@ -597,7 +597,54 @@ try {
     && r.data.historyToday.some((t) => t.id === tab1Id && t.status === 'fechada')
     && r.data.historyToday.some((t) => t.id === tab2Id && t.status === 'cancelada')
     && r.data.openTabs.length === 0,
-    `hojeAntes=${finBefore.todayCents} hojeDepois=${finAfter.todayCents} vendas=${finBefore.todayOrders}->${finAfter.todayOrders} salaoHoje=${finAfter.salonTodayCents}`);
+    `hojeAntes=${finBefore.todayCents} hojeDepois=${finAfter.todayCents} vendas=${finBefore.todayOrders}->${finAfter.todayCents} salaoHoje=${finAfter.salonTodayCents}`);
+
+  /* mesa ocupada/desocupada: botão alternável persistido + acessar mesa */
+  r = await req('PUT', `/api/owner/${testeId}/tables/${mesa2.id}/occupied`, { cookie: ownerCookie, body: { occupied: true } });
+  const mesaMarcada = r.data.tables.find((t) => t.id === mesa2.id);
+  r = await req('GET', `/api/owner/${testeId}/salon`, { cookie: ownerCookie });
+  const mesaMarcadaPersistida = r.data.tables.find((t) => t.id === mesa2.id);
+  check('alternar mesa para ocupada persiste sem comanda aberta',
+    mesaMarcada.occupied === true && mesaMarcada.manualOccupied === true && mesaMarcada.hasOpenTab === false
+    && mesaMarcadaPersistida.occupied === true,
+    JSON.stringify(mesaMarcadaPersistida));
+  r = await req('PUT', `/api/owner/${testeId}/tables/${mesa2.id}/occupied`, { cookie: pizzaCookie, body: { occupied: false } });
+  const toggleCross = r.status;
+  r = await req('PUT', `/api/owner/${pizzaId}/tables/${mesa2.id}/occupied`, { cookie: pizzaCookie, body: { occupied: false } });
+  check('alternar mesa de outra loja é recusado (isolamento)', toggleCross === 403 && r.status === 404,
+    `sessaoAlheia=${toggleCross} mesaAlheia=${r.status}`);
+  r = await req('POST', `/api/owner/${testeId}/tabs`, { cookie: ownerCookie, body: { tableId: mesa2.id, customerName: 'Mesa Dois' } });
+  const tabMesa2Id = r.data.tab.id;
+  r = await req('POST', `/api/owner/${testeId}/tabs/${tabMesa2Id}/items`, { cookie: ownerCookie, body: { productId: refri.id, qty: 2 } });
+  const refriMesa2ItemId = r.data.tab.items[0].id;
+  const totalMesa2Antes = r.data.tab.totalCents;
+  r = await req('PUT', `/api/owner/${testeId}/tabs/${tabMesa2Id}/items/${refriMesa2ItemId}`, { cookie: ownerCookie, body: { qty: 3, priceCents: 1 } });
+  const totalMesa2Qtd3 = r.data.tab.totalCents;
+  r = await req('GET', `/api/owner/${testeId}/tabs/${tabMesa2Id}`, { cookie: ownerCookie });
+  check('acessar mesa: ver tudo que pediu e mudar quantidade com preço do servidor',
+    totalMesa2Antes === 1200 && totalMesa2Qtd3 === 1800
+    && r.data.tab.items.length === 1 && r.data.tab.items[0].qty === 3
+    && r.data.tab.items[0].lineTotalCents === 1800 && r.data.tab.totalCents === 1800,
+    JSON.stringify(r.data.tab));
+  r = await req('PUT', `/api/owner/${testeId}/tables/${mesa2.id}/occupied`, { cookie: ownerCookie, body: { occupied: false } });
+  const desocuparComItens = r.status;
+  const desocuparCode = r.data.code;
+  r = await req('GET', `/api/owner/${testeId}/salon`, { cookie: ownerCookie });
+  const mesaAposRecusa = r.data.tables.find((t) => t.id === mesa2.id);
+  const tabAposRecusa = r.data.openTabs.find((t) => t.id === tabMesa2Id);
+  check('desocupar com comanda aberta com itens recusa sem perder nada',
+    desocuparComItens === 409 && desocuparCode === 'table_has_open_tab'
+    && mesaAposRecusa.occupied === true && tabAposRecusa && tabAposRecusa.totalCents === 1800,
+    `status=${desocuparComItens} code=${desocuparCode} mesa=${JSON.stringify(mesaAposRecusa)}`);
+  r = await req('PUT', `/api/owner/${testeId}/tabs/${tabMesa2Id}/items/${refriMesa2ItemId}`, { cookie: ownerCookie, body: { qty: 0 } });
+  check('quantidade 0 remove o item da comanda', r.status === 200 && r.data.tab.items.length === 0 && r.data.tab.totalCents === 0);
+  r = await req('PUT', `/api/owner/${testeId}/tables/${mesa2.id}/occupied`, { cookie: ownerCookie, body: { occupied: false } });
+  const mesaLiberada = r.data.tables.find((t) => t.id === mesa2.id);
+  check('desocupar com comanda vazia cancela a comanda e libera a mesa',
+    r.status === 200 && mesaLiberada.occupied === false && mesaLiberada.hasOpenTab === false
+    && r.data.openTabs.length === 0
+    && r.data.historyToday.some((t) => t.id === tabMesa2Id && t.status === 'cancelada'),
+    JSON.stringify(mesaLiberada));
 
   /* parser do cardápio (foto OCR / texto colado) */
   const parserSandbox = { module: { exports: {} }, console };
@@ -686,6 +733,33 @@ try {
   check('logo de outra loja é recusada', r.status === 403 && r.data.code === 'logo_forbidden', JSON.stringify(r.data));
   r = await req('GET', `/api/owner/${testeId}/store/settings`, { cookie: pizzaCookie });
   check('settings de outra loja são isoladas', r.status === 403);
+
+  /* topo da loja: capa, slogan, horário e chamada refletem no cliente */
+  r = await req('PUT', '/api/owner/store/settings', {
+    cookie: ownerCookie,
+    body: { coverUploadId: uploadId, tagline: 'Sabor em cada fatia', openingHours: 'Todos os dias, das 18h às 23h', heroCall: 'Peça já a sua!' },
+  });
+  const heroSaved = r.status === 200 && r.data.settings.coverUploadId === uploadId
+    && r.data.settings.tagline === 'Sabor em cada fatia'
+    && r.data.settings.openingHours === 'Todos os dias, das 18h às 23h'
+    && r.data.settings.heroCall === 'Peça já a sua!';
+  r = await req('GET', '/api/stores/teste-01/menu');
+  check('topo da loja salva e reflete no payload público (capa, slogan, horário, chamada)',
+    heroSaved && r.data.store.coverUrl === `/api/uploads/${uploadId}`
+    && r.data.store.tagline === 'Sabor em cada fatia'
+    && r.data.store.openingHours === 'Todos os dias, das 18h às 23h'
+    && r.data.store.heroCall === 'Peça já a sua!',
+    JSON.stringify(r.data.store));
+  r = await req('GET', '/api/stores/brasa-burger/menu');
+  check('capa/horário/chamada de uma loja não vazam para outra (padrão vazio)',
+    r.data.store.coverUrl === null && r.data.store.openingHours === '' && r.data.store.heroCall === '',
+    JSON.stringify(r.data.store));
+  r = await req('PUT', '/api/owner/store/settings', { cookie: brasaCookie, body: { coverUploadId: uploadId } });
+  check('capa de outra loja é recusada', r.status === 403 && r.data.code === 'cover_forbidden', JSON.stringify(r.data));
+  r = await req('PUT', '/api/owner/store/settings', { cookie: ownerCookie, body: { coverUploadId: null, openingHours: '', heroCall: '' } });
+  check('remover capa e limpar textos volta ao padrão',
+    r.status === 200 && r.data.settings.coverUploadId === null && r.data.settings.coverUrl === null
+    && r.data.settings.openingHours === '' && r.data.settings.heroCall === '');
 
   /* tema da dashboard: escuro/claro + cor de destaque, por loja */
   r = await req('PUT', '/api/owner/store/settings', {
