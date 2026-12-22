@@ -299,6 +299,16 @@ try {
   r = await req('GET', `/api/owner/${testeId}/finance`, { cookie: ownerCookie });
   check('financeiro do dia inclui o pedido com taxa', r.data.todayCents >= 4789, JSON.stringify(r.data));
 
+  /* aba Início: resumo do dia com números reais e isolamento */
+  r = await req('GET', `/api/owner/${testeId}/home-summary`, { cookie: ownerCookie });
+  check('início: resumo do dia traz pedido e faturamento reais',
+    r.status === 200 && r.data.ordersToday >= 1 && r.data.revenueTodayCents >= 4789
+    && r.data.recentOrders.some((o) => o.id === order.id)
+    && typeof r.data.tablesOccupied === 'number' && typeof r.data.lowStockCount === 'number'
+    && typeof r.data.rating.average === 'number' && r.data.productsCount >= 1, JSON.stringify(r.data));
+  r = await req('GET', `/api/owner/${testeId}/home-summary`);
+  check('início: resumo exige login do dono', r.status === 401, JSON.stringify(r.data));
+
   /* financeiro mensal + IA determinística (dados [demo] da teste.01) */
   const moneyText = (cents) => (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }).replace(/\s+/g, ' ');
   const norm = (t) => String(t || '').replace(/\s+/g, ' ');
@@ -1136,6 +1146,15 @@ try {
   check('/painel redireciona para /painel/', r.status === 302);
   r = await req('GET', '/cliente/assets/smash.jpg');
   check('foto do cardápio servida como arquivo estático', r.status === 200);
+  for (const foto of ['pizza-mussarela.jpg', 'pizza-calabresa.jpg', 'pizza-portuguesa.jpg',
+    'pizza-4queijos.jpg', 'pizza-doce.jpg', 'pizza-generica.jpg']) {
+    r = await req('GET', `/cliente/assets/${foto}`);
+    check(`foto de demonstração ${foto} servida`, r.status === 200);
+  }
+  r = await req('GET', '/cliente/app.js');
+  check('pizza sem foto própria ganha imagem do sabor; foto do dono tem prioridade',
+    r.text.includes('DEMO_PIZZA_IMAGES') && r.text.includes('pizza-doce.jpg')
+    && r.text.includes('if (product && product.image) return imageUrl(product.image)'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 

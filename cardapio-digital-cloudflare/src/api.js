@@ -1494,6 +1494,53 @@ export async function handleApi(env, request, url) {
     const { store } = ctx;
 
     if (method === 'GET' && rest.length === 1 && rest[0] === 'store') return json(200, { store: ownerStore(store) });
+    /* Resumo da aba Início: só números reais da loja (hoje no fuso de
+       São Paulo, mesmo critério do financeiro), isolamento pelo
+       requireOwner acima. Nada inventado: sem pedido, vem zero/vazio. */
+    if (method === 'GET' && rest.length === 1 && rest[0] === 'home-summary') {
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+      const start = `${today}T03:00:00.000Z`;
+      const end = new Date(new Date(start).getTime() + 86400000).toISOString();
+      const ordersToday = await one(db, `
+        SELECT COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS revenue,
+               SUM(CASE WHEN status = 'novo' THEN 1 ELSE 0 END) AS new_count
+        FROM orders WHERE establishment_id = ? AND status != 'cancelado'
+          AND created_at >= ? AND created_at < ?`, store.id, start, end);
+      const tabsToday = await one(db, `
+        SELECT COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS revenue
+        FROM tabs WHERE establishment_id = ? AND status = 'fechada'
+          AND closed_at >= ? AND closed_at < ?`, store.id, start, end);
+      const tables = await one(db, `
+        SELECT COUNT(*) AS total,
+               SUM(CASE WHEN occupied = 1 OR EXISTS (
+                 SELECT 1 FROM tabs t WHERE t.table_id = dining_tables.id AND t.status = 'aberta'
+               ) THEN 1 ELSE 0 END) AS occupied
+        FROM dining_tables WHERE establishment_id = ?`, store.id);
+      const low = await all(db, `SELECT name, qty, unit FROM inventory_items
+        WHERE establishment_id = ? AND qty <= min_qty ORDER BY name LIMIT 4`, store.id);
+      const lowCount = await one(db, `SELECT COUNT(*) AS n FROM inventory_items
+        WHERE establishment_id = ? AND qty <= min_qty`, store.id);
+      const recent = await all(db, `SELECT id, customer_name, fulfillment, status, total_cents, created_at
+        FROM orders WHERE establishment_id = ? ORDER BY id DESC LIMIT 5`, store.id);
+      const products = await one(db, 'SELECT COUNT(*) AS n FROM products WHERE establishment_id = ?', store.id);
+      return json(200, {
+        date: today,
+        ordersToday: ordersToday.n || 0,
+        newOrders: ordersToday.new_count || 0,
+        revenueTodayCents: (ordersToday.revenue || 0) + (tabsToday.revenue || 0),
+        tabsClosedToday: tabsToday.n || 0,
+        tablesOccupied: tables.occupied || 0,
+        tablesTotal: tables.total || 0,
+        lowStockCount: lowCount.n || 0,
+        lowStock: low.map((r) => ({ name: r.name, qty: r.qty, unit: r.unit })),
+        rating: ratingOf(store),
+        productsCount: products.n || 0,
+        recentOrders: recent.map((r) => ({
+          id: r.id, customerName: r.customer_name, fulfillment: r.fulfillment,
+          status: r.status, totalCents: r.total_cents, createdAt: r.created_at,
+        })),
+      });
+    }
     if (rest.length === 2 && rest[0] === 'store' && rest[1] === 'settings') {
       if (method === 'GET') return json(200, { store: ownerStore(store), settings: settingsOf(store) });
       if (method === 'PUT') {

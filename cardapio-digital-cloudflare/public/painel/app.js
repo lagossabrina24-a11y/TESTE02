@@ -6,7 +6,7 @@
 
 const app = document.getElementById('app');
 const state = {
-  store: null, tab: 'pedidos', ordersTimer: null, tickTimer: null, config: null,
+  store: null, tab: 'inicio', ordersTimer: null, tickTimer: null, config: null,
   manualOpen: false, financeMonth: null, financeCompare: null, financeChat: [],
   pendingProductId: null,
 };
@@ -162,7 +162,7 @@ function renderAuth(mode = 'login') {
 
 /* ---------- painel: menu lateral + topo com abrir/fechar ---------- */
 const TABS = [
-  ['pedidos', 'Pedidos'], ['financeiro', 'Financeiro'], ['salao', 'Mesas e Comandas'],
+  ['inicio', 'Início'], ['pedidos', 'Pedidos'], ['financeiro', 'Financeiro'], ['salao', 'Mesas e Comandas'],
   ['produtos', 'Produtos'], ['categorias', 'Categorias'], ['adicionais', 'Adicionais'],
   ['estoque', 'Estoque'], ['mercado', 'Lista de Mercado'], ['avaliacoes', 'Avaliações'],
   ['whatsapp', 'WhatsApp'], ['personalizacao', 'Personalização'],
@@ -319,13 +319,13 @@ function renderPanel() {
   clearInterval(state.tickTimer);
   state.tickTimer = setInterval(updateSinceLabels, 30000);
   const renderers = {
-    pedidos: renderOrders, financeiro: renderFinance, salao: renderSalao,
+    inicio: renderHome, pedidos: renderOrders, financeiro: renderFinance, salao: renderSalao,
     produtos: renderProducts, categorias: renderCategories, adicionais: renderAddons,
     estoque: renderInventory, mercado: renderShopping, avaliacoes: renderReviews,
     whatsapp: renderWhatsApp, personalizacao: renderPersonalizacao,
     importar: renderImport, configuracoes: renderStoreSettings,
   };
-  (renderers[state.tab] || renderOrders)();
+  (renderers[state.tab] || renderHome)();
 }
 
 /* Atualiza só os rótulos de tempo ([data-since]) a cada 30s, sem apagar
@@ -351,6 +351,111 @@ function updateSinceLabels() {
 function tabError(err) {
   if (err.status === 401) { state.store = null; renderAuth('login'); return; }
   document.getElementById('tabContent').innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+}
+
+
+/* ---------- início (bem-vindo) ---------- */
+/* Dicas honestas para o dono, uma por dia (rodam pelo dia do ano). */
+const HOME_TIPS = [
+  'Foto real e bonita do prato vende mais que foto genérica: capriche na luz e mostre o tamanho de verdade.',
+  'Confira o estoque antes do horário de pico: item que acaba no meio do serviço vira pedido cancelado.',
+  'Responda rápido no WhatsApp: cliente que espera demais pede no concorrente.',
+  'Deixe o QR Code da mesa visível e limpo: cliente que escaneia sozinho não espera o garçom para pedir.',
+  'Adicionais com preço justo aumentam o ticket: ovo, bacon e borda recheada são os clássicos.',
+  'Atualize o horário de funcionamento na Personalização sempre que mudar: cliente confia em informação certa.',
+  'Pedido de hoje parado em "novo" por muito tempo esfria: confirme logo que receber.',
+  'Revise os preços do cardápio uma vez por mês: custo de ingrediente muda e margem some sem avisar.',
+  'Avaliação boa é propaganda gratuita: peça para o cliente avaliar depois da entrega.',
+  'Lista de mercado com preço vira despesa e estoque de uma vez: lance na compra, não de memória depois.',
+  'Mesa ocupada sem pedido há muito tempo merece uma visita gentil da equipe.',
+  'Combo simples (lanche + bebida) ajuda quem está indeciso a fechar o pedido.',
+  'Feche a loja no botão quando não for atender: pedido recusado pelo sistema é melhor que cliente esperando.',
+  'Olhe o financeiro toda semana, não só no fim do mês: gasto fora da curva aparece cedo.',
+];
+function homeTip() {
+  const now = new Date();
+  const day = Math.floor((now - new Date(now.getFullYear(), 0, 0)) / 86400000);
+  return HOME_TIPS[day % HOME_TIPS.length];
+}
+async function renderHome() {
+  const box = document.getElementById('tabContent');
+  const s = state.store;
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite';
+  const menuUrl = `${location.origin}/loja/${s.slug}`;
+  let d = null;
+  try { d = await ownerApi('/home-summary'); } catch (err) { tabError(err); return; }
+  if (state.tab !== 'inicio') return;
+  const badge = document.getElementById('newBadge');
+  if (badge) { badge.hidden = !d.newOrders; badge.textContent = d.newOrders; }
+  const heroBg = s.coverUrl || s.logoUrl || '';
+  const ratingText = d.rating && d.rating.count
+    ? `${String(d.rating.average).replace('.', ',')} ★ (${d.rating.count})` : 'Sem avaliações ainda';
+  const card = (tab, label, value, sub) => `
+    <button class="home-card" type="button" data-go="${tab}">
+      <span class="home-card-label">${label}</span>
+      <strong class="home-card-value">${value}</strong>
+      <small class="dim">${sub}</small>
+    </button>`;
+  box.innerHTML = `
+    <section class="home-hero" ${heroBg ? `style="background-image:url('${esc(heroBg)}')"` : ''}>
+      <div class="home-hero-veil">
+        ${s.logoUrl ? `<img class="home-logo" src="${esc(s.logoUrl)}" alt="">` : ''}
+        <div>
+          <h2>${greeting}, ${esc(s.name)}!</h2>
+          <p>${s.tagline ? esc(s.tagline) : 'Que bom te ver por aqui. Vamos vender hoje?'}</p>
+          <p class="home-status ${s.isOpen ? 'is-open' : 'is-closed'}">
+            ${s.isOpen ? 'Loja aberta — recebendo pedidos' : 'Loja fechada — abra no botão acima para receber pedidos'}
+            ${s.openingHours ? ` · ${esc(s.openingHours)}` : ''}
+          </p>
+        </div>
+      </div>
+    </section>
+    <div class="home-grid">
+      ${card('pedidos', 'Pedidos de hoje', d.ordersToday, d.newOrders ? `${d.newOrders} aguardando confirmação` : 'nenhum aguardando confirmação')}
+      ${card('financeiro', 'Faturamento de hoje', money(d.revenueTodayCents), d.tabsClosedToday ? `inclui ${d.tabsClosedToday} comanda(s) fechada(s)` : 'pedidos do dia, sem cancelados')}
+      ${card('salao', 'Mesas ocupadas', d.tablesTotal ? `${d.tablesOccupied} de ${d.tablesTotal}` : '—', d.tablesTotal ? 'toque para ver o salão' : 'cadastre suas mesas no salão')}
+      ${card('estoque', 'Estoque baixo', d.lowStockCount, d.lowStockCount ? esc(d.lowStock.map((i) => i.name).join(', ')) : 'tudo acima do mínimo')}
+      ${card('avaliacoes', 'Avaliação média', ratingText, 'toque para ler as avaliações')}
+      ${card('produtos', 'Produtos no cardápio', d.productsCount, d.productsCount ? 'toque para editar' : 'importe ou cadastre o primeiro')}
+    </div>
+    <div class="home-cols">
+      <section class="card">
+        <h2>Últimos pedidos</h2>
+        ${d.recentOrders.length ? d.recentOrders.map((o) => `
+          <button class="home-order" type="button" data-go="pedidos">
+            <span><strong>${esc(o.customerName || 'Cliente')}</strong>
+              <small class="dim"> · ${o.fulfillment === 'retirada' ? 'retirada' : 'entrega'} · ${esc(STATUS_LABELS[o.status] || o.status)} · há <span data-since="${esc(o.createdAt)}">${sinceLabel(o.createdAt)}</span></small></span>
+            <strong>${money(o.totalCents)}</strong>
+          </button>`).join('') : `
+          <p>Ainda não chegou pedido por aqui — e tudo bem, toda loja começa assim.</p>
+          <p class="dim">Compartilhe o link do seu cardápio com os clientes ou lance um pedido manual para testar o fluxo inteiro.</p>
+          <div class="row-actions">
+            <button class="btn" id="homeCopyLink" type="button">Copiar link do cardápio</button>
+            <button class="btn-ghost" type="button" data-go="pedidos" data-manual="1">Lançar pedido</button>
+          </div>`}
+      </section>
+      <section class="card">
+        <h2>Atalhos rápidos</h2>
+        <div class="home-shortcuts">
+          <a class="btn-ghost" href="/loja/${esc(s.slug)}" target="_blank" rel="noopener" style="text-decoration:none">Ver cardápio público</a>
+          <button class="btn-ghost" type="button" data-go="importar">Importar cardápio por foto</button>
+          <button class="btn-ghost" type="button" data-go="personalizacao">Personalização e QR Code</button>
+          <button class="btn-ghost" type="button" data-go="pedidos" data-manual="1">Lançar pedido</button>
+        </div>
+        <div class="home-tip"><strong>Dica do dia</strong><p>${esc(homeTip())}</p></div>
+      </section>
+    </div>`;
+  box.querySelectorAll('[data-go]').forEach((el) => el.addEventListener('click', () => {
+    if (el.dataset.manual) state.manualOpen = true;
+    state.tab = el.dataset.go;
+    renderPanel();
+  }));
+  const copy = document.getElementById('homeCopyLink');
+  if (copy) copy.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(menuUrl).catch(() => {});
+    copy.textContent = 'Link copiado!';
+  });
 }
 
 /* ---------- pedidos ---------- */
