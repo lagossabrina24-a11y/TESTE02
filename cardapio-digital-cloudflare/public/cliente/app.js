@@ -33,6 +33,22 @@ function imageUrl(image) {
   if (m) return `/api/uploads/${m[1]}`;
   return `/cliente/assets/${image}`;
 }
+/* Tema de cores da loja: vem do payload público (store.theme) e é aplicado
+   nas variáveis CSS da página. 'atual' é a identidade padrão. */
+const THEME_VARS = {
+  atual: { '--accent': '#ff7a1a', '--accent-2': '#ffb347', '--glass': 'rgba(24, 16, 10, 0.55)', '--glass-strong': 'rgba(24, 16, 10, 0.78)', '--on-accent': '#1c0f04' },
+  'padrao-azul': { '--accent': '#2563eb', '--accent-2': '#7dd3fc', '--glass': 'rgba(8, 18, 38, 0.58)', '--glass-strong': 'rgba(8, 18, 38, 0.82)', '--on-accent': '#ffffff' },
+  'acai-roxo': { '--accent': '#7c3aed', '--accent-2': '#d8b4fe', '--glass': 'rgba(26, 10, 44, 0.58)', '--glass-strong': 'rgba(26, 10, 44, 0.82)', '--on-accent': '#ffffff' },
+  'hamburguer-laranja': { '--accent': '#ea580c', '--accent-2': '#fcd34d', '--glass': 'rgba(32, 16, 4, 0.58)', '--glass-strong': 'rgba(32, 16, 4, 0.82)', '--on-accent': '#1c0f04' },
+  'hotdog-vermelho': { '--accent': '#dc2626', '--accent-2': '#fca5a5', '--glass': 'rgba(38, 8, 8, 0.58)', '--glass-strong': 'rgba(38, 8, 8, 0.82)', '--on-accent': '#ffffff' },
+};
+function applyStoreTheme(store) {
+  const vars = THEME_VARS[store && store.theme] || THEME_VARS.atual;
+  for (const [name, value] of Object.entries(vars)) {
+    document.documentElement.style.setProperty(name, value);
+  }
+  document.documentElement.dataset.theme = (store && store.theme) || 'atual';
+}
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     method: opts.method || 'GET',
@@ -70,6 +86,7 @@ function route() {
 
 /* ---------- lista de lojas ---------- */
 async function renderStoreList() {
+  applyStoreTheme(null);
   footer.textContent = 'Cardápio Digital';
   app.innerHTML = '<div class="loading">Carregando lojas…</div>';
   try {
@@ -86,6 +103,7 @@ async function renderStoreList() {
       <div class="store-list">
         ${stores.map((s) => `
           <a class="store-card" href="/loja/${esc(s.slug)}">
+            ${s.logoUrl ? `<img class="store-logo" src="${esc(s.logoUrl)}" alt="">` : ''}
             <h3>${esc(s.name)}</h3>
             <p>${esc(s.tagline || '')}</p>
             <div class="meta-row" style="margin-top:10px">
@@ -109,6 +127,7 @@ async function renderMenu(slug) {
     const menu = await api(`/api/stores/${encodeURIComponent(slug)}/menu`);
     state.menu = menu;
     state.store = menu.store;
+    applyStoreTheme(menu.store);
     footer.textContent = `${menu.store.name} · cardápio digital`;
     drawMenu();
   } catch (err) {
@@ -133,6 +152,7 @@ function drawMenu() {
 
   app.innerHTML = `
     <section class="glass store-head">
+      ${s.logoUrl ? `<img class="store-logo big" src="${esc(s.logoUrl)}" alt="">` : ''}
       <h1>${esc(s.name)}</h1>
       <p class="tagline">${esc(s.tagline || '')}</p>
       <div class="meta-row">
@@ -143,10 +163,11 @@ function drawMenu() {
       </div>
       ${s.address ? `<p style="margin:10px 0 0;color:var(--ink-dim);font-size:14px">${esc(s.address)}</p>` : ''}
     </section>
+    ${s.isOpen ? '' : '<div class="closed-banner" role="status">A loja está fechada no momento. Você pode ver o cardápio, mas os pedidos voltam quando ela abrir.</div>'}
     <input class="search" id="search" type="search" placeholder="Buscar no cardápio…" value="${esc(state.search)}">
     ${cats.length ? cats.map((cat) => `
       <h2 class="cat-title">${esc(cat.name)}</h2>
-      <div class="product-grid">
+      <div class="product-grid ${s.productLayout === 'grade' ? 'layout-grade' : 'layout-lista'}">
         ${cat.products.map((p) => `
           <button class="product-card ${p.available ? '' : 'unavailable'}" type="button" data-product="${p.id}" ${p.available ? '' : 'disabled'}>
             <img src="${esc(imageUrl(p.image))}" alt="${esc(p.name)}" loading="lazy">
@@ -193,7 +214,7 @@ function updateCartBar() {
   const bar = document.getElementById('cartBar');
   if (!bar) return;
   const count = cartCount();
-  if (!count) { bar.hidden = true; return; }
+  if (!count || (state.store && !state.store.isOpen)) { bar.hidden = true; return; }
   bar.hidden = false;
   bar.innerHTML = `<span>Ver pedido (${count} ${count === 1 ? 'item' : 'itens'})</span><span>${money(cartSubtotal() + deliveryFee() + SERVICE_FEE_CENTS)}</span>`;
   bar.onclick = openCheckout;
@@ -264,7 +285,13 @@ function openProduct(productId) {
     return total * qty;
   }
   function refresh() {
-    addBtn.textContent = `Adicionar ao pedido · ${money(lineTotal())}`;
+    if (state.store && !state.store.isOpen) {
+      addBtn.textContent = 'Loja fechada no momento';
+      addBtn.disabled = true;
+    } else {
+      addBtn.textContent = `Adicionar ao pedido · ${money(lineTotal())}`;
+      addBtn.disabled = false;
+    }
     if (state.burgerView) state.burgerView.update(layersFromAddons(product, chosen));
   }
   sheetContent.querySelectorAll('[data-inc]').forEach((btn) => btn.addEventListener('click', () => {

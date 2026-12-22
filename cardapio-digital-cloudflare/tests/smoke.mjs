@@ -8,7 +8,8 @@
 import { spawn, execSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createHmac } from 'node:crypto';
-import { writeFileSync, rmSync } from 'node:fs';
+import { writeFileSync, rmSync, readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -546,6 +547,133 @@ try {
     && r.data.openTabs.length === 0,
     `hojeAntes=${finBefore.todayCents} hojeDepois=${finAfter.todayCents} vendas=${finBefore.todayOrders}->${finAfter.todayOrders} salaoHoje=${finAfter.salonTodayCents}`);
 
+  /* parser do cardápio (foto OCR / texto colado) */
+  const parserSandbox = { module: { exports: {} }, console };
+  vm.runInNewContext(readFileSync(path.join(root, 'public', 'painel', 'menu-parser.js'), 'utf8'), parserSandbox);
+  const parsed = parserSandbox.module.exports.parseMenuText([
+    'LANCHES',
+    'X-Burger - pão brioche, carne 180g e queijo R$ 24,90',
+    '+ Ovo frito +R$ 3,00 (até 3)',
+    '+ Bacon crocante +R$ 5,00',
+    'X-Salada R$ 27,90',
+    'Batata frita',
+    'BEBIDAS',
+    'Refrigerante lata R$ 6,00',
+    'Suco natural',
+  ].join('\n'));
+  const parsedBurger = parsed.categories[0]?.products.find((p) => p.name === 'X-Burger');
+  const parsedBatata = parsed.categories[0]?.products.find((p) => p.name === 'Batata frita');
+  const parsedSuco = parsed.categories[1]?.products.find((p) => p.name === 'Suco natural');
+  check('parser estrutura categorias, produtos, preços e adicionais com quantidade',
+    parsed.categories.map((c) => c.name).join(',') === 'Lanches,Bebidas'
+    && parsedBurger.priceCents === 2490 && parsedBurger.description.includes('pão brioche')
+    && parsedBurger.addons.length === 2
+    && parsedBurger.addons[0].name === 'Ovo frito' && parsedBurger.addons[0].priceCents === 300 && parsedBurger.addons[0].maxQty === 3
+    && parsedBurger.addons[1].priceCents === 500,
+    JSON.stringify(parsed));
+  check('parser marca item sem preço como confirmar',
+    parsedBatata.needsConfirm === true && parsedBatata.priceCents === null
+    && parsedSuco.needsConfirm === true && parsedSuco.priceCents === null,
+    JSON.stringify(parsed));
+
+  /* personalização: tema, layout e logo refletem no payload público */
+  r = await req('PUT', '/api/owner/store/settings', {
+    cookie: ownerCookie,
+    body: { theme: 'acai-roxo', productLayout: 'grade', logoUploadId: uploadId },
+  });
+  const settingsSaved = r.status === 200 && r.data.settings.theme === 'acai-roxo'
+    && r.data.settings.productLayout === 'grade' && r.data.settings.logoUploadId === uploadId;
+  r = await req('GET', '/api/stores/teste-01/menu');
+  check('settings salva e reflete no payload público (tema, layout, logo, aberta)',
+    settingsSaved && r.data.store.theme === 'acai-roxo' && r.data.store.productLayout === 'grade'
+    && r.data.store.logoUrl === `/api/uploads/${uploadId}` && r.data.store.isOpen === true,
+    JSON.stringify(r.data.store));
+  r = await req('GET', '/api/stores/brasa-burger/menu');
+  check('tema/logo de uma loja não vazam para outra',
+    r.data.store.theme === 'atual' && r.data.store.productLayout === 'lista' && r.data.store.logoUrl === null,
+    JSON.stringify(r.data.store));
+  r = await req('PUT', '/api/owner/store/settings', { cookie: ownerCookie, body: { theme: 'tema-inventado' } });
+  const badTheme = r.status;
+  r = await req('PUT', '/api/owner/store/settings', { cookie: ownerCookie, body: { productLayout: 'mosaico' } });
+  check('tema e layout inválidos são recusados', badTheme === 400 && r.status === 400, `tema=${badTheme} layout=${r.status}`);
+  r = await req('PUT', '/api/owner/store/settings', { cookie: brasaCookie, body: { logoUploadId: uploadId } });
+  check('logo de outra loja é recusada', r.status === 403 && r.data.code === 'logo_forbidden', JSON.stringify(r.data));
+  r = await req('GET', `/api/owner/${testeId}/store/settings`, { cookie: pizzaCookie });
+  check('settings de outra loja são isoladas', r.status === 403);
+
+  /* toggle IA do WhatsApp persiste (preferência; API oficial ainda não) */
+  r = await req('PUT', '/api/owner/store/settings', { cookie: ownerCookie, body: { whatsappAiEnabled: true } });
+  const waAiSaved = r.status === 200 && r.data.settings.whatsappAiEnabled === true;
+  r = await req('GET', '/api/owner/store/settings', { cookie: ownerCookie });
+  const waAiPersisted = r.data.settings.whatsappAiEnabled === true;
+  r = await req('GET', '/api/stores/teste-01/menu');
+  check('toggle IA do WhatsApp persiste e não vai no payload público',
+    waAiSaved && waAiPersisted && r.data.store.whatsappAiEnabled === undefined,
+    JSON.stringify(r.data.store));
+
+  /* loja fechada: cliente recusado (409), manual do dono permitido */
+  r = await req('PUT', '/api/owner/store/settings', { cookie: ownerCookie, body: { isOpen: false } });
+  const closedSaved = r.status === 200 && r.data.settings.isOpen === false;
+  r = await req('GET', '/api/stores/teste-01/menu');
+  const closedPublic = r.data.store.isOpen === false;
+  r = await req('POST', '/api/stores/teste-01/orders', {
+    body: { customerName: 'Cliente Fechado', customerWhatsapp: '(11) 97777-0000', fulfillment: 'retirada', paymentMethod: 'dinheiro', items: [{ productId: refri.id, qty: 1, addons: [] }] },
+  });
+  const closedClient = r.status === 409 && r.data.code === 'store_closed';
+  r = await req('POST', '/api/owner/orders/manual', {
+    cookie: ownerCookie,
+    body: { customerName: 'Cliente Manual', fulfillment: 'retirada', paymentMethod: 'dinheiro', channel: 'balcao', items: [{ productId: refri.id, qty: 1, addons: [] }] },
+  });
+  check('loja fechada recusa pedido do cliente (409) mas aceita manual do dono',
+    closedSaved && closedPublic && closedClient && r.status === 201 && r.data.order.serviceFeeCents === 99 && r.data.order.totalCents === 699,
+    `fechou=${closedSaved} publico=${closedPublic} cliente409=${closedClient} manual=${r.status} ${JSON.stringify(r.data)}`);
+  r = await req('PUT', '/api/owner/store/settings', { cookie: ownerCookie, body: { isOpen: true } });
+  const reopened = r.status === 200 && r.data.settings.isOpen === true;
+  r = await req('POST', '/api/stores/teste-01/orders', {
+    body: { customerName: 'Cliente Reaberto', customerWhatsapp: '(11) 97777-0000', fulfillment: 'retirada', paymentMethod: 'dinheiro', items: [{ productId: refri.id, qty: 1, addons: [] }] },
+  });
+  check('reabrir a loja volta a aceitar pedido do cliente', reopened && r.status === 201, JSON.stringify(r.data));
+
+  /* importação de cardápio conferida pelo dono */
+  r = await req('POST', '/api/owner/menu/import', {
+    cookie: ownerCookie,
+    body: {
+      categories: [
+        {
+          name: 'Lanches Importados',
+          products: [
+            { name: 'X-Importado', priceCents: 2490, description: 'Lido da foto', addons: [{ name: 'Ovo frito', priceCents: 300, maxQty: 3 }] },
+            { name: 'X-Simples Importado', priceCents: 1990, addons: [] },
+          ],
+        },
+        { name: 'Bebidas Importadas', products: [{ name: 'Suco Importado', priceCents: 900 }] },
+      ],
+    },
+  });
+  const importCounts = r.status === 201 && r.data.created.categories === 2
+    && r.data.created.products === 3 && r.data.created.addons === 1;
+  r = await req('GET', '/api/stores/teste-01/menu');
+  const imported = r.data.categories.flatMap((c) => c.products).find((p) => p.name === 'X-Importado');
+  r = await req('GET', '/api/stores/brasa-burger/menu');
+  const importIsolated = !r.data.categories.flatMap((c) => c.products).some((p) => p.name === 'X-Importado');
+  check('importação cria categorias/produtos/adicionais só na loja do dono',
+    importCounts && !!imported && imported.priceCents === 2490
+    && imported.addons.length === 1 && imported.addons[0].maxQty === 3 && importIsolated,
+    JSON.stringify(imported));
+  r = await req('POST', '/api/owner/menu/import', {
+    cookie: ownerCookie,
+    body: { categories: [{ name: 'Categoria Inválida', products: [{ name: 'Preço Quebrado', priceCents: -100 }] }] },
+  });
+  const badImport = r.status;
+  r = await req('GET', `/api/owner/${testeId}/categories`, { cookie: ownerCookie });
+  check('importação com preço inválido é rejeitada sem criar nada',
+    badImport === 400 && !r.data.categories.some((c) => c.name === 'Categoria Inválida'),
+    `status=${badImport}`);
+  r = await req('POST', '/api/owner/menu/import', {
+    body: { categories: [{ name: 'Sem Dono', products: [{ name: 'X', priceCents: 100 }] }] },
+  });
+  check('importação sem login do dono é recusada', r.status === 401);
+
   /* super-admin */
   r = await req('GET', '/api/admin/stores');
   check('admin sem token é recusado', r.status === 401);
@@ -581,6 +709,15 @@ try {
   check('painel com quadro de pedidos, lançamento manual e IA financeira',
     r.text.includes('Novos') && r.text.includes('Confirmados e preparando') && r.text.includes('Lançar pedido')
     && r.text.includes('Pergunte ao financeiro') && r.text.includes('Taxa de serviço'));
+  check('painel com menu lateral e abas novas (Personalização, Importar, WhatsApp)',
+    r.text.includes('sidebar') && r.text.includes('Personalização') && r.text.includes('Importar Cardápio')
+    && r.text.includes('Loja aberta') && r.text.includes('não conectado — depende da API oficial do WhatsApp Business'));
+  r = await req('GET', '/painel/menu-parser.js');
+  check('parser do cardápio servido no painel', r.status === 200 && r.text.includes('parseMenuText'));
+  r = await req('GET', '/cliente/app.js');
+  check('cliente aplica tema/layout/logo e aviso de fechado do payload público',
+    r.text.includes('THEME_VARS') && r.text.includes('layout-grade') && r.text.includes('logoUrl')
+    && r.text.includes('A loja está fechada no momento'));
   r = await req('GET', '/');
   check('portal na raiz com Criar conta, Entrar e demonstração',
     r.status === 200 && r.text.includes('Criar conta') && r.text.includes('Entrar')
@@ -609,7 +746,9 @@ try {
   r = await req('GET', '/api/stores');
   check('primeira abertura cria tabelas e lojas de exemplo sozinha', r.data.stores.length === 2, JSON.stringify(r.data));
   r = await req('GET', '/api/stores/brasa-burger/menu');
-  check('cardápio funciona após o bootstrap', r.status === 200 && r.data.store.slug === 'brasa-burger');
+  check('cardápio funciona após o bootstrap (com colunas de personalização)',
+    r.status === 200 && r.data.store.slug === 'brasa-burger' && r.data.store.theme === 'atual'
+    && r.data.store.productLayout === 'lista' && r.data.store.logoUrl === null && r.data.store.isOpen === true);
   r = await req('POST', '/api/auth/login', { body: { slug: 'teste-01', password: 'teste00' } });
   const bootCookie = cookieOf(r, 'session');
   const bootTesteId = r.data.store?.id;

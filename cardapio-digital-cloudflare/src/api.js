@@ -43,6 +43,9 @@ const INITIAL_CATEGORIES = {
   outro: ['Cardápio', 'Bebidas'],
 };
 const RESERVED_SLUGS = new Set(['admin', 'painel', 'api', 'loja', 'login', 'www', 'cardapio', 'avaliar', 'health', 'config', 'stores', 'orders', 'owner', 'auth', 'uploads', 'whatsapp', 'payments', 'robots', 'portal']);
+/* Personalização por loja (contrato idêntico nas versões Node e Cloudflare). */
+const STORE_THEMES = ['atual', 'padrao-azul', 'acai-roxo', 'hamburguer-laranja', 'hotdog-vermelho'];
+const PRODUCT_LAYOUTS = ['lista', 'grade'];
 
 /* Fotos do dono: D1 gratuito aceita linha/BLOB de até 2 MB; limitamos a
    1,5 MB para caber com folga (o painel reduz para no máximo 1200 px). */
@@ -117,8 +120,25 @@ function publicStore(row) {
     etaMin: row.eta_min, etaMax: row.eta_max, freeAboveCents: row.free_above_cents,
     isOpen: !!row.is_open, hasOwnerPassword: !!row.owner_password_hash,
     suspended: !!row.suspended,
+    theme: STORE_THEMES.includes(row.theme) ? row.theme : 'atual',
+    productLayout: PRODUCT_LAYOUTS.includes(row.product_layout) ? row.product_layout : 'lista',
+    logoUrl: row.logo_upload_id ? `/api/uploads/${row.logo_upload_id}` : null,
     rating: ratingOf(row),
   };
+}
+/* Configurações que só o dono vê (nunca vão no payload público). */
+function settingsOf(row) {
+  return {
+    theme: STORE_THEMES.includes(row.theme) ? row.theme : 'atual',
+    productLayout: PRODUCT_LAYOUTS.includes(row.product_layout) ? row.product_layout : 'lista',
+    logoUploadId: row.logo_upload_id ? Number(row.logo_upload_id) : null,
+    logoUrl: row.logo_upload_id ? `/api/uploads/${row.logo_upload_id}` : null,
+    isOpen: !!row.is_open,
+    whatsappAiEnabled: !!row.whatsapp_ai_enabled,
+  };
+}
+function ownerStore(row) {
+  return { ...publicStore(row), ...settingsOf(row), settings: settingsOf(row) };
 }
 const STORE_WITH_RATING = `SELECT e.*,
   (SELECT COUNT(*) FROM reviews r WHERE r.establishment_id = e.id) AS rating_count,
@@ -467,6 +487,121 @@ async function requireOwner(env, db, request, storeId) {
   return { session, store };
 }
 
+/* --- personalização / configurações do dono ---
+   PUT /api/owner/store/settings (e /api/owner/:id/store/settings):
+   aceita qualquer subconjunto de {theme, productLayout, logoUploadId,
+   isOpen, whatsappAiEnabled}. A logo precisa ser um upload da própria
+   loja. whatsappAiEnabled é só a preferência do dono: a IA do WhatsApp
+   ainda NÃO responde — depende da API oficial do WhatsApp Business
+   (ver src/whatsapp.js); o toggle passa a valer quando conectar. */
+async function updateStoreSettings(db, store, body) {
+  const sets = [];
+  const params = [];
+  if (body.theme !== undefined) {
+    if (!STORE_THEMES.includes(body.theme)) return { error: fail(400, 'Tema inválido. Escolha uma das paletas disponíveis.', 'theme_invalid') };
+    sets.push('theme = ?'); params.push(body.theme);
+  }
+  if (body.productLayout !== undefined) {
+    if (!PRODUCT_LAYOUTS.includes(body.productLayout)) return { error: fail(400, 'Layout inválido. Escolha lista ou grade.', 'layout_invalid') };
+    sets.push('product_layout = ?'); params.push(body.productLayout);
+  }
+  if (body.logoUploadId !== undefined) {
+    if (body.logoUploadId === null) {
+      sets.push('logo_upload_id = NULL');
+    } else {
+      const logoId = Number(body.logoUploadId);
+      if (!Number.isInteger(logoId) || logoId <= 0) return { error: fail(400, 'Logo inválida. Envie a foto pelo painel antes de salvar.', 'logo_invalid') };
+      const row = await one(db, 'SELECT id FROM uploads WHERE id = ? AND establishment_id = ?', logoId, store.id);
+      if (!row) return { error: fail(403, 'Esta foto não pertence à sua loja.', 'logo_forbidden') };
+      sets.push('logo_upload_id = ?'); params.push(logoId);
+    }
+  }
+  if (body.isOpen !== undefined) {
+    if (typeof body.isOpen !== 'boolean') return { error: fail(400, 'Informe se a loja está aberta (true) ou fechada (false).', 'is_open_invalid') };
+    sets.push('is_open = ?'); params.push(body.isOpen ? 1 : 0);
+  }
+  if (body.whatsappAiEnabled !== undefined) {
+    if (typeof body.whatsappAiEnabled !== 'boolean') return { error: fail(400, 'Informe true ou false para a IA do WhatsApp.', 'whatsapp_ai_invalid') };
+    sets.push('whatsapp_ai_enabled = ?'); params.push(body.whatsappAiEnabled ? 1 : 0);
+  }
+  if (!sets.length) return { error: fail(400, 'Nenhuma configuração enviada.', 'settings_empty') };
+  await run(db, `UPDATE establishments SET ${sets.join(', ')} WHERE id = ?`, ...params, store.id);
+  await auth.audit(db, store.id, 'store_settings_updated', sets.map((s) => s.split(' ')[0]).join(','));
+  return { store: await getStoreById(db, store.id) };
+}
+
+/* --- importação de cardápio (foto OCR / texto colado, conferido pelo dono) ---
+   POST /api/owner/menu/import (e /api/owner/:id/menu/import).
+   Valida TUDO antes de gravar: payload inválido não cria nada. As
+   gravações vão em batches D1 (categorias, produtos, adicionais). */
+function validateMenuImport(body) {
+  const bad = (msg) => ({ error: fail(400, msg, 'menu_import_invalid') });
+  const categoriesIn = body ? body.categories : null;
+  if (!Array.isArray(categoriesIn) || !categoriesIn.length) return bad('Envie pelo menos uma categoria para importar.');
+  if (categoriesIn.length > 50) return bad('Importação grande demais: no máximo 50 categorias por vez.');
+  const priceOk = (v) => Number.isInteger(v) && v >= 0 && v <= 10000000;
+  let totalProducts = 0;
+  const categories = [];
+  for (const catIn of categoriesIn) {
+    const catName = str(catIn && catIn.name, 60);
+    if (!catName) return bad('Toda categoria precisa de nome.');
+    const productsIn = Array.isArray(catIn.products) ? catIn.products : null;
+    if (!productsIn) return bad(`A categoria "${catName}" precisa da lista de produtos.`);
+    if (productsIn.length > 200) return bad(`A categoria "${catName}" tem produtos demais (máx. 200).`);
+    const products = [];
+    for (const prodIn of productsIn) {
+      const name = str(prodIn && prodIn.name, 80);
+      if (!name) return bad(`Produto sem nome na categoria "${catName}". Confira antes de publicar.`);
+      if (!priceOk(prodIn.priceCents)) return bad(`Preço inválido para "${name}". Confira o valor antes de publicar.`);
+      const addonsIn = prodIn.addons === undefined ? [] : prodIn.addons;
+      if (!Array.isArray(addonsIn) || addonsIn.length > 30) return bad(`Adicionais inválidos em "${name}" (máx. 30).`);
+      const addons = [];
+      for (const addonIn of addonsIn) {
+        const addonName = str(addonIn && addonIn.name, 60);
+        if (!addonName) return bad(`Adicional sem nome em "${name}".`);
+        if (!priceOk(addonIn.priceCents)) return bad(`Preço inválido do adicional "${addonName}" em "${name}".`);
+        const maxQty = addonIn.maxQty === undefined ? 1 : addonIn.maxQty;
+        if (!Number.isInteger(maxQty) || maxQty < 1 || maxQty > 20) return bad(`Quantidade máxima inválida do adicional "${addonName}".`);
+        addons.push({ name: addonName, priceCents: addonIn.priceCents, maxQty });
+      }
+      products.push({ name, priceCents: prodIn.priceCents, description: str(prodIn.description, 300), addons });
+      totalProducts++;
+    }
+    categories.push({ name: catName, products });
+  }
+  if (totalProducts > 500) return bad('Importação grande demais: no máximo 500 produtos por vez.');
+  if (!totalProducts) return bad('Nenhum produto para importar. Confira o cardápio lido antes de publicar.');
+  return { categories };
+}
+
+async function importMenu(db, store, categories) {
+  const existing = await one(db, 'SELECT COUNT(*) AS n FROM categories WHERE establishment_id = ?', store.id);
+  const baseSort = existing ? existing.n : 0;
+  const catResults = await batch(db, categories.map((cat, i) => [
+    'INSERT INTO categories (establishment_id, name, sort) VALUES (?, ?, ?)', store.id, cat.name, baseSort + i,
+  ]));
+  const productRows = [];
+  categories.forEach((cat, i) => {
+    const categoryId = lastId(catResults[i]);
+    for (const p of cat.products) productRows.push({ categoryId, ...p });
+  });
+  const prodResults = await batch(db, productRows.map((p) => [
+    'INSERT INTO products (establishment_id, category_id, name, description, price_cents, image, model_kind, available) VALUES (?, ?, ?, ?, ?, ?, ?, 1)',
+    store.id, p.categoryId, p.name, p.description, p.priceCents, '', 'plate',
+  ]));
+  const addonStmts = [];
+  productRows.forEach((p, i) => {
+    const productId = lastId(prodResults[i]);
+    for (const a of p.addons) {
+      addonStmts.push(['INSERT INTO addons (product_id, name, price_cents, max_qty) VALUES (?, ?, ?, ?)', productId, a.name, a.priceCents, a.maxQty]);
+    }
+  });
+  await batch(db, addonStmts);
+  const counts = { categories: categories.length, products: productRows.length, addons: addonStmts.length };
+  await auth.audit(db, store.id, 'menu_imported', `${counts.categories} categorias, ${counts.products} produtos, ${counts.addons} adicionais`);
+  return counts;
+}
+
 /* --- super-admin --- */
 function adminRequestToken(request) {
   const h = request.headers.get('authorization') || '';
@@ -648,7 +783,7 @@ export async function handleApi(env, request, url) {
     await auth.audit(db, store.id, 'store_registered', store.slug);
     const s = await auth.createSession(env, db, store.id);
     return json(201, {
-      token: s.token, expiresAt: s.expiresAt, store: publicStore(store),
+      token: s.token, expiresAt: s.expiresAt, store: ownerStore(store),
       menuUrl: `/loja/${store.slug}`,
       categories: INITIAL_CATEGORIES[kind] || INITIAL_CATEGORIES.outro,
     }, { 'Set-Cookie': sessionCookie('session', s.token, s.expiresAt, secure) });
@@ -814,7 +949,7 @@ export async function handleApi(env, request, url) {
       await run(db, 'UPDATE establishments SET owner_password_hash = ? WHERE id = ?', await auth.hashPassword(env, password), store.id);
       await auth.audit(db, store.id, 'first_access_password_set', store.slug);
       const s = await auth.createSession(env, db, store.id);
-      return json(200, { token: s.token, expiresAt: s.expiresAt, store: publicStore(await getStoreById(db, store.id)) },
+      return json(200, { token: s.token, expiresAt: s.expiresAt, store: ownerStore(await getStoreById(db, store.id)) },
         { 'Set-Cookie': sessionCookie('session', s.token, s.expiresAt, secure) });
     }
     if (!store.owner_password_hash) return fail(409, 'Esta loja ainda não tem senha do dono. Faça o primeiro acesso para definir a senha.', 'needs_first_access');
@@ -822,7 +957,7 @@ export async function handleApi(env, request, url) {
     await auth.recordAttempt(db, store.id, ip, ok);
     if (!ok) return fail(401, 'Senha do dono incorreta. Acesso ao painel negado.', 'bad_password');
     const s = await auth.createSession(env, db, store.id);
-    return json(200, { token: s.token, expiresAt: s.expiresAt, store: publicStore(store) },
+    return json(200, { token: s.token, expiresAt: s.expiresAt, store: ownerStore(store) },
       { 'Set-Cookie': sessionCookie('session', s.token, s.expiresAt, secure) });
   }
   if (method === 'POST' && url.pathname === '/api/auth/logout') {
@@ -835,7 +970,7 @@ export async function handleApi(env, request, url) {
     const meStore = await getStoreById(db, session.establishment_id);
     if (!meStore) return fail(404, 'Loja não encontrada.', 'not_found');
     if (meStore.suspended) return storeSuspended();
-    return json(200, { store: publicStore(meStore), expiresAt: session.expires_at });
+    return json(200, { store: ownerStore(meStore), expiresAt: session.expires_at });
   }
 
   // --- super-admin da plataforma (só a dona da plataforma) ---
@@ -915,14 +1050,40 @@ export async function handleApi(env, request, url) {
   }
 
   // --- área do dono (isolamento multi-tenant) ---
+  // Rotas com id (/api/owner/:id/...) e aliases do contrato sem id
+  // (/api/owner/store/settings, /api/owner/menu/import,
+  // /api/owner/orders/manual), onde a loja vem da sessão do dono.
   if (seg[1] === 'owner') {
-    const storeId = Number(seg[2]);
+    let storeId;
+    let rest;
+    if (/^\d+$/.test(seg[2] || '')) {
+      storeId = Number(seg[2]);
+      rest = seg.slice(3);
+    } else {
+      const session = await auth.getSession(db, requestToken(request));
+      if (!session) return fail(401, 'Sessão expirada ou ausente. Faça login no painel.', 'unauthorized');
+      storeId = Number(session.establishment_id);
+      rest = seg.slice(2);
+    }
     const ctx = await requireOwner(env, db, request, storeId);
     if (ctx.error) return ctx.error;
     const { store } = ctx;
-    const rest = seg.slice(3);
 
-    if (method === 'GET' && rest.length === 1 && rest[0] === 'store') return json(200, { store: publicStore(store) });
+    if (method === 'GET' && rest.length === 1 && rest[0] === 'store') return json(200, { store: ownerStore(store) });
+    if (rest.length === 2 && rest[0] === 'store' && rest[1] === 'settings') {
+      if (method === 'GET') return json(200, { store: ownerStore(store), settings: settingsOf(store) });
+      if (method === 'PUT') {
+        const result = await updateStoreSettings(db, store, body);
+        if (result.error) return result.error;
+        return json(200, { store: ownerStore(result.store), settings: settingsOf(result.store) });
+      }
+    }
+    if (method === 'POST' && rest.length === 2 && rest[0] === 'menu' && rest[1] === 'import') {
+      const validated = validateMenuImport(body);
+      if (validated.error) return validated.error;
+      const counts = await importMenu(db, store, validated.categories);
+      return json(201, { ok: true, created: counts, ...counts });
+    }
     if (method === 'GET' && rest.length === 1 && rest[0] === 'reviews') {
       const rows = await all(db, 'SELECT * FROM reviews WHERE establishment_id = ? ORDER BY id DESC LIMIT 50', store.id);
       return json(200, {
@@ -944,9 +1105,9 @@ export async function handleApi(env, request, url) {
         str(body.name, 80) || store.name, str(body.kind, 30) || store.kind, str(body.tagline, 120), str(body.address, 200), str(body.whatsapp, 30),
         intIn(body.deliveryFeeCents, 0, 100000, store.delivery_fee_cents), intIn(body.etaMin, 0, 600, store.eta_min),
         intIn(body.etaMax, 0, 900, store.eta_max), intIn(body.freeAboveCents, 0, 10000000, store.free_above_cents),
-        body.isOpen === false ? 0 : 1, store.id);
+        body.isOpen === undefined ? store.is_open : (body.isOpen ? 1 : 0), store.id);
       await auth.audit(db, store.id, 'store_updated', '');
-      return json(200, { store: publicStore(await getStoreById(db, store.id)) });
+      return json(200, { store: ownerStore(await getStoreById(db, store.id)) });
     }
     if (method === 'DELETE' && rest.length === 1 && rest[0] === 'store') {
       if (!(await auth.verifyPassword(env, String(body.password || ''), store.owner_password_hash))) {

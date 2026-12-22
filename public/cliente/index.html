@@ -11,7 +11,7 @@
 <div class="bg" aria-hidden="true"></div>
 <header class="top glass">
   <div class="brand">
-    <div class="logo" aria-hidden="true">🍔</div>
+    <div class="logo" aria-hidden="true"><img id="store-logo" class="logo-img hidden" alt=""><span id="store-logo-fallback">🍔</span></div>
     <div>
       <h1 id="store-name">Cardápio Digital</h1>
       <p id="store-tagline">Escolha uma loja para ver o cardápio</p>
@@ -30,6 +30,7 @@
   </section>
 
   <section id="store-info" class="glass card hidden"></section>
+  <section id="closed-banner" class="glass card closed-banner hidden" role="status"><strong>Loja fechada no momento.</strong><span> Você pode ver o cardápio, mas os pedidos estão pausados. Volte quando a loja abrir.</span></section>
 
   <section id="menu-area" class="hidden">
     <div class="glass card searchbar">
@@ -106,7 +107,7 @@
       <label class="field">Observação do pedido<input name="note" maxlength="300"></label>
       <div id="cart-totals" class="totals"></div>
       <p class="muted small" id="pay-note">O total final é calculado pela loja no servidor ao confirmar.</p>
-      <button class="btn primary big" type="submit">Fazer pedido</button>
+      <button class="btn primary big" type="submit" id="checkout-submit">Fazer pedido</button>
       <p id="checkout-error" class="error"></p>
     </form>
     <div id="order-done" class="hidden"></div>

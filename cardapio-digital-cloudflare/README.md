@@ -36,6 +36,31 @@ Nova versão (22/12/2026):
   sem duplicar em recompra. Estoque com custo unitário e alerta de falta.
 - **Salão com tempos**: tempo da mesa no local, último pedido, alerta de
   mesa sem pedido há mais de 15 min e comanda aberta há mais de 2h.
+- **Painel com menu lateral** (sidebar no computador, drawer no celular):
+  Pedidos, Financeiro, Mesas e Comandas, Produtos, Categorias, Adicionais,
+  Estoque, Lista de Mercado, Avaliações, WhatsApp, Personalização,
+  Importar Cardápio e Configurações. Toggle **abrir/fechar a loja** no
+  topo, imposto no servidor: fechada, o cliente vê o aviso e o pedido dele
+  é recusado (409); o lançamento manual do dono continua permitido.
+- **Personalização por loja**: temas de cores (`atual`, `padrao-azul`,
+  `acai-roxo`, `hamburguer-laranja`, `hotdog-vermelho`) aplicados ao
+  cardápio do cliente, layout lista/grade, logo (upload do painel) e
+  **QR Code** do link público (baixar PNG, compartilhar no WhatsApp,
+  copiar link, logo no centro opcional, cor do tema; biblioteca via CDN
+  sob demanda, com o link como fallback). Endpoints do contrato:
+  `GET/PUT /api/owner/store/settings` (e `/api/owner/:id/store/settings`).
+- **Importar cardápio por foto**: OCR no navegador (Tesseract.js via CDN,
+  português) ou texto colado, com conferência editável — item sem preço
+  fica "confirmar" e bloqueia a publicação. Publica em
+  `POST /api/owner/menu/import` (e `/api/owner/:id/menu/import`), com
+  validação completa antes de gravar (inválido não cria parcial).
+- **IA do WhatsApp**: interruptor de preferência no painel, com status
+  honesto "não conectado — depende da API oficial do WhatsApp Business";
+  nada responde sozinho até a API oficial conectar.
+- **Migration 0005** (`theme`, `product_layout`, `logo_upload_id`,
+  `whatsapp_ai_enabled`): em banco já existente o bootstrap do Worker
+  cria as colunas que faltarem (PRAGMA table_info, sem apagar dados) —
+  nesse caso não aplicar a 0005 depois pelo wrangler.
 - **Conta de demonstração para sócios**: a loja `teste.01` nasce com a
   senha de teste **`teste00`** (só ela; hash PBKDF2 no seed) e dados
   `[demo]` de financeiro/pedidos dos últimos 3 meses, para abrir o

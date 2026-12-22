@@ -9,9 +9,34 @@
 </head>
 <body>
 <header class="top">
-  <div><h1>Painel do dono</h1><p id="top-store">Cardápio Digital</p></div>
+  <button id="btn-menu" class="btn ghost hidden" type="button" aria-label="Abrir menu">☰ Menu</button>
+  <div class="top-title"><h1>Painel do dono</h1><p id="top-store">Cardápio Digital</p></div>
+  <label id="open-toggle-wrap" class="open-toggle hidden" title="Abrir ou fechar a loja para pedidos do cliente">
+    <input type="checkbox" id="store-open-toggle">
+    <span class="switch" aria-hidden="true"></span>
+    <span id="store-open-label">Loja aberta</span>
+  </label>
   <button id="btn-logout" class="btn ghost hidden" type="button">Sair</button>
 </header>
+
+<div class="layout">
+<aside id="sidebar" class="sidebar hidden" aria-label="Menu do painel">
+  <nav class="side-nav">
+    <button data-tab="orders" class="active" type="button">Pedidos</button>
+    <button data-tab="finance" type="button">Financeiro</button>
+    <button data-tab="salon" type="button">Mesas e Comandas</button>
+    <button data-tab="products" type="button">Produtos</button>
+    <button data-tab="categories" type="button">Categorias</button>
+    <button data-tab="addons" type="button">Adicionais</button>
+    <button data-tab="inventory" type="button">Estoque</button>
+    <button data-tab="shopping" type="button">Lista de Mercado</button>
+    <button data-tab="whatsapp" type="button">WhatsApp</button>
+    <button data-tab="personalization" type="button">Personalização</button>
+    <button data-tab="import" type="button">Importar Cardápio</button>
+    <button data-tab="settings" type="button">Configurações</button>
+  </nav>
+</aside>
+<div id="sidebar-overlay" class="sidebar-overlay hidden"></div>
 
 <main class="wrap">
   <section id="login" class="card">
@@ -51,18 +76,11 @@
   </section>
 
   <section id="app" class="hidden">
-    <nav class="tabs" aria-label="Seções do painel">
-      <button data-tab="orders" class="active" type="button">Pedidos</button>
-      <button data-tab="salon" type="button">Salão</button>
-      <button data-tab="finance" type="button">Financeiro</button>
-      <button data-tab="menu" type="button">Cardápio</button>
-      <button data-tab="inventory" type="button">Estoque</button>
-      <button data-tab="shopping" type="button">Lista de mercado</button>
-      <button data-tab="store" type="button">Loja</button>
-    </nav>
     <div id="tab-content"></div>
   </section>
 </main>
+</div>
+<script src="menu-parser.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

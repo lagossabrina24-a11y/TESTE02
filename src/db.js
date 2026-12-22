@@ -235,6 +235,15 @@ function migrate(db) {
     );
     CREATE INDEX IF NOT EXISTS idx_finance_est ON finance_entries(establishment_id, entry_date DESC, id DESC);
   `);
+  // Personalização + toggles da loja (22/12/2026): tema, layout de produtos,
+  // logo (upload da própria loja), aberta/fechada e preferência da IA do
+  // WhatsApp. Migração compatível com padrões seguros para bancos antigos.
+  const estCols2 = new Set(db.prepare('PRAGMA table_info(establishments)').all().map((c) => c.name));
+  if (!estCols2.has('theme')) db.exec("ALTER TABLE establishments ADD COLUMN theme TEXT NOT NULL DEFAULT 'atual'");
+  if (!estCols2.has('product_layout')) db.exec("ALTER TABLE establishments ADD COLUMN product_layout TEXT NOT NULL DEFAULT 'lista'");
+  if (!estCols2.has('logo_upload_id')) db.exec('ALTER TABLE establishments ADD COLUMN logo_upload_id INTEGER REFERENCES uploads(id) ON DELETE SET NULL');
+  if (!estCols2.has('is_open')) db.exec('ALTER TABLE establishments ADD COLUMN is_open INTEGER NOT NULL DEFAULT 1');
+  if (!estCols2.has('whatsapp_ai_enabled')) db.exec('ALTER TABLE establishments ADD COLUMN whatsapp_ai_enabled INTEGER NOT NULL DEFAULT 0');
   // Módulo Salão (22/12/2026): mesas e comandas do atendimento presencial.
   // Comanda fechada entra no financeiro; total sempre recalculado no
   // servidor a partir dos itens (snapshot de nome/preço, como nos pedidos).

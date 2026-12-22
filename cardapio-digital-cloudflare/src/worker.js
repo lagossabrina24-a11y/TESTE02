@@ -21,13 +21,20 @@ import { ensureSeed } from './seed.js';
 import { json } from './util.js';
 
 const CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'self'; frame-ancestors 'self'";
+/* Só o painel carrega bibliotecas sob demanda via CDN (QR Code e OCR da
+   importação por foto, no navegador do dono). Cliente, portal e admin
+   seguem com a CSP estrita acima. */
+const CSP_PAINEL = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+  + "script-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; "
+  + "connect-src 'self' https://cdn.jsdelivr.net https://tessdata.projectnaptha.com; "
+  + "base-uri 'self'; frame-ancestors 'self'";
 
 function securityHeaders(area) {
   const h = {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
     'X-Frame-Options': 'SAMEORIGIN',
-    'Content-Security-Policy': CSP,
+    'Content-Security-Policy': area === 'painel' ? CSP_PAINEL : CSP,
   };
   if (area === 'painel' || area === 'admin') h['X-Robots-Tag'] = 'noindex, nofollow';
   return h;

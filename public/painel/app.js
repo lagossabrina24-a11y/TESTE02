@@ -95,26 +95,46 @@ function updateFirstAccessHint() {
   $('#setup-token-field').classList.toggle('hidden', !(first && config?.firstAccessRequiresSetupToken));
   $('#login-submit').textContent = first ? 'Definir senha e entrar' : 'Entrar no painel';
 }
+function syncOpenToggle() {
+  const toggle = $('#store-open-toggle');
+  if (!toggle || !store) return;
+  toggle.checked = store.isOpen !== false;
+  $('#store-open-label').textContent = toggle.checked ? 'Loja aberta' : 'Loja fechada';
+}
+function closeSidebar() {
+  $('#sidebar')?.classList.remove('open');
+  $('#sidebar-overlay')?.classList.add('hidden');
+}
 function enterApp() {
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
   $('#btn-logout').classList.remove('hidden');
+  $('#btn-menu').classList.remove('hidden');
+  $('#sidebar').classList.remove('hidden');
+  $('#open-toggle-wrap').classList.remove('hidden');
   $('#top-store').textContent = store.name;
+  syncOpenToggle();
   showTab('orders');
 }
 async function showTab(tab) {
   clearInterval(tickTimer);
+  closeSidebar();
   document.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   const box = $('#tab-content');
   box.innerHTML = '<div class="card">Carregando...</div>';
   try {
     if (tab === 'orders') await renderOrders(box);
-    if (tab === 'salon') await renderSalon(box);
     if (tab === 'finance') await renderFinance(box);
-    if (tab === 'menu') await renderMenu(box);
+    if (tab === 'salon') await renderSalon(box);
+    if (tab === 'products') await renderMenu(box);
+    if (tab === 'categories') await renderCategories(box);
+    if (tab === 'addons') await renderAddons(box);
     if (tab === 'inventory') await renderInventory(box);
     if (tab === 'shopping') await renderShopping(box);
-    if (tab === 'store') await renderStore(box);
+    if (tab === 'whatsapp') await renderWhatsApp(box);
+    if (tab === 'personalization') await renderPersonalization(box);
+    if (tab === 'import') await renderImport(box);
+    if (tab === 'settings' || tab === 'store') await renderStore(box);
   } catch (e) {
     if (e.status === 401) { logout(); return; }
     box.innerHTML = `<div class="card"><p class="error">${esc(e.message)}</p></div>`;
@@ -124,6 +144,8 @@ function logout() {
   token = ''; store = null; sessionStorage.removeItem('ownerToken');
   api('/api/auth/logout', { method: 'POST' }).catch(() => {});
   $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); $('#btn-logout').classList.add('hidden');
+  $('#btn-menu').classList.add('hidden'); $('#sidebar').classList.add('hidden');
+  $('#open-toggle-wrap').classList.add('hidden'); closeSidebar();
 }
 
 const ORDER_COLUMNS = [
@@ -544,7 +566,7 @@ async function renderFinance(box) {
 
 async function renderMenu(box) {
   const { categories } = await api(owner('/products'));
-  box.innerHTML = `<h2>Cardápio</h2>
+  box.innerHTML = `<h2>Produtos</h2>
   <form id="cat-form" class="card"><h3>Nova categoria</h3><div class="row"><input name="name" placeholder="Nome da categoria" required><button class="btn primary" type="submit">Criar</button></div></form>
   <form id="product-form" class="card" style="margin-top:12px"><h3>Novo produto</h3>
     <label class="field">Categoria<select name="categoryId">${categories.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
@@ -574,7 +596,7 @@ async function renderMenu(box) {
       <td><input type="number" step="0.01" min="0" value="${(p.priceCents / 100).toFixed(2)}" data-price="${p.id}" style="width:110px"></td>
       <td class="small">${p.addons.map((a) => `${esc(a.name)} ${money(a.priceCents)} (até ${a.maxQty})`).join('<br>') || '—'}</td>
       <td><button class="btn" data-save-price="${p.id}" type="button">Salvar preço</button> <button class="btn danger" data-del-product="${p.id}" type="button">Excluir</button></td></tr>`).join('')}</table></div>`).join('')}`;
-  $('#cat-form').addEventListener('submit', async (e) => { e.preventDefault(); await api(owner('/categories'), { method: 'POST', body: JSON.stringify({ name: new FormData(e.target).get('name') }) }); showTab('menu'); });
+  $('#cat-form').addEventListener('submit', async (e) => { e.preventDefault(); await api(owner('/categories'), { method: 'POST', body: JSON.stringify({ name: new FormData(e.target).get('name') }) }); showTab('products'); });
   $('#product-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -586,14 +608,14 @@ async function renderMenu(box) {
       const photoFile = fd.get('photo');
       const image = photoFile && photoFile.size ? await uploadPhoto(photoFile) : '';
       await api(owner('/products'), { method: 'POST', body: JSON.stringify({ categoryId: Number(fd.get('categoryId')), name: fd.get('name'), description: fd.get('description'), priceCents: Math.round(parseFloat(String(fd.get('price')).replace(',', '.')) * 100), image, modelKind: fd.get('modelKind'), addons }) });
-      showTab('menu');
+      showTab('products');
     } catch (err) { $('#product-error').textContent = err.message; }
   });
   box.querySelectorAll('[data-save-price]').forEach((b) => b.addEventListener('click', async () => {
     const input = box.querySelector(`[data-price="${b.dataset.savePrice}"]`);
     const product = categories.flatMap((c) => c.products).find((p) => p.id === Number(b.dataset.savePrice));
     await api(owner(`/products/${product.id}`), { method: 'PUT', body: JSON.stringify({ ...product, priceCents: Math.round(parseFloat(input.value) * 100) }) });
-    showTab('menu');
+    showTab('products');
   }));
   box.querySelectorAll('[data-photo]').forEach((input) => input.addEventListener('change', async () => {
     const file = input.files?.[0];
@@ -602,7 +624,7 @@ async function renderMenu(box) {
     try {
       const image = await uploadPhoto(file);
       await api(owner(`/products/${product.id}`), { method: 'PUT', body: JSON.stringify({ ...product, image, addons: product.addons.map((a) => ({ name: a.name, priceCents: a.priceCents, maxQty: a.maxQty })) }) });
-      showTab('menu');
+      showTab('products');
     } catch (err) { alert(err.message); }
   }));
   box.querySelectorAll('[data-edit-product]').forEach((form) => form.addEventListener('submit', async (e) => {
@@ -622,14 +644,14 @@ async function renderMenu(box) {
           available: fd.get('available') === 'on', addons,
         }),
       });
-      showTab('menu');
+      showTab('products');
     } catch (err) { alert(err.message); }
   }));
-  box.querySelectorAll('[data-del-product]').forEach((b) => b.addEventListener('click', async () => { if (confirm('Excluir este produto?')) { await api(owner(`/products/${b.dataset.delProduct}`), { method: 'DELETE' }); showTab('menu'); } }));
-  box.querySelectorAll('[data-del-cat]').forEach((b) => b.addEventListener('click', async () => { if (confirm('Excluir a categoria e os produtos dela?')) { await api(owner(`/categories/${b.dataset.delCat}`), { method: 'DELETE' }); showTab('menu'); } }));
+  box.querySelectorAll('[data-del-product]').forEach((b) => b.addEventListener('click', async () => { if (confirm('Excluir este produto?')) { await api(owner(`/products/${b.dataset.delProduct}`), { method: 'DELETE' }); showTab('products'); } }));
+  box.querySelectorAll('[data-del-cat]').forEach((b) => b.addEventListener('click', async () => { if (confirm('Excluir a categoria e os produtos dela?')) { await api(owner(`/categories/${b.dataset.delCat}`), { method: 'DELETE' }); showTab('products'); } }));
   box.querySelectorAll('[data-rename-cat]').forEach((b) => b.addEventListener('click', async () => {
     const name = prompt('Novo nome da categoria:');
-    if (name) { await api(owner(`/categories/${b.dataset.renameCat}`), { method: 'PUT', body: JSON.stringify({ name }) }); showTab('menu'); }
+    if (name) { await api(owner(`/categories/${b.dataset.renameCat}`), { method: 'PUT', body: JSON.stringify({ name }) }); showTab('products'); }
   }));
 }
 
@@ -722,7 +744,7 @@ async function renderShopping(box) {
 
 async function renderStore(box) {
   const addr = config?.addresses || {};
-  box.innerHTML = `<h2>Loja</h2>
+  box.innerHTML = `<h2>Configurações</h2>
   <form id="store-form" class="card">
     <label class="field">Nome<input name="name" value="${esc(store.name)}"></label>
     <label class="field">Slogan<input name="tagline" value="${esc(store.tagline)}"></label>
@@ -762,9 +784,455 @@ async function renderStore(box) {
         etaMin: Number(fd.get('etaMin')), etaMax: Number(fd.get('etaMax')), isOpen: fd.get('isOpen') === '1',
         currentPassword: fd.get('currentPassword'), newPassword: fd.get('newPassword'),
       }) });
-      store = r.store; $('#top-store').textContent = store.name;
+      store = r.store; $('#top-store').textContent = store.name; syncOpenToggle();
       alert('Dados salvos.');
     } catch (err) { $('#store-error').textContent = err.message; }
+  });
+}
+
+/* --- Categorias e Adicionais (abas próprias, mesmos dados do cardápio) --- */
+async function renderCategories(box) {
+  const { categories } = await api(owner('/categories'));
+  box.innerHTML = `<h2>Categorias</h2>
+  <form id="cat-form" class="card"><h3>Nova categoria</h3><div class="row"><input name="name" placeholder="Nome da categoria" required style="flex:1"><button class="btn primary" type="submit">Criar categoria</button></div></form>
+  <div class="card" style="margin-top:12px"><table><tr><th>Categoria</th><th>Produtos</th><th></th></tr>
+  ${categories.map((c) => `<tr><td><strong>${esc(c.name)}</strong></td><td>${c.products.length}</td>
+    <td><button class="btn" data-rename-cat="${c.id}" type="button">Renomear</button>
+    <button class="btn danger" data-del-cat="${c.id}" type="button">Excluir categoria</button></td></tr>`).join('') || '<tr><td colspan="3" class="muted">Nenhuma categoria ainda.</td></tr>'}
+  </table><p class="muted small">Excluir uma categoria exclui também os produtos dela. Para cadastrar produtos, use a aba Produtos.</p></div>`;
+  $('#cat-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await api(owner('/categories'), { method: 'POST', body: JSON.stringify({ name: new FormData(e.target).get('name') }) });
+    showTab('categories');
+  });
+  box.querySelectorAll('[data-del-cat]').forEach((b) => b.addEventListener('click', async () => {
+    if (confirm('Excluir a categoria e os produtos dela?')) { await api(owner(`/categories/${b.dataset.delCat}`), { method: 'DELETE' }); showTab('categories'); }
+  }));
+  box.querySelectorAll('[data-rename-cat]').forEach((b) => b.addEventListener('click', async () => {
+    const name = prompt('Novo nome da categoria:');
+    if (name) { await api(owner(`/categories/${b.dataset.renameCat}`), { method: 'PUT', body: JSON.stringify({ name }) }); showTab('categories'); }
+  }));
+}
+
+async function renderAddons(box) {
+  const { categories } = await api(owner('/products'));
+  const products = categories.flatMap((c) => c.products.map((p) => ({ ...p, categoryName: c.name })));
+  box.innerHTML = `<h2>Adicionais</h2>
+  <p class="muted">Adicionais de cada produto, com preço e quantidade máxima que o cliente pode escolher (ex.: até 3 ovos). Edite um por linha: nome; preço em R$; quantidade máxima.</p>
+  ${products.length ? products.map((p) => `<form class="card" style="margin-top:12px" data-addons-form="${p.id}">
+    <h3>${esc(p.name)} <span class="muted small">(${esc(p.categoryName)} · ${money(p.priceCents)})</span></h3>
+    <p class="small">${p.addons.length ? p.addons.map((a) => `<span class="pill">${esc(a.name)} ${money(a.priceCents)} (até ${a.maxQty})</span>`).join(' ') : '<span class="muted">Sem adicionais.</span>'}</p>
+    <label class="field">Adicionais (um por linha: nome; preço em R$; quantidade máxima)
+      <textarea name="addons" placeholder="Ovo frito; 3,00; 3">${esc(p.addons.map((a) => `${a.name}; ${reaisOf(a.priceCents).replace('.', ',')}; ${a.maxQty}`).join('\n'))}</textarea></label>
+    <button class="btn primary" type="submit">Salvar adicionais</button>
+  </form>`).join('') : '<div class="card">Cadastre um produto na aba Produtos para adicionar adicionais.</div>'}`;
+  box.querySelectorAll('[data-addons-form]').forEach((form) => form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const product = products.find((p) => p.id === Number(form.dataset.addonsForm));
+    const addons = String(new FormData(form).get('addons') || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const [name, price, max] = l.split(';').map((x) => x.trim());
+      return { name, priceCents: centsOf(price), maxQty: Number(max) || 1 };
+    });
+    try {
+      await api(owner(`/products/${product.id}`), {
+        method: 'PUT',
+        body: JSON.stringify({
+          categoryId: categories.find((c) => c.products.some((p) => p.id === product.id))?.id,
+          name: product.name, description: product.description, priceCents: product.priceCents,
+          image: product.image, modelKind: product.modelKind, available: product.available, addons,
+        }),
+      });
+      showTab('addons');
+    } catch (err) { alert(err.message); }
+  }));
+}
+
+/* --- WhatsApp: pedido cai no WhatsApp da loja; IA é preferência guardada ---
+   Honestidade: sem a API oficial do WhatsApp Business conectada, a IA NÃO
+   responde ninguém. O toggle guarda a preferência da loja e passa a valer
+   quando a conexão oficial existir. Sem API, o pedido vai pelo botão que
+   abre o WhatsApp com tudo preenchido (wa.me). */
+async function renderWhatsApp(box) {
+  const [{ settings }] = await Promise.all([api('/api/owner/store/settings')]);
+  const menuUrl = `${location.origin}/loja/${store.slug}`;
+  box.innerHTML = `<h2>WhatsApp</h2>
+  <div class="card">
+    <h3>Pedidos no WhatsApp da loja</h3>
+    <p class="muted">Número da loja: <strong>${esc(store.whatsapp || 'não informado')}</strong> (altere em Configurações).</p>
+    <p class="muted small">Ao finalizar no cardápio, o pedido vai com o formulário completo para o WhatsApp da loja. Sem a API oficial, isso acontece pelo botão que abre o WhatsApp já preenchido; os botões automáticos de status dependem da API oficial do WhatsApp Business.</p>
+    <p><a class="btn" href="https://wa.me/?text=${encodeURIComponent(`Veja nosso cardápio e peça aqui: ${menuUrl}`)}" target="_blank" rel="noopener">Compartilhar cardápio no WhatsApp</a></p>
+  </div>
+  <div class="card" style="margin-top:12px">
+    <h3>IA do WhatsApp</h3>
+    <p><span class="pill ${settings.whatsappAiConnected ? 'ok' : 'low'}">${settings.whatsappAiConnected ? 'Conectado' : 'Não conectado — depende da API oficial do WhatsApp Business'}</span></p>
+    <p class="muted small">${esc(settings.whatsappAiMessage)} Enquanto não conectar, nada responde automaticamente pelo seu número — o toggle abaixo só guarda a sua preferência.</p>
+    <label class="toggle-row"><input type="checkbox" id="whatsapp-ai-toggle" ${settings.whatsappAiEnabled ? 'checked' : ''}>
+      <span>IA do WhatsApp ${settings.whatsappAiEnabled ? 'ligada' : 'desligada'} <span class="muted small">(preferência guardada; valerá quando a API oficial conectar)</span></span></label>
+    <p class="error" id="whatsapp-error"></p>
+  </div>`;
+  $('#whatsapp-ai-toggle').addEventListener('change', async (e) => {
+    try {
+      const r = await api('/api/owner/store/settings', { method: 'PUT', body: JSON.stringify({ whatsappAiEnabled: e.target.checked }) });
+      store = r.store;
+      showTab('whatsapp');
+    } catch (err) { $('#whatsapp-error').textContent = err.message; e.target.checked = !e.target.checked; }
+  });
+}
+
+/* --- Personalização: tema, layout, logo e QR Code do cardápio --- */
+const THEME_OPTIONS = [
+  { id: 'atual', label: 'Atual', accent: '#ea580c', dark: '#9a3412' },
+  { id: 'padrao-azul', label: 'Padrão azul', accent: '#2563eb', dark: '#1e40af' },
+  { id: 'acai-roxo', label: 'Açaí roxo', accent: '#7c3aed', dark: '#5b21b6' },
+  { id: 'hamburguer-laranja', label: 'Hambúrguer laranja', accent: '#f97316', dark: '#c2410c' },
+  { id: 'hotdog-vermelho', label: 'Hot dog vermelho', accent: '#dc2626', dark: '#991b1b' },
+];
+let qrLibPromise = null;
+function loadQrLib() {
+  // Biblioteca de QR sob demanda via CDN (como o 3D preguiçoso do cliente).
+  if (!qrLibPromise) {
+    qrLibPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js';
+      s.onload = resolve; s.onerror = reject;
+      document.head.appendChild(s);
+    });
+  }
+  return qrLibPromise;
+}
+async function renderPersonalization(box) {
+  const { settings } = await api('/api/owner/store/settings');
+  const menuUrl = `${location.origin}/loja/${store.slug}`;
+  let current = { ...settings };
+  box.innerHTML = `<h2>Personalização</h2>
+  <div class="card">
+    <h3>Tema de cores do cardápio</h3>
+    <p class="muted small">A cor escolhida aparece no cardápio do cliente da sua loja.</p>
+    <div class="theme-grid">${THEME_OPTIONS.map((t) => `
+      <button type="button" class="theme-card ${current.theme === t.id ? 'active' : ''}" data-theme="${t.id}">
+        <span class="theme-swatch"><span style="background:${t.accent}"></span><span style="background:${t.dark}"></span></span>
+        <strong>${t.label}</strong>
+      </button>`).join('')}</div>
+    <h3>Layout dos produtos</h3>
+    <div class="row">
+      <button type="button" class="btn ${current.productLayout === 'lista' ? 'primary' : ''}" data-layout="lista">Lista</button>
+      <button type="button" class="btn ${current.productLayout === 'grade' ? 'primary' : ''}" data-layout="grade">Grade</button>
+    </div>
+    <h3 style="margin-top:20px">Logo da loja</h3>
+    <div class="row">
+      ${current.logoUrl ? `<img class="logo-preview" id="logo-preview" src="${esc(current.logoUrl)}" alt="Logo da loja">` : '<span class="muted" id="logo-preview">Sem logo ainda.</span>'}
+      <label>Enviar logo <input type="file" id="logo-file" accept="image/jpeg,image/png,image/webp"></label>
+      ${current.logoUrl ? '<button type="button" class="btn danger" id="logo-remove">Remover logo</button>' : ''}
+    </div>
+    <p class="error" id="personalization-error"></p>
+    <p class="muted small" id="personalization-ok"></p>
+  </div>
+  <div class="card qr-box" style="margin-top:12px">
+    <h3>QR Code do cardápio</h3>
+    <p class="muted small">Imprima para a mesa/balcão ou compartilhe. Quem apontar a câmera cai no cardápio da sua loja.</p>
+    <div id="qr-holder"><p class="muted">Gerando QR Code...</p></div>
+    <p class="link-box" id="menu-link">${esc(menuUrl)}</p>
+    <label class="check" style="justify-content:center"><input type="checkbox" id="qr-logo-center" ${current.logoUrl ? 'checked' : 'disabled'}> Logo no centro do QR Code</label>
+    <div class="row" style="justify-content:center">
+      <button type="button" class="btn primary" id="qr-download">Baixar PNG</button>
+      <a class="btn" href="https://wa.me/?text=${encodeURIComponent(`Veja nosso cardápio e peça aqui: ${menuUrl}`)}" target="_blank" rel="noopener">Compartilhar no WhatsApp</a>
+      <button type="button" class="btn" id="copy-menu-link">Copiar link</button>
+      <a class="btn" href="${esc(menuUrl)}" target="_blank" rel="noopener">Ver cardápio público</a>
+    </div>
+  </div>`;
+
+  const save = async (patch) => {
+    const r = await api('/api/owner/store/settings', { method: 'PUT', body: JSON.stringify(patch) });
+    current = { ...r.settings };
+    store = r.store;
+    $('#personalization-ok').textContent = 'Salvo. Já vale no cardápio do cliente.';
+    return r;
+  };
+  const drawQr = async () => {
+    const holder = $('#qr-holder');
+    if (!holder) return;
+    try {
+      await loadQrLib();
+      const theme = THEME_OPTIONS.find((t) => t.id === current.theme) || THEME_OPTIONS[0];
+      const canvas = document.createElement('canvas');
+      canvas.width = 640; canvas.height = 640;
+      await window.QRCode.toCanvas(canvas, menuUrl, {
+        width: 640, margin: 2, errorCorrectionLevel: 'H',
+        color: { dark: theme.dark, light: '#ffffff' },
+      });
+      const withLogo = $('#qr-logo-center')?.checked && current.logoUrl;
+      if (withLogo) {
+        await new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            const ctx = canvas.getContext('2d');
+            const size = 140; const x = (640 - size) / 2; const y = (640 - size) / 2;
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(x - 10, y - 10, size + 20, size + 20);
+            ctx.drawImage(img, x, y, size, size);
+            resolve();
+          };
+          img.onerror = resolve;
+          img.src = current.logoUrl;
+        });
+      }
+      holder.innerHTML = '';
+      holder.appendChild(canvas);
+    } catch {
+      // Fallback sem biblioteca: mostra o link para compartilhar do mesmo jeito.
+      holder.innerHTML = `<p class="muted">Não foi possível gerar o QR Code agora (biblioteca não carregou). Use o link do cardápio abaixo:</p><p class="link-box">${esc(menuUrl)}</p>`;
+    }
+  };
+  box.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      await save({ theme: b.dataset.theme });
+      box.querySelectorAll('[data-theme]').forEach((x) => x.classList.toggle('active', x.dataset.theme === current.theme));
+      drawQr();
+    } catch (err) { $('#personalization-error').textContent = err.message; }
+  }));
+  box.querySelectorAll('[data-layout]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      await save({ productLayout: b.dataset.layout });
+      box.querySelectorAll('[data-layout]').forEach((x) => x.classList.toggle('primary', x.dataset.layout === current.productLayout));
+    } catch (err) { $('#personalization-error').textContent = err.message; }
+  }));
+  $('#logo-file').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const image = await uploadPhoto(file); // "upload:<id>" da própria loja
+      const logoUploadId = Number(String(image).replace('upload:', ''));
+      await save({ logoUploadId });
+      showTab('personalization');
+    } catch (err) { $('#personalization-error').textContent = err.message; }
+  });
+  const removeBtn = $('#logo-remove');
+  if (removeBtn) removeBtn.addEventListener('click', async () => {
+    try { await save({ logoUploadId: null }); showTab('personalization'); }
+    catch (err) { $('#personalization-error').textContent = err.message; }
+  });
+  $('#qr-logo-center').addEventListener('change', drawQr);
+  $('#qr-download').addEventListener('click', () => {
+    const canvas = $('#qr-holder canvas');
+    if (!canvas) { alert('QR Code ainda não gerou. Use o link do cardápio.'); return; }
+    canvas.toBlob((blob) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `qr-cardapio-${store.slug}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }, 'image/png');
+  });
+  $('#copy-menu-link').addEventListener('click', async (e) => {
+    try { await navigator.clipboard.writeText(menuUrl); e.target.textContent = 'Link copiado!'; }
+    catch { prompt('Copie o link do cardápio:', menuUrl); }
+    setTimeout(() => { e.target.textContent = 'Copiar link'; }, 2500);
+  });
+  drawQr();
+}
+
+/* --- Importar cardápio por foto ou texto ---
+   OCR no navegador sob demanda (Tesseract.js via CDN, português), sem chave
+   de IA externa e sem custo. Foto borrada pode ler errado: por isso a tela
+   de conferência é editável e nada publica sem o dono confirmar; item sem
+   preço fica marcado "confirmar" e bloqueia a publicação até preencher. */
+let ocrLibPromise = null;
+function loadOcrLib() {
+  if (!ocrLibPromise) {
+    ocrLibPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+      s.onload = resolve; s.onerror = reject;
+      document.head.appendChild(s);
+    });
+  }
+  return ocrLibPromise;
+}
+let importDraft = null;
+async function renderImport(box) {
+  box.innerHTML = `<h2>Importar Cardápio</h2>
+  <div class="card">
+    <h3>Importar cardápio por foto</h3>
+    <p class="muted small">Envie foto(s) nítidas do cardápio impresso. A leitura acontece no seu navegador (OCR em português, sem custo). Depois você confere e corrige tudo antes de publicar — nada entra no cardápio sem a sua confirmação.</p>
+    <label class="field">Foto(s) do cardápio<input type="file" id="import-photos" accept="image/*" multiple></label>
+    <button type="button" class="btn primary" id="import-ocr">Ler foto(s)</button>
+    <p class="muted small" id="import-status"></p>
+    <h3 style="margin-top:20px">Ou cole o texto do cardápio</h3>
+    <label class="field">Texto do cardápio
+      <textarea id="import-text" class="paste-menu" placeholder="LANCHES&#10;Smash Clássico R$ 24,90&#10;+ Ovo frito (até 3) +R$ 3,00"></textarea></label>
+    <button type="button" class="btn" id="import-parse-text">Ler texto colado</button>
+    <p class="error" id="import-error"></p>
+  </div>
+  <div id="import-review" class="import-review"></div>`;
+
+  const status = (msg) => { $('#import-status').textContent = msg; };
+  const parseAndReview = (text) => {
+    const parsed = window.MenuParser.parseMenuText(text);
+    importDraft = parsed.categories;
+    renderImportReview(box);
+    if (!importDraft.length) {
+      $('#import-error').textContent = 'Não consegui estruturar itens desse texto. Confira a foto/texto e tente de novo.';
+    } else {
+      $('#import-error').textContent = '';
+      status(`Estruturei ${importDraft.length} categoria(s). Confira abaixo antes de publicar.`);
+    }
+  };
+  $('#import-parse-text').addEventListener('click', () => parseAndReview($('#import-text').value));
+  $('#import-ocr').addEventListener('click', async () => {
+    const files = [...($('#import-photos').files || [])];
+    if (!files.length) { $('#import-error').textContent = 'Escolha pelo menos uma foto do cardápio.'; return; }
+    $('#import-error').textContent = '';
+    try {
+      status('Carregando o leitor de foto (OCR)...');
+      await loadOcrLib();
+      const texts = [];
+      for (let i = 0; i < files.length; i++) {
+        status(`Lendo foto ${i + 1} de ${files.length}...`);
+        const result = await window.Tesseract.recognize(files[i], 'por', {
+          logger: (m) => {
+            if (m.status === 'recognizing text') status(`Lendo foto ${i + 1} de ${files.length}: ${Math.round((m.progress || 0) * 100)}%`);
+          },
+        });
+        texts.push(result.data.text || '');
+      }
+      const text = texts.join('\n');
+      $('#import-text').value = text;
+      parseAndReview(text);
+    } catch {
+      status('');
+      $('#import-error').textContent = 'Não consegui ler a foto agora (o leitor não carregou ou a foto está ilegível). Tente uma foto mais nítida ou cole o texto do cardápio.';
+    }
+  });
+  if (importDraft && importDraft.length) renderImportReview(box);
+}
+function importDraftProblems() {
+  const problems = [];
+  if (!importDraft || !importDraft.length) return ['Nenhum item para publicar.'];
+  importDraft.forEach((cat, ci) => {
+    if (!String(cat.name || '').trim()) problems.push(`Categoria ${ci + 1} sem nome.`);
+    cat.products.forEach((prod) => {
+      if (!String(prod.name || '').trim()) problems.push('Produto sem nome.');
+      if (prod.priceCents === null || prod.priceCents === undefined || !Number.isInteger(prod.priceCents) || prod.priceCents < 0) {
+        problems.push(`"${prod.name || 'produto'}" está sem preço (confirmar).`);
+      }
+      (prod.addons || []).forEach((ad) => {
+        if (!String(ad.name || '').trim()) problems.push('Adicional sem nome.');
+        if (ad.priceCents === null || ad.priceCents === undefined || !Number.isInteger(ad.priceCents) || ad.priceCents < 0) {
+          problems.push(`Adicional "${ad.name || ''}" está sem preço (confirmar).`);
+        }
+      });
+    });
+  });
+  return problems;
+}
+function renderImportReview(box) {
+  const holder = box.querySelector('#import-review');
+  if (!holder || !importDraft) return;
+  const problems = importDraftProblems();
+  holder.innerHTML = `<div class="card" style="margin-top:12px">
+    <h3>Confira antes de publicar</h3>
+    <p class="muted small">Corrija nomes e preços. Item marcado <span class="confirm-badge">confirmar</span> está sem preço legível e bloqueia a publicação até você preencher. Nada é publicado sem você tocar em "Publicar no cardápio".</p>
+    ${problems.length ? `<p class="error">${problems.map(esc).join('<br>')}</p>` : '<p class="muted small">Tudo conferido: pronto para publicar.</p>'}
+  </div>
+  ${importDraft.map((cat, ci) => `<div class="card cat-block">
+    <div class="row spread">
+      <label style="flex:1">Categoria <input data-cat-name="${ci}" value="${esc(cat.name)}"></label>
+      <button type="button" class="btn danger" data-del-cat="${ci}">Excluir categoria</button>
+    </div>
+    ${cat.products.map((prod, pi) => `<div class="order" style="margin-top:10px">
+      <div class="row">
+        <label style="flex:2">Produto <input data-prod-name="${ci}:${pi}" value="${esc(prod.name)}"></label>
+        <label>Preço (R$) <input data-prod-price="${ci}:${pi}" inputmode="decimal" placeholder="0,00"
+          value="${prod.priceCents === null || prod.priceCents === undefined ? '' : reaisOf(prod.priceCents).replace('.', ',')}"></label>
+        ${prod.priceCents === null || prod.priceCents === undefined ? '<span class="confirm-badge">confirmar</span>' : ''}
+        <button type="button" class="btn danger" data-del-prod="${ci}:${pi}">Excluir</button>
+      </div>
+      <label class="field">Descrição <input data-prod-desc="${ci}:${pi}" value="${esc(prod.description || '')}"></label>
+      <label class="field">Adicionais (um por linha: nome; preço em R$; quantidade máxima)
+        <textarea data-prod-addons="${ci}:${pi}" placeholder="Ovo frito; 3,00; 3">${esc((prod.addons || []).map((a) => `${a.name}; ${a.priceCents === null || a.priceCents === undefined ? '' : reaisOf(a.priceCents).replace('.', ',')}; ${a.maxQty || 1}`).join('\n'))}</textarea></label>
+    </div>`).join('')}
+    <button type="button" class="btn" data-add-prod="${ci}">+ Adicionar produto</button>
+  </div>`).join('')}
+  <div class="card" style="margin-top:12px">
+    <button type="button" class="btn" id="import-add-cat">+ Adicionar categoria</button>
+    <button type="button" class="btn primary big" id="import-publish" style="margin-top:10px" ${problems.length ? 'disabled' : ''}>Publicar no cardápio</button>
+    <p class="error" id="import-publish-error"></p>
+    <p class="muted small" id="import-publish-ok"></p>
+  </div>`;
+
+  const syncFromInputs = () => {
+    holder.querySelectorAll('[data-cat-name]').forEach((input) => { importDraft[Number(input.dataset.catName)].name = input.value; });
+    holder.querySelectorAll('[data-prod-name]').forEach((input) => {
+      const [ci, pi] = input.dataset.prodName.split(':').map(Number);
+      importDraft[ci].products[pi].name = input.value;
+    });
+    holder.querySelectorAll('[data-prod-price]').forEach((input) => {
+      const [ci, pi] = input.dataset.prodPrice.split(':').map(Number);
+      const raw = input.value.trim();
+      importDraft[ci].products[pi].priceCents = raw === '' ? null : centsOf(raw);
+      importDraft[ci].products[pi].needsConfirm = importDraft[ci].products[pi].priceCents === null;
+    });
+    holder.querySelectorAll('[data-prod-desc]').forEach((input) => {
+      const [ci, pi] = input.dataset.prodDesc.split(':').map(Number);
+      importDraft[ci].products[pi].description = input.value;
+    });
+    holder.querySelectorAll('[data-prod-addons]').forEach((input) => {
+      const [ci, pi] = input.dataset.prodAddons.split(':').map(Number);
+      importDraft[ci].products[pi].addons = input.value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+        const [name, price, max] = l.split(';').map((x) => x.trim());
+        return { name: name || '', priceCents: !price ? null : centsOf(price), maxQty: Number(max) || 1 };
+      });
+    });
+  };
+  holder.querySelectorAll('input, textarea').forEach((input) => input.addEventListener('change', () => {
+    syncFromInputs();
+    renderImportReview(box);
+  }));
+  holder.querySelectorAll('[data-del-cat]').forEach((b) => b.addEventListener('click', () => {
+    syncFromInputs();
+    importDraft.splice(Number(b.dataset.delCat), 1);
+    renderImportReview(box);
+  }));
+  holder.querySelectorAll('[data-del-prod]').forEach((b) => b.addEventListener('click', () => {
+    syncFromInputs();
+    const [ci, pi] = b.dataset.delProd.split(':').map(Number);
+    importDraft[ci].products.splice(pi, 1);
+    renderImportReview(box);
+  }));
+  holder.querySelectorAll('[data-add-prod]').forEach((b) => b.addEventListener('click', () => {
+    syncFromInputs();
+    importDraft[Number(b.dataset.addProd)].products.push({ name: '', priceCents: null, description: '', addons: [], needsConfirm: true });
+    renderImportReview(box);
+  }));
+  holder.querySelector('#import-add-cat').addEventListener('click', () => {
+    syncFromInputs();
+    importDraft.push({ name: '', products: [{ name: '', priceCents: null, description: '', addons: [], needsConfirm: true }] });
+    renderImportReview(box);
+  });
+  holder.querySelector('#import-publish').addEventListener('click', async () => {
+    syncFromInputs();
+    const currentProblems = importDraftProblems();
+    if (currentProblems.length) { renderImportReview(box); return; }
+    try {
+      const payload = {
+        categories: importDraft.map((cat) => ({
+          name: cat.name.trim(),
+          products: cat.products.map((prod) => ({
+            name: prod.name.trim(), priceCents: prod.priceCents, description: prod.description || '',
+            addons: (prod.addons || []).map((ad) => ({ name: ad.name.trim(), priceCents: ad.priceCents, maxQty: ad.maxQty || 1 })),
+          })),
+        })),
+      };
+      const r = await api('/api/owner/menu/import', { method: 'POST', body: JSON.stringify(payload) });
+      importDraft = null;
+      holder.innerHTML = `<div class="card" style="margin-top:12px"><h3>Cardápio importado!</h3>
+        <p>${r.created.categories} categoria(s), ${r.created.products} produto(s) e ${r.created.addons} adicional(is) criados na sua loja.</p>
+        <button type="button" class="btn primary" id="import-go-products">Ver produtos</button></div>`;
+      holder.querySelector('#import-go-products').addEventListener('click', () => showTab('products'));
+    } catch (err) {
+      const el = holder.querySelector('#import-publish-error');
+      if (el) el.textContent = err.message;
+    }
   });
 }
 
@@ -810,6 +1278,22 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (err) { $('#register-error').textContent = err.message; }
   });
   document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  $('#btn-menu').addEventListener('click', () => {
+    $('#sidebar').classList.add('open');
+    $('#sidebar-overlay').classList.remove('hidden');
+  });
+  $('#sidebar-overlay').addEventListener('click', closeSidebar);
+  $('#store-open-toggle').addEventListener('change', async (e) => {
+    const isOpen = e.target.checked;
+    try {
+      const r = await api('/api/owner/store/settings', { method: 'PUT', body: JSON.stringify({ isOpen }) });
+      store = r.store;
+      syncOpenToggle();
+    } catch (err) {
+      alert(err.message);
+      syncOpenToggle();
+    }
+  });
   $('#btn-logout').addEventListener('click', logout);
   $('#login-form').addEventListener('submit', async (e) => {
     e.preventDefault();

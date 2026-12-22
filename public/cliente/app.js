@@ -26,6 +26,35 @@ let modalProduct = null;
 let modalQty = 1;
 let modalAddons = new Map();
 let trackTimer = null;
+/* Paletas por loja: aplicadas via variáveis CSS a partir do payload público. */
+const STORE_THEMES = {
+  atual: { accent: '#ea580c', accentDark: '#9a3412' },
+  'padrao-azul': { accent: '#2563eb', accentDark: '#1e40af' },
+  'acai-roxo': { accent: '#7c3aed', accentDark: '#5b21b6' },
+  'hamburguer-laranja': { accent: '#f97316', accentDark: '#c2410c' },
+  'hotdog-vermelho': { accent: '#dc2626', accentDark: '#991b1b' },
+};
+function applyStoreLook(store) {
+  const theme = STORE_THEMES[store.theme] || STORE_THEMES.atual;
+  document.documentElement.style.setProperty('--accent', theme.accent);
+  document.documentElement.style.setProperty('--accent-dark', theme.accentDark);
+  document.body.dataset.theme = store.theme || 'atual';
+  document.body.dataset.productLayout = store.productLayout === 'grade' ? 'grade' : 'lista';
+  const logo = $('#store-logo');
+  if (store.logoUrl) {
+    logo.src = store.logoUrl;
+    logo.alt = store.name || '';
+    logo.classList.remove('hidden');
+    $('#store-logo-fallback').classList.add('hidden');
+  } else {
+    logo.classList.add('hidden');
+    $('#store-logo-fallback').classList.remove('hidden');
+  }
+  const closed = store.isOpen === false;
+  $('#closed-banner').classList.toggle('hidden', !closed);
+  const submit = $('#checkout-submit');
+  if (submit) { submit.disabled = closed; submit.textContent = closed ? 'Loja fechada' : 'Fazer pedido'; }
+}
 
 async function api(path, opts) {
   const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...(opts || {}) });
@@ -149,6 +178,7 @@ async function loadStore() {
     return;
   }
   const s = menu.store;
+  applyStoreLook(s);
   document.title = `${s.name} · Cardápio Digital`;
   $('#store-name').textContent = s.name;
   $('#store-tagline').textContent = s.tagline || '';
@@ -173,13 +203,15 @@ function renderMenu() {
   $('#menu').innerHTML = menu.categories.map((c) => {
     const products = c.products.filter((p) => !q || `${p.name} ${p.description}`.toLowerCase().includes(q));
     if (!products.length) return '';
-    return `<h2 class="cat-title" id="cat-${c.id}">${c.name}</h2><div class="grid">${products.map((p) => `
+    const layout = menu.store.productLayout === 'grade' ? 'grade' : 'lista';
+    const closed = menu.store.isOpen === false;
+    return `<h2 class="cat-title" id="cat-${c.id}">${c.name}</h2><div class="products layout-${layout}">${products.map((p) => `
       <article class="product">
         <img src="${imgSrc(p.image)}" alt="${p.name}" loading="lazy">
         <div class="product-body">
           <strong>${p.name}</strong><span class="muted small">${p.description || ''}</span>
           <span class="price">${money(p.priceCents)}</span>
-          <button class="btn primary" data-product="${p.id}" ${p.available ? '' : 'disabled'}>${p.available ? 'Adicionar' : 'Indisponível'}</button>
+          <button class="btn primary" data-product="${p.id}" ${p.available && !closed ? '' : 'disabled'}>${closed ? 'Loja fechada' : (p.available ? 'Adicionar' : 'Indisponível')}</button>
         </div>
       </article>`).join('')}</div>`;
   }).join('') || '<div class="glass card">Nenhum item encontrado.</div>';
@@ -464,6 +496,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#checkout').addEventListener('submit', async (e) => {
     e.preventDefault();
     $('#checkout-error').textContent = '';
+    if (menu && menu.store.isOpen === false) { $('#checkout-error').textContent = 'A loja está fechada no momento.'; return; }
     if (!cart.length) { $('#checkout-error').textContent = 'Sua sacola está vazia.'; return; }
     const fd = new FormData(e.target);
     if (gatewayActive && fd.get('paymentMethod') !== 'dinheiro' && !validCpfCnpj(fd.get('customerCpfCnpj'))) {

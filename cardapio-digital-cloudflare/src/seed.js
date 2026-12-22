@@ -14,7 +14,9 @@
  * Upgrade de schema (dez/2026 — taxa de serviço, financeiro, lista com
  * preços): bancos já existentes ganham as colunas/tabela novas aqui, de
  * forma idempotente (PRAGMA table_info), sem precisar rodar migration.
- * A migration 0004 faz o mesmo para quem usa o wrangler no D1 remoto.
+ * As migrations 0004/0005 fazem o mesmo para quem usa o wrangler no D1
+ * remoto (não aplicar a 0005 depois que este bootstrap já criou as
+ * colunas: o SQLite não tem ADD COLUMN IF NOT EXISTS).
  * Os dados [demo] do financeiro/pedidos da teste.01 também são garantidos
  * aqui (guardas por descrição/código), então banco antigo e banco vazio
  * convergem para o mesmo estado.
@@ -30,8 +32,14 @@ export const SERVICE_FEE_CENTS = 99;
 export const DEMO_SLUG = 'teste-01';
 export const DEMO_PASSWORD = 'teste00';
 
-/* Colunas novas por tabela (espelho da migration 0004). */
+/* Colunas novas por tabela (espelho das migrations 0004 e 0005). */
 const COLUMN_UPGRADES = {
+  establishments: [
+    ['theme', "TEXT NOT NULL DEFAULT 'atual'"],
+    ['product_layout', "TEXT NOT NULL DEFAULT 'lista'"],
+    ['logo_upload_id', 'INTEGER'],
+    ['whatsapp_ai_enabled', 'INTEGER NOT NULL DEFAULT 0'],
+  ],
   orders: [
     ['service_fee_cents', 'INTEGER NOT NULL DEFAULT 0'],
     ['source', "TEXT NOT NULL DEFAULT 'cliente'"],

@@ -51,6 +51,35 @@ depende da API oficial do WhatsApp Business — nenhum dos dois está ligado
 ainda; hoje o pedido vai pelo botão que abre o WhatsApp da loja com o
 formulário completo preenchido.
 
+## Painel com menu lateral, personalização e importação (22/12/2026)
+
+- **Menu lateral** no painel (fixo no desktop, drawer no celular): Pedidos,
+  Financeiro, Mesas e Comandas, Produtos, Categorias, Adicionais, Estoque,
+  Lista de Mercado, WhatsApp, Personalização, Importar Cardápio e
+  Configurações — só abas reais, sem funções falsas.
+- **Abrir/fechar loja** no topo do painel, persistido por loja e imposto no
+  servidor: loja fechada mostra aviso no cardápio e recusa pedido do cliente
+  (HTTP 409); pedido manual do dono continua permitido.
+- **Personalização por loja**: temas `atual`, `padrao-azul`, `acai-roxo`,
+  `hamburguer-laranja`, `hotdog-vermelho` (variáveis CSS no cardápio do
+  cliente), layout de produtos `lista`/`grade`, logo via upload da própria
+  loja e QR Code do cardápio (baixar PNG, compartilhar no WhatsApp, copiar
+  link, logo no centro, cor do tema; biblioteca via CDN sob demanda, com
+  fallback mostrando o link). Botão "Ver cardápio público".
+- **Importar cardápio por foto**: OCR no navegador sob demanda
+  (Tesseract.js via CDN, português, sem chave/custo) ou texto colado, com
+  parser próprio (`public/painel/menu-parser.js`) e tela de conferência
+  editável — item sem preço fica "confirmar" e bloqueia a publicação; nada
+  publica sem o dono confirmar. Foto borrada pode ler errado: confira sempre.
+- **IA do WhatsApp**: toggle por loja que guarda a preferência. Honestidade:
+  **não conectado — depende da API oficial do WhatsApp Business**; enquanto
+  não conectar, nada responde automaticamente pelo número da loja.
+- API: `GET/PUT /api/owner/store/settings` e `POST /api/owner/menu/import`
+  (sessão do dono define a loja; aliases com id da loja também funcionam).
+  Payload público do cardápio inclui `theme`, `productLayout`, `logoUrl` e
+  `isOpen` (na loja e no topo). Migração compatível adiciona `theme`,
+  `product_layout`, `logo_upload_id`, `is_open`, `whatsapp_ai_enabled`.
+
 ## Arquitetura — dois modos, mesmo código
 
 **Modo serviço único (teste público sem domínio)** — `SERVICE_MODE=single`

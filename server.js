@@ -56,6 +56,14 @@ function securityHeaders(area) {
     'X-Frame-Options': 'SAMEORIGIN',
     'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'",
   };
+  // Painel: QR Code e OCR (Tesseract.js) são bibliotecas públicas carregadas
+  // sob demanda via CDN (sem custo/chave). Só o painel libera o CDN; o
+  // cardápio do cliente continua com CSP fechada.
+  if (area === 'painel') {
+    h['Content-Security-Policy'] = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+      + "script-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; "
+      + "connect-src 'self' https://cdn.jsdelivr.net https://tessdata.projectnaptha.com";
+  }
   if (area === 'painel' || area === 'admin') h['X-Robots-Tag'] = 'noindex, nofollow';
   return h;
 }

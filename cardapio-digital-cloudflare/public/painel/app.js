@@ -1,11 +1,14 @@
 'use strict';
-/* Painel do dono: login, cadastro da loja, pedidos, cardápio, financeiro,
-   estoque, lista de mercado, avaliações e dados da loja. */
+/* Painel do dono com menu lateral: pedidos (lançamento manual), financeiro
+   com IA, mesas e comandas, produtos, categorias, adicionais, estoque,
+   lista de mercado, avaliações, WhatsApp, personalização (tema, layout,
+   logo e QR Code), importar cardápio por foto e configurações. */
 
 const app = document.getElementById('app');
 const state = {
   store: null, tab: 'pedidos', ordersTimer: null, tickTimer: null, config: null,
   manualOpen: false, financeMonth: null, financeCompare: null, financeChat: [],
+  pendingProductId: null,
 };
 
 function esc(s) {
@@ -155,26 +158,85 @@ function renderAuth(mode = 'login') {
   });
 }
 
-/* ---------- painel ---------- */
+/* ---------- painel: menu lateral + topo com abrir/fechar ---------- */
 const TABS = [
-  ['pedidos', 'Pedidos'], ['salao', 'Salão'], ['cardapio', 'Cardápio'], ['financeiro', 'Financeiro'],
-  ['estoque', 'Estoque'], ['mercado', 'Lista de mercado'], ['avaliacoes', 'Avaliações'], ['loja', 'Minha loja'],
+  ['pedidos', 'Pedidos'], ['financeiro', 'Financeiro'], ['salao', 'Mesas e Comandas'],
+  ['produtos', 'Produtos'], ['categorias', 'Categorias'], ['adicionais', 'Adicionais'],
+  ['estoque', 'Estoque'], ['mercado', 'Lista de Mercado'], ['avaliacoes', 'Avaliações'],
+  ['whatsapp', 'WhatsApp'], ['personalizacao', 'Personalização'],
+  ['importar', 'Importar Cardápio'], ['configuracoes', 'Configurações'],
 ];
+
+/* Salva configurações da loja (tema, layout, logo, abrir/fechar, IA do
+   WhatsApp) e atualiza o estado local com a resposta do servidor. */
+async function saveSettings(partial) {
+  const data = await ownerApi('/store/settings', { method: 'PUT', body: partial });
+  state.store = data.store;
+  return data.settings;
+}
+
+/* Carrega biblioteca externa sob demanda (QR Code, OCR) — só quando o
+   dono abre a função, como o 3D preguiçoso do cardápio do cliente. */
+const loadedScripts = {};
+function loadScriptOnce(src) {
+  if (!loadedScripts[src]) {
+    loadedScripts[src] = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = src;
+      script.onload = resolve;
+      script.onerror = () => { delete loadedScripts[src]; reject(new Error('Não foi possível carregar a biblioteca. Verifique a internet e tente de novo.')); };
+      document.head.appendChild(script);
+    });
+  }
+  return loadedScripts[src];
+}
 
 function renderPanel() {
   const s = state.store;
+  const open = !!s.isOpen;
   app.innerHTML = `
-    <div class="topbar">
-      <h1>${esc(s.name)}</h1>
-      <div class="row-actions" style="margin:0">
-        <a class="btn-ghost" href="/loja/${esc(s.slug)}" target="_blank" rel="noopener" style="text-decoration:none">Ver cardápio</a>
-        <button class="btn-ghost" id="logout" type="button">Sair</button>
+    <div class="layout">
+      <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+      <aside class="sidebar" id="sidebar" aria-label="Menu do painel">
+        <div class="sidebar-store">
+          ${s.logoUrl ? `<img class="sidebar-logo" src="${esc(s.logoUrl)}" alt="">` : ''}
+          <div>
+            <strong>${esc(s.name)}</strong>
+            <small class="dim">/${esc(s.slug)}</small>
+          </div>
+        </div>
+        <nav class="sidebar-nav">
+          ${TABS.map(([id, label]) => `<button class="nav-item ${state.tab === id ? 'active' : ''}" type="button" data-tab="${id}">${label}${id === 'pedidos' ? '<span class="badge" id="newBadge" hidden></span>' : ''}</button>`).join('')}
+        </nav>
+        <button class="btn-ghost" id="logout" type="button" style="width:100%">Sair</button>
+      </aside>
+      <div class="content">
+        <div class="topbar">
+          <div class="topbar-left">
+            <button class="icon-btn hamburger" id="hamburger" type="button" aria-label="Abrir menu">☰</button>
+            <h1>${esc((TABS.find(([id]) => id === state.tab) || [])[1] || s.name)}</h1>
+          </div>
+          <div class="row-actions" style="margin:0;align-items:center">
+            <label class="open-toggle" title="Abrir ou fechar a loja para pedidos do cliente">
+              <span id="openLabel" class="${open ? 'is-open' : 'is-closed'}">${open ? 'Loja aberta' : 'Loja fechada'}</span>
+              <input type="checkbox" id="openSwitch" ${open ? 'checked' : ''}>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+            <a class="btn-ghost" href="/loja/${esc(s.slug)}" target="_blank" rel="noopener" style="text-decoration:none">Ver cardápio público</a>
+          </div>
+        </div>
+        <div id="tabContent"><div class="loading">Carregando…</div></div>
       </div>
-    </div>
-    <div class="tabs" id="tabs">
-      ${TABS.map(([id, label]) => `<button class="tab ${state.tab === id ? 'active' : ''}" type="button" data-tab="${id}">${label}${id === 'pedidos' ? '<span class="badge" id="newBadge" hidden></span>' : ''}</button>`).join('')}
-    </div>
-    <div id="tabContent"><div class="loading">Carregando…</div></div>`;
+    </div>`;
+
+  const sidebar = document.getElementById('sidebar');
+  const backdrop = document.getElementById('drawerBackdrop');
+  const closeDrawer = () => { sidebar.classList.remove('open'); backdrop.hidden = true; };
+  document.getElementById('hamburger').addEventListener('click', () => {
+    sidebar.classList.add('open');
+    backdrop.hidden = false;
+  });
+  backdrop.addEventListener('click', closeDrawer);
   document.getElementById('logout').addEventListener('click', async () => {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
     state.store = null;
@@ -184,14 +246,31 @@ function renderPanel() {
     state.tab = btn.dataset.tab;
     renderPanel();
   }));
+  /* Abrir/fechar: imposto no servidor — loja fechada recusa pedido do
+     cliente (409); pedido manual do dono continua permitido. */
+  document.getElementById('openSwitch').addEventListener('change', async (event) => {
+    const wanted = event.target.checked;
+    event.target.disabled = true;
+    try {
+      await saveSettings({ isOpen: wanted });
+      renderPanel();
+    } catch (err) {
+      event.target.checked = !wanted;
+      event.target.disabled = false;
+      alert(err.message);
+    }
+  });
   clearInterval(state.ordersTimer);
   clearInterval(state.tickTimer);
   state.tickTimer = setInterval(updateSinceLabels, 30000);
   const renderers = {
-    pedidos: renderOrders, salao: renderSalao, cardapio: renderMenu, financeiro: renderFinance,
-    estoque: renderInventory, mercado: renderShopping, avaliacoes: renderReviews, loja: renderStoreSettings,
+    pedidos: renderOrders, financeiro: renderFinance, salao: renderSalao,
+    produtos: renderProducts, categorias: renderCategories, adicionais: renderAddons,
+    estoque: renderInventory, mercado: renderShopping, avaliacoes: renderReviews,
+    whatsapp: renderWhatsApp, personalizacao: renderPersonalizacao,
+    importar: renderImport, configuracoes: renderStoreSettings,
   };
-  renderers[state.tab]();
+  (renderers[state.tab] || renderOrders)();
 }
 
 /* Atualiza só os rótulos de tempo ([data-since]) a cada 30s, sem apagar
@@ -445,26 +524,18 @@ async function renderManualOrderForm() {
 }
 
 /* ---------- cardápio ---------- */
-async function renderMenu() {
+async function renderProducts() {
   const box = document.getElementById('tabContent');
   try {
     const { categories } = await ownerApi('/categories');
     box.innerHTML = `
       <div class="card">
-        <h2>Categorias e produtos</h2>
-        <div class="row-actions">
-          <input class="mini-input" id="newCatName" type="text" maxlength="60" placeholder="Nova categoria" style="width:220px">
-          <button class="btn" id="addCat" type="button">Adicionar categoria</button>
-        </div>
+        <h2>Produtos</h2>
         <div id="menuError"></div>
-        ${categories.map((cat) => `
+        ${categories.length ? categories.map((cat) => `
           <div class="cat-head">
             <h3>${esc(cat.name)}</h3>
-            <span>
-              <button class="icon-btn" type="button" data-rename-cat="${cat.id}">Renomear</button>
-              <button class="icon-btn" type="button" data-delete-cat="${cat.id}">Excluir</button>
-              <button class="icon-btn" type="button" data-new-product="${cat.id}">+ Produto</button>
-            </span>
+            <button class="icon-btn" type="button" data-new-product="${cat.id}">+ Produto</button>
           </div>
           ${cat.products.map((p) => `
             <div class="product-row">
@@ -476,30 +547,15 @@ async function renderMenu() {
               <button class="icon-btn" type="button" data-edit-product="${p.id}">Editar</button>
               <button class="icon-btn" type="button" data-delete-product="${p.id}">Excluir</button>
             </div>`).join('') || '<p><small class="dim">Nenhum produto nesta categoria.</small></p>'}
-        `).join('')}
+        `).join('') : '<p><small class="dim">Nenhuma categoria ainda. Crie na aba Categorias ou importe o cardápio por foto.</small></p>'}
       </div>
       <div id="productForm"></div>`;
 
     const errBox = document.getElementById('menuError');
     const failMsg = (err) => { errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`; };
-    document.getElementById('addCat').addEventListener('click', async () => {
-      try {
-        await ownerApi('/categories', { method: 'POST', body: { name: document.getElementById('newCatName').value.trim(), sort: categories.length } });
-        renderMenu();
-      } catch (err) { failMsg(err); }
-    });
-    box.querySelectorAll('[data-rename-cat]').forEach((btn) => btn.addEventListener('click', async () => {
-      const name = prompt('Novo nome da categoria:');
-      if (!name) return;
-      try { await ownerApi(`/categories/${btn.dataset.renameCat}`, { method: 'PUT', body: { name } }); renderMenu(); } catch (err) { failMsg(err); }
-    }));
-    box.querySelectorAll('[data-delete-cat]').forEach((btn) => btn.addEventListener('click', async () => {
-      if (!confirm('Excluir esta categoria e todos os produtos dela?')) return;
-      try { await ownerApi(`/categories/${btn.dataset.deleteCat}`, { method: 'DELETE' }); renderMenu(); } catch (err) { failMsg(err); }
-    }));
     box.querySelectorAll('[data-delete-product]').forEach((btn) => btn.addEventListener('click', async () => {
       if (!confirm('Excluir este produto?')) return;
-      try { await ownerApi(`/products/${btn.dataset.deleteProduct}`, { method: 'DELETE' }); renderMenu(); } catch (err) { failMsg(err); }
+      try { await ownerApi(`/products/${btn.dataset.deleteProduct}`, { method: 'DELETE' }); renderProducts(); } catch (err) { failMsg(err); }
     }));
     box.querySelectorAll('[data-new-product]').forEach((btn) => btn.addEventListener('click', () => {
       renderProductForm(categories, null, Number(btn.dataset.newProduct));
@@ -508,6 +564,132 @@ async function renderMenu() {
       const product = categories.flatMap((c) => c.products).find((p) => p.id === Number(btn.dataset.editProduct));
       const cat = categories.find((c) => c.products.some((p) => p.id === product.id));
       renderProductForm(categories, product, cat.id);
+    }));
+    if (state.pendingProductId) {
+      const product = categories.flatMap((c) => c.products).find((p) => p.id === state.pendingProductId);
+      state.pendingProductId = null;
+      if (product) {
+        const cat = categories.find((c) => c.products.some((p) => p.id === product.id));
+        renderProductForm(categories, product, cat.id);
+      }
+    }
+  } catch (err) { tabError(err); }
+}
+
+async function renderCategories() {
+  const box = document.getElementById('tabContent');
+  try {
+    const { categories } = await ownerApi('/categories');
+    box.innerHTML = `
+      <div class="card">
+        <h2>Categorias</h2>
+        <div class="row-actions" style="margin:0 0 12px">
+          <input class="mini-input" id="newCatName" type="text" maxlength="60" placeholder="Nova categoria" style="width:240px">
+          <button class="btn" id="addCat" type="button">Adicionar categoria</button>
+        </div>
+        <div id="catError"></div>
+        ${categories.map((cat) => `
+          <div class="product-row">
+            <div class="grow"><strong>${esc(cat.name)}</strong><br>
+              <small class="dim">${cat.products.length} produto(s)</small></div>
+            <button class="icon-btn" type="button" data-rename-cat="${cat.id}">Renomear</button>
+            <button class="icon-btn" type="button" data-delete-cat="${cat.id}">Excluir</button>
+          </div>`).join('') || '<p><small class="dim">Nenhuma categoria ainda.</small></p>'}
+      </div>`;
+    const errBox = document.getElementById('catError');
+    const failMsg = (err) => { errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`; };
+    document.getElementById('addCat').addEventListener('click', async () => {
+      try {
+        await ownerApi('/categories', { method: 'POST', body: { name: document.getElementById('newCatName').value.trim(), sort: categories.length } });
+        renderCategories();
+      } catch (err) { failMsg(err); }
+    });
+    box.querySelectorAll('[data-rename-cat]').forEach((btn) => btn.addEventListener('click', async () => {
+      const name = prompt('Novo nome da categoria:');
+      if (!name) return;
+      try { await ownerApi(`/categories/${btn.dataset.renameCat}`, { method: 'PUT', body: { name } }); renderCategories(); } catch (err) { failMsg(err); }
+    }));
+    box.querySelectorAll('[data-delete-cat]').forEach((btn) => btn.addEventListener('click', async () => {
+      if (!confirm('Excluir esta categoria e todos os produtos dela?')) return;
+      try { await ownerApi(`/categories/${btn.dataset.deleteCat}`, { method: 'DELETE' }); renderCategories(); } catch (err) { failMsg(err); }
+    }));
+  } catch (err) { tabError(err); }
+}
+
+/* Adicionais de todos os produtos, com inclusão/exclusão rápidas.
+   A edição completa (nome, preço, quantidade máxima) fica no formulário
+   do produto, na aba Produtos. */
+async function renderAddons() {
+  const box = document.getElementById('tabContent');
+  try {
+    const { categories } = await ownerApi('/categories');
+    const products = categories.flatMap((c) => c.products.map((p) => ({ ...p, categoryId: c.id, categoryName: c.name })));
+    box.innerHTML = `
+      <div class="card">
+        <h2>Adicionais</h2>
+        <div id="addonError"></div>
+        ${products.length ? `
+        <div class="grid-2">
+          <div class="field"><label>Produto</label>
+            <select id="newAddonProduct">${products.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
+          <div class="field"><label>Nome do adicional</label><input id="newAddonName" type="text" maxlength="60" placeholder="Ex.: Ovo frito"></div>
+          <div class="field"><label>Preço (R$)</label><input id="newAddonPrice" type="text" inputmode="decimal" placeholder="3,00"></div>
+          <div class="field"><label>Quantidade máxima</label><input id="newAddonMax" type="number" min="1" max="20" value="1"></div>
+        </div>
+        <button class="btn" id="addAddonQuick" type="button">Adicionar adicional</button>` : '<p><small class="dim">Cadastre produtos antes de criar adicionais.</small></p>'}
+      </div>
+      <div class="card">
+        <h2>Adicionais cadastrados</h2>
+        ${products.filter((p) => p.addons.length).map((p) => `
+          <div class="cat-head"><h3>${esc(p.name)}</h3>
+            <button class="icon-btn" type="button" data-edit-product-addons="${p.id}">Editar no produto</button></div>
+          ${p.addons.map((a) => `
+            <div class="product-row">
+              <div class="grow"><strong>${esc(a.name)}</strong> · ${a.priceCents ? `+ ${money(a.priceCents)}` : 'Grátis'}
+                <small class="dim"> · até ${a.maxQty}x por item</small></div>
+              <button class="icon-btn" type="button" data-remove-addon="${p.id}:${a.id}">Excluir</button>
+            </div>`).join('')}`).join('') || '<p><small class="dim">Nenhum adicional cadastrado ainda.</small></p>'}
+      </div>`;
+    const errBox = document.getElementById('addonError');
+    const failMsg = (err) => { errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`; };
+    const saveProductAddons = async (product, addons) => {
+      await ownerApi(`/products/${product.id}`, {
+        method: 'PUT',
+        body: {
+          categoryId: product.categoryId, name: product.name, description: product.description,
+          priceCents: product.priceCents, image: product.image, modelKind: product.modelKind,
+          available: product.available, addons,
+        },
+      });
+    };
+    const addBtn = document.getElementById('addAddonQuick');
+    if (addBtn) addBtn.addEventListener('click', async () => {
+      const product = products.find((p) => p.id === Number(document.getElementById('newAddonProduct').value));
+      const name = document.getElementById('newAddonName').value.trim();
+      if (!name) { failMsg(new Error('Informe o nome do adicional.')); return; }
+      try {
+        await saveProductAddons(product, [
+          ...product.addons.map((a) => ({ name: a.name, priceCents: a.priceCents, maxQty: a.maxQty })),
+          { name, priceCents: centsFromInput(document.getElementById('newAddonPrice').value), maxQty: Math.min(20, Math.max(1, Number(document.getElementById('newAddonMax').value) || 1)) },
+        ]);
+        renderAddons();
+      } catch (err) { failMsg(err); }
+    });
+    box.querySelectorAll('[data-remove-addon]').forEach((btn) => btn.addEventListener('click', async () => {
+      const [productId, addonId] = btn.dataset.removeAddon.split(':').map(Number);
+      const product = products.find((p) => p.id === productId);
+      if (!confirm('Excluir este adicional?')) return;
+      try {
+        await saveProductAddons(product, product.addons
+          .filter((a) => a.id !== addonId)
+          .map((a) => ({ name: a.name, priceCents: a.priceCents, maxQty: a.maxQty })));
+        renderAddons();
+      } catch (err) { failMsg(err); }
+    }));
+    box.querySelectorAll('[data-edit-product-addons]').forEach((btn) => btn.addEventListener('click', () => {
+      state.pendingProductId = Number(btn.dataset.editProductAddons);
+      state.tab = 'produtos';
+      renderPanel();
     }));
   } catch (err) { tabError(err); }
 }
@@ -614,7 +796,7 @@ function renderProductForm(categories, product, categoryId) {
     try {
       if (isNew) await ownerApi('/products', { method: 'POST', body: payload });
       else await ownerApi(`/products/${product.id}`, { method: 'PUT', body: payload });
-      renderMenu();
+      renderProducts();
     } catch (err) {
       errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
     }
@@ -1229,6 +1411,454 @@ async function renderReviews() {
   } catch (err) { tabError(err); }
 }
 
+/* ---------- WhatsApp, personalização e importação ---------- */
+async function renderWhatsApp() {
+  const box = document.getElementById('tabContent');
+  try {
+    const [{ store: s }, config] = await Promise.all([
+      ownerApi('/store'),
+      state.config ? Promise.resolve(state.config) : api('/api/config').catch(() => null),
+    ]);
+    state.store = s;
+    const apiConnected = !!(config && config.whatsapp && config.whatsapp.businessApiConfigured);
+    const digits = String(s.whatsapp || '').replace(/\D/g, '');
+    const waNumber = digits.length <= 11 ? `55${digits}` : digits;
+    box.innerHTML = `
+      <div class="card">
+        <h2>WhatsApp da loja</h2>
+        <p>Número que recebe os pedidos: <strong>${esc(s.whatsapp || 'não informado')}</strong></p>
+        <p><small class="dim">Para trocar o número, use a aba Configurações.</small></p>
+        ${digits ? `<div class="row-actions">
+          <a class="btn-whats" href="https://wa.me/${esc(waNumber)}?text=${encodeURIComponent(`Olá! Quero fazer um pedido na ${s.name}.`)}" target="_blank" rel="noopener">Testar conversa no WhatsApp</a>
+        </div>` : ''}
+      </div>
+      <div class="card">
+        <h2>Como os pedidos chegam hoje</h2>
+        ${apiConnected
+          ? '<div class="ok-box">API oficial do WhatsApp Business conectada: o pedido chega com botões de status (recebido, em preparação, saiu para entrega).</div>'
+          : `<div class="notice-box"><strong>Não conectado à API oficial do WhatsApp Business.</strong>
+             Hoje o pedido vai pelo botão que abre o WhatsApp com o formulário completo preenchido,
+             e as mensagens de status são enviadas manualmente pela aba Pedidos.
+             Os botões automáticos dependem da conexão oficial com a Meta.</div>`}
+      </div>
+      <div class="card">
+        <h2>IA do WhatsApp</h2>
+        <div id="waAiError"></div>
+        <label class="open-toggle">
+          <span>Responder clientes com IA no WhatsApp</span>
+          <input type="checkbox" id="waAiSwitch" ${s.whatsappAiEnabled ? 'checked' : ''}>
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+        <p><small class="dim">Status: <strong>não conectado — depende da API oficial do WhatsApp Business</strong>.
+        ${apiConnected
+          ? 'A API está conectada; a preferência abaixo vale para o atendimento automático.'
+          : 'Este interruptor só guarda a sua preferência: quando a API oficial for conectada, a IA passa a responder se estiver ligado. Até lá, nada responde sozinho.'}</small></p>
+      </div>`;
+    document.getElementById('waAiSwitch').addEventListener('change', async (event) => {
+      const wanted = event.target.checked;
+      event.target.disabled = true;
+      try {
+        await saveSettings({ whatsappAiEnabled: wanted });
+        document.getElementById('waAiError').innerHTML = `<div class="ok-box">Preferência salva: IA do WhatsApp ${wanted ? 'ligada' : 'desligada'}${apiConnected ? '' : ' (vale quando a API oficial conectar)'}.</div>`;
+      } catch (err) {
+        event.target.checked = !wanted;
+        document.getElementById('waAiError').innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+      } finally {
+        event.target.disabled = false;
+      }
+    });
+  } catch (err) { tabError(err); }
+}
+
+/* ---------- personalização: tema, layout, logo e QR Code ---------- */
+const STORE_THEMES_UI = [
+  ['atual', 'Atual', ['#ff7a1a', '#ffb347', '#14100d']],
+  ['padrao-azul', 'Padrão azul', ['#2563eb', '#38bdf8', '#0b1220']],
+  ['acai-roxo', 'Açaí roxo', ['#7c3aed', '#c084fc', '#160a24']],
+  ['hamburguer-laranja', 'Hambúrguer laranja', ['#ea580c', '#fbbf24', '#1c0f04']],
+  ['hotdog-vermelho', 'Hot dog vermelho', ['#dc2626', '#f87171', '#1c0505']],
+];
+const THEME_QR_COLOR = {
+  atual: '#c2410c', 'padrao-azul': '#1d4ed8', 'acai-roxo': '#6d28d9',
+  'hamburguer-laranja': '#c2410c', 'hotdog-vermelho': '#b91c1c',
+};
+
+async function renderPersonalizacao() {
+  const box = document.getElementById('tabContent');
+  try {
+    const { store: s } = await ownerApi('/store');
+    state.store = s;
+    const menuUrl = `${location.origin}/loja/${s.slug}`;
+    box.innerHTML = `
+      <div class="card">
+        <h2>Tema de cores do cardápio</h2>
+        <p><small class="dim">Vale só para o cardápio da sua loja, na tela do cliente.</small></p>
+        <div id="persError"></div>
+        <div class="theme-grid">
+          ${STORE_THEMES_UI.map(([id, label, colors]) => `
+            <button class="theme-card ${s.theme === id ? 'active' : ''}" type="button" data-theme="${id}">
+              <span class="theme-swatches">${colors.map((c) => `<span style="background:${c}"></span>`).join('')}</span>
+              ${label}${s.theme === id ? ' · em uso' : ''}
+            </button>`).join('')}
+        </div>
+      </div>
+      <div class="card">
+        <h2>Layout dos produtos</h2>
+        <div class="row-actions" style="margin:0">
+          <button class="${s.productLayout === 'lista' ? 'btn' : 'btn-ghost'}" type="button" data-layout="lista">Lista</button>
+          <button class="${s.productLayout === 'grade' ? 'btn' : 'btn-ghost'}" type="button" data-layout="grade">Grade</button>
+        </div>
+        <p><small class="dim">Lista: um produto por linha, foto ao lado. Grade: cartões lado a lado, foto em cima.</small></p>
+      </div>
+      <div class="card">
+        <h2>Logo da loja</h2>
+        <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+          ${s.logoUrl ? `<img class="logo-preview" src="${esc(s.logoUrl)}" alt="Logo atual">` : '<p><small class="dim">Nenhuma logo ainda. Ela aparece no topo do cardápio do cliente e pode ir no centro do QR Code.</small></p>'}
+          <div>
+            <input id="logoFile" type="file" accept="image/jpeg,image/png,image/webp">
+            ${s.logoUrl ? '<div class="row-actions"><button class="btn-danger" id="logoRemove" type="button">Remover logo</button></div>' : ''}
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>QR Code do cardápio</h2>
+        <p><small class="dim">Imprima para a mesa, a embalagem ou a vitrine. Aponta para o link público da sua loja:</small></p>
+        <div class="link-box">${esc(menuUrl)}</div>
+        <div class="qr-box">
+          <canvas id="qrCanvas" width="280" height="280" hidden></canvas>
+          <div>
+            <div id="qrStatus"><small class="dim">Gerando QR Code…</small></div>
+            <label class="field" style="margin-top:10px"><input type="checkbox" id="qrLogo" ${s.logoUrl ? 'checked' : 'disabled'} style="width:auto"> Logo no centro do QR Code</label>
+            <div class="row-actions">
+              <button class="btn" id="qrDownload" type="button" disabled>Baixar PNG</button>
+              <a class="btn-whats" href="https://wa.me/?text=${encodeURIComponent(`Peça pelo nosso cardápio digital: ${menuUrl}`)}" target="_blank" rel="noopener">Compartilhar no WhatsApp</a>
+              <button class="btn-ghost" id="qrCopy" type="button">Copiar link</button>
+              <a class="btn-ghost" href="/loja/${esc(s.slug)}" target="_blank" rel="noopener" style="text-decoration:none">Ver cardápio público</a>
+            </div>
+          </div>
+        </div>
+      </div>`;
+
+    const errBox = document.getElementById('persError');
+    const failMsg = (err) => { errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`; };
+    box.querySelectorAll('[data-theme]').forEach((btn) => btn.addEventListener('click', async () => {
+      try { await saveSettings({ theme: btn.dataset.theme }); renderPersonalizacao(); } catch (err) { failMsg(err); }
+    }));
+    box.querySelectorAll('[data-layout]').forEach((btn) => btn.addEventListener('click', async () => {
+      try { await saveSettings({ productLayout: btn.dataset.layout }); renderPersonalizacao(); } catch (err) { failMsg(err); }
+    }));
+    document.getElementById('logoFile').addEventListener('change', async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      try {
+        const dataUrl = await resizePhoto(file);
+        const uploaded = await ownerApi('/uploads', { method: 'POST', body: { dataUrl } });
+        await saveSettings({ logoUploadId: uploaded.id });
+        renderPanel();
+      } catch (err) { failMsg(err); }
+    });
+    const logoRemove = document.getElementById('logoRemove');
+    if (logoRemove) logoRemove.addEventListener('click', async () => {
+      try { await saveSettings({ logoUploadId: null }); renderPanel(); } catch (err) { failMsg(err); }
+    });
+    document.getElementById('qrCopy').addEventListener('click', async (event) => {
+      try {
+        await navigator.clipboard.writeText(menuUrl);
+        event.target.textContent = 'Link copiado';
+      } catch { prompt('Copie o link do cardápio:', menuUrl); }
+    });
+    document.getElementById('qrDownload').addEventListener('click', () => {
+      const canvas = document.getElementById('qrCanvas');
+      const a = document.createElement('a');
+      a.href = canvas.toDataURL('image/png');
+      a.download = `qr-cardapio-${s.slug}.png`;
+      a.click();
+    });
+    const drawQr = () => drawQrCode(menuUrl, s);
+    document.getElementById('qrLogo').addEventListener('change', drawQr);
+    drawQr();
+  } catch (err) { tabError(err); }
+}
+
+/* QR Code gerado no navegador, biblioteca carregada sob demanda via CDN.
+   Se a biblioteca não carregar (sem internet), o link continua visível
+   para copiar/compartilhar — nada fica fingido. */
+async function drawQrCode(menuUrl, store) {
+  const canvas = document.getElementById('qrCanvas');
+  const status = document.getElementById('qrStatus');
+  const downloadBtn = document.getElementById('qrDownload');
+  if (!canvas) return;
+  try {
+    await loadScriptOnce('https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js');
+    if (!window.QRCode || !window.QRCode.toCanvas) throw new Error('biblioteca de QR indisponível');
+    await window.QRCode.toCanvas(canvas, menuUrl, {
+      width: 280,
+      margin: 2,
+      errorCorrectionLevel: 'H',
+      color: { dark: THEME_QR_COLOR[store.theme] || '#111111', light: '#ffffff' },
+    });
+    canvas.hidden = false;
+    const withLogo = document.getElementById('qrLogo');
+    if (store.logoUrl && withLogo && withLogo.checked) {
+      await new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const ctx = canvas.getContext('2d');
+          const size = Math.round(canvas.width * 0.22);
+          const x = Math.round((canvas.width - size) / 2);
+          const y = Math.round((canvas.height - size) / 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(x - 6, y - 6, size + 12, size + 12);
+          ctx.drawImage(img, x, y, size, size);
+          resolve();
+        };
+        img.onerror = resolve;
+        img.src = store.logoUrl;
+      });
+    }
+    status.innerHTML = '<small class="dim">QR Code pronto, na cor do tema da loja.</small>';
+    downloadBtn.disabled = false;
+  } catch {
+    canvas.hidden = true;
+    downloadBtn.disabled = true;
+    status.innerHTML = '<div class="notice-box">Não foi possível gerar o QR Code agora (a biblioteca carrega da internet). Use o link acima: copie ou compartilhe no WhatsApp.</div>';
+  }
+}
+
+/* ---------- importar cardápio por foto ou texto ---------- */
+/* OCR no navegador (Tesseract.js via CDN, idioma português), sem chave de
+   IA externa e sem custo. O resultado SEMPRE passa pela conferência
+   editável: nada é publicado sem o dono confirmar, e item sem preço fica
+   marcado "confirmar" e bloqueia a publicação até preencher. */
+async function renderImport() {
+  const box = document.getElementById('tabContent');
+  let draft = null; // {categories:[{name, products:[{name, priceCents, description, addons:[...]}]}]}
+  box.innerHTML = `
+    <div class="card">
+      <h2>Importar cardápio por foto</h2>
+      <p><small class="dim">Envie foto(s) do cardápio impresso e o sistema lê os itens aqui no navegador
+      (sem custo e sem enviar a foto para fora). Foto nítida e reta lê melhor; depois você confere e corrige tudo antes de publicar.</small></p>
+      <div class="field"><label>Foto(s) do cardápio</label>
+        <input id="importFiles" type="file" accept="image/*" multiple></div>
+      <div class="row-actions" style="margin:0">
+        <button class="btn" id="importOcr" type="button">Ler foto(s) e estruturar</button>
+      </div>
+      <div id="importStatus"></div>
+      <div class="field" style="margin-top:16px"><label>Ou cole o texto do cardápio</label>
+        <textarea id="importText" rows="8" placeholder="LANCHES&#10;X-Burger R$ 24,90&#10;+ Ovo frito +R$ 3,00 (até 3)"></textarea></div>
+      <button class="btn-ghost" id="importParseText" type="button">Estruturar texto colado</button>
+    </div>
+    <div id="importReview"></div>`;
+
+  const status = document.getElementById('importStatus');
+  const showStatus = (html) => { status.innerHTML = html; };
+
+  document.getElementById('importOcr').addEventListener('click', async () => {
+    const files = [...document.getElementById('importFiles').files];
+    if (!files.length) {
+      showStatus('<div class="error-box">Escolha pelo menos uma foto do cardápio.</div>');
+      return;
+    }
+    try {
+      showStatus('<div class="notice-box">Carregando o leitor de foto (só na primeira vez)…</div>');
+      await loadScriptOnce('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+      if (!window.Tesseract) throw new Error('Leitor de foto indisponível.');
+      const texts = [];
+      for (let i = 0; i < files.length; i++) {
+        showStatus(`<div class="notice-box">Lendo foto ${i + 1} de ${files.length}… isso pode levar alguns segundos.</div>`);
+        const result = await window.Tesseract.recognize(files[i], 'por');
+        texts.push(result.data.text || '');
+      }
+      const text = texts.join('\n');
+      document.getElementById('importText').value = text;
+      draft = window.MenuParser.parseMenuText(text);
+      showStatus('<div class="ok-box">Foto lida. Confira os itens abaixo, corrija o que precisar e só então publique.</div>');
+      drawReview();
+    } catch (err) {
+      showStatus(`<div class="error-box">${esc(err.message)} Você ainda pode colar o texto do cardápio abaixo.</div>`);
+    }
+  });
+  document.getElementById('importParseText').addEventListener('click', () => {
+    const text = document.getElementById('importText').value;
+    if (!text.trim()) {
+      showStatus('<div class="error-box">Cole o texto do cardápio antes de estruturar.</div>');
+      return;
+    }
+    draft = window.MenuParser.parseMenuText(text);
+    showStatus('');
+    drawReview();
+  });
+
+  function syncDraft() {
+    if (!draft) return;
+    document.querySelectorAll('[data-imp-cat-name]').forEach((input) => {
+      draft.categories[Number(input.dataset.impCatName)].name = input.value;
+    });
+    document.querySelectorAll('[data-imp-prod]').forEach((input) => {
+      const [ci, pi, field] = input.dataset.impProd.split(':');
+      const product = draft.categories[Number(ci)].products[Number(pi)];
+      if (field === 'price') {
+        product.priceCents = input.value.trim() === '' ? null : centsFromInput(input.value);
+        product.needsConfirm = product.priceCents === null;
+      } else {
+        product[field] = input.value;
+      }
+    });
+    document.querySelectorAll('[data-imp-addon]').forEach((input) => {
+      const [ci, pi, ai, field] = input.dataset.impAddon.split(':');
+      const addon = draft.categories[Number(ci)].products[Number(pi)].addons[Number(ai)];
+      if (field === 'price') {
+        addon.priceCents = input.value.trim() === '' ? null : centsFromInput(input.value);
+        addon.needsConfirm = addon.priceCents === null;
+      } else if (field === 'maxQty') {
+        addon.maxQty = Math.min(20, Math.max(1, Number(input.value) || 1));
+      } else {
+        addon[field] = input.value;
+      }
+    });
+  }
+
+  function draftProblems() {
+    const problems = [];
+    if (!draft || !draft.categories.length) return ['Nenhum item estruturado ainda.'];
+    let products = 0;
+    for (const cat of draft.categories) {
+      if (!cat.name.trim()) problems.push('Categoria sem nome.');
+      for (const p of cat.products) {
+        products++;
+        if (!p.name.trim()) problems.push('Produto sem nome.');
+        if (p.priceCents === null || p.priceCents === undefined) problems.push(`"${p.name || 'produto'}" está sem preço (confirmar).`);
+        for (const a of p.addons) {
+          if (!a.name.trim()) problems.push(`Adicional sem nome em "${p.name}".`);
+          if (a.priceCents === null || a.priceCents === undefined) problems.push(`Adicional "${a.name || ''}" sem preço (confirmar).`);
+        }
+      }
+    }
+    if (!products) problems.push('Nenhum produto para publicar.');
+    return problems;
+  }
+
+  function drawReview() {
+    const review = document.getElementById('importReview');
+    if (!draft || !draft.categories.length) {
+      review.innerHTML = '<div class="notice-box">Não consegui estruturar itens desse texto. Confira a foto/texto e tente de novo, ou cadastre na aba Produtos.</div>';
+      return;
+    }
+    const problems = draftProblems();
+    review.innerHTML = `
+      <div class="card">
+        <h2>Conferência antes de publicar</h2>
+        <p><small class="dim">Edite nomes, preços e descrições. Itens marcados <span class="confirm-tag">confirmar</span>
+        estão sem preço legível e bloqueiam a publicação até você preencher. Nada entra no cardápio sem o seu clique em publicar.</small></p>
+        <div id="importError"></div>
+        ${draft.categories.map((cat, ci) => `
+          <div class="import-cat">
+            <div class="import-grid">
+              <div class="field" style="margin:0"><label>Categoria</label>
+                <input type="text" maxlength="60" value="${esc(cat.name)}" data-imp-cat-name="${ci}"></div>
+              <span></span>
+              <button class="icon-btn" type="button" data-imp-del-cat="${ci}">Excluir categoria</button>
+            </div>
+            ${cat.products.map((p, pi) => `
+              <div class="import-product">
+                <div class="import-grid">
+                  <div class="field" style="margin:0"><label>Produto ${p.priceCents === null ? '<span class="confirm-tag">confirmar preço</span>' : ''}</label>
+                    <input type="text" maxlength="80" value="${esc(p.name)}" data-imp-prod="${ci}:${pi}:name"></div>
+                  <div class="field" style="margin:0"><label>Preço (R$)</label>
+                    <input type="text" inputmode="decimal" class="${p.priceCents === null ? 'needs-confirm' : ''}"
+                      value="${p.priceCents === null ? '' : inputFromCents(p.priceCents)}" placeholder="0,00" data-imp-prod="${ci}:${pi}:price"></div>
+                  <button class="icon-btn" type="button" data-imp-del-prod="${ci}:${pi}">Excluir</button>
+                </div>
+                <div class="field" style="margin:8px 0 0"><label>Descrição</label>
+                  <input type="text" maxlength="300" value="${esc(p.description || '')}" data-imp-prod="${ci}:${pi}:description"
+                    style="width:100%;padding:9px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,0.05);color:var(--ink)"></div>
+                ${p.addons.map((a, ai) => `
+                  <div class="import-addon-row">
+                    <input type="text" maxlength="60" value="${esc(a.name)}" data-imp-addon="${ci}:${pi}:${ai}:name" aria-label="Nome do adicional">
+                    <input type="text" inputmode="decimal" class="${a.priceCents === null ? 'needs-confirm' : ''}"
+                      value="${a.priceCents === null ? '' : inputFromCents(a.priceCents)}" placeholder="Preço R$" data-imp-addon="${ci}:${pi}:${ai}:price" aria-label="Preço do adicional">
+                    <input type="number" min="1" max="20" value="${a.maxQty || 1}" data-imp-addon="${ci}:${pi}:${ai}:maxQty" aria-label="Quantidade máxima">
+                    <button class="icon-btn" type="button" data-imp-del-addon="${ci}:${pi}:${ai}">×</button>
+                  </div>`).join('')}
+                <button class="btn-ghost" type="button" data-imp-add-addon="${ci}:${pi}" style="margin:6px 0 0 18px">+ Adicional</button>
+              </div>`).join('')}
+            <button class="btn-ghost" type="button" data-imp-add-prod="${ci}">+ Produto nesta categoria</button>
+          </div>`).join('')}
+        <div class="row-actions">
+          <button class="btn-ghost" id="impAddCat" type="button">+ Categoria</button>
+          <button class="btn" id="impPublish" type="button" ${problems.length ? 'disabled' : ''}>Publicar no meu cardápio</button>
+        </div>
+        ${problems.length ? `<div class="notice-box">Para publicar, resolva: ${esc(problems.slice(0, 4).join(' '))}${problems.length > 4 ? ` (+${problems.length - 4})` : ''}</div>` : ''}
+      </div>`;
+
+    const redraw = () => { syncDraft(); drawReview(); };
+    review.querySelectorAll('input').forEach((input) => input.addEventListener('change', redraw));
+    review.querySelectorAll('[data-imp-del-cat]').forEach((btn) => btn.addEventListener('click', () => {
+      syncDraft(); draft.categories.splice(Number(btn.dataset.impDelCat), 1); drawReview();
+    }));
+    review.querySelectorAll('[data-imp-del-prod]').forEach((btn) => btn.addEventListener('click', () => {
+      syncDraft();
+      const [ci, pi] = btn.dataset.impDelProd.split(':').map(Number);
+      draft.categories[ci].products.splice(pi, 1); drawReview();
+    }));
+    review.querySelectorAll('[data-imp-del-addon]').forEach((btn) => btn.addEventListener('click', () => {
+      syncDraft();
+      const [ci, pi, ai] = btn.dataset.impDelAddon.split(':').map(Number);
+      draft.categories[ci].products[pi].addons.splice(ai, 1); drawReview();
+    }));
+    review.querySelectorAll('[data-imp-add-prod]').forEach((btn) => btn.addEventListener('click', () => {
+      syncDraft();
+      draft.categories[Number(btn.dataset.impAddProd)].products.push(
+        { name: '', priceCents: null, description: '', needsConfirm: true, addons: [] });
+      drawReview();
+    }));
+    review.querySelectorAll('[data-imp-add-addon]').forEach((btn) => btn.addEventListener('click', () => {
+      syncDraft();
+      const [ci, pi] = btn.dataset.impAddAddon.split(':').map(Number);
+      draft.categories[ci].products[pi].addons.push({ name: '', priceCents: null, maxQty: 1, needsConfirm: true });
+      drawReview();
+    }));
+    document.getElementById('impAddCat').addEventListener('click', () => {
+      syncDraft();
+      draft.categories.push({ name: 'Nova categoria', products: [{ name: '', priceCents: null, description: '', needsConfirm: true, addons: [] }] });
+      drawReview();
+    });
+    document.getElementById('impPublish').addEventListener('click', async () => {
+      syncDraft();
+      const problemsNow = draftProblems();
+      const errBox = document.getElementById('importError');
+      if (problemsNow.length) {
+        errBox.innerHTML = `<div class="error-box">Confira antes de publicar: ${esc(problemsNow.join(' '))}</div>`;
+        drawReview();
+        return;
+      }
+      try {
+        const result = await ownerApi('/menu/import', {
+          method: 'POST',
+          body: {
+            categories: draft.categories.map((cat) => ({
+              name: cat.name.trim(),
+              products: cat.products.map((p) => ({
+                name: p.name.trim(),
+                priceCents: p.priceCents,
+                description: (p.description || '').trim(),
+                addons: p.addons.map((a) => ({ name: a.name.trim(), priceCents: a.priceCents, maxQty: a.maxQty || 1 })),
+              })),
+            })),
+          },
+        });
+        draft = null;
+        review.innerHTML = `<div class="ok-box">Cardápio publicado: ${result.created.categories} categoria(s),
+          ${result.created.products} produto(s) e ${result.created.addons} adicional(is) criados na sua loja.
+          Veja na aba Produtos.</div>`;
+        showStatus('');
+      } catch (err) {
+        errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+      }
+    });
+  }
+}
+
 /* ---------- dados da loja ---------- */
 async function renderStoreSettings() {
   const box = document.getElementById('tabContent');
@@ -1312,6 +1942,13 @@ async function renderStoreSettings() {
           },
         });
         state.store = data.store;
+        const sw = document.getElementById('openSwitch');
+        const lb = document.getElementById('openLabel');
+        if (sw) sw.checked = !!data.store.isOpen;
+        if (lb) {
+          lb.textContent = data.store.isOpen ? 'Loja aberta' : 'Loja fechada';
+          lb.className = data.store.isOpen ? 'is-open' : 'is-closed';
+        }
         errBox.innerHTML = '<div class="ok-box">Dados salvos.</div>';
       } catch (err) { errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`; }
     });

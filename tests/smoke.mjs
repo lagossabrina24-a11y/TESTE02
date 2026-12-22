@@ -619,6 +619,160 @@ try {
     `comprar=${buy.status} repetir=${buyAgain.status} despesas=${buyExpenses.length} estoque=${cheeseStock?.qty}/${cheeseStock?.costCents}`);
 
 
+
+  // --- personalização, toggles, importação por foto/texto (22/12) ---
+  const settingsSave = await j(A, '/api/owner/store/settings', {
+    method: 'PUT', headers: authH,
+    body: JSON.stringify({ theme: 'acai-roxo', productLayout: 'grade', logoUploadId: up.data.id }),
+  });
+  const menuThemed = await j(A, '/api/stores/teste-01/menu');
+  const menuPizzaThemed = await j(A, '/api/stores/pizza-do-bairro/menu');
+  check('A settings salva e reflete no payload público (isolamento)',
+    settingsSave.status === 200 && settingsSave.data.settings.theme === 'acai-roxo'
+    && menuThemed.data.store.theme === 'acai-roxo' && menuThemed.data.theme === 'acai-roxo'
+    && menuThemed.data.store.productLayout === 'grade' && menuThemed.data.productLayout === 'grade'
+    && menuThemed.data.store.logoUrl === `/api/uploads/${up.data.id}` && menuThemed.data.logoUrl === `/api/uploads/${up.data.id}`
+    && menuThemed.data.store.isOpen === true && menuThemed.data.isOpen === true
+    && menuPizzaThemed.data.store.theme === 'atual' && menuPizzaThemed.data.store.logoUrl === null,
+    `tema=${menuThemed.data.store?.theme} layout=${menuThemed.data.store?.productLayout} logo=${menuThemed.data.store?.logoUrl} outraLoja=${menuPizzaThemed.data.store?.theme}/${menuPizzaThemed.data.store?.logoUrl}`);
+  const badTheme = await j(A, '/api/owner/store/settings', { method: 'PUT', headers: authH, body: JSON.stringify({ theme: 'tema-inventado' }) });
+  const badLayout = await j(A, '/api/owner/store/settings', { method: 'PUT', headers: authH, body: JSON.stringify({ productLayout: 'mosaico' }) });
+  const menuAfterBad = await j(A, '/api/stores/teste-01/menu');
+  check('A tema/layout inválidos recusados sem alterar',
+    badTheme.status === 400 && badLayout.status === 400 && menuAfterBad.data.store.theme === 'acai-roxo' && menuAfterBad.data.store.productLayout === 'grade',
+    `tema=${badTheme.status} layout=${badLayout.status} mantido=${menuAfterBad.data.store?.theme}/${menuAfterBad.data.store?.productLayout}`);
+  const crossLogo = await j(A, '/api/owner/store/settings', { method: 'PUT', headers: pizzaAuth2, body: JSON.stringify({ logoUploadId: up.data.id }) });
+  const menuPizzaAfterLogo = await j(A, '/api/stores/pizza-do-bairro/menu');
+  check('A logo de outra loja recusada',
+    (crossLogo.status === 403 || crossLogo.status === 400) && menuPizzaAfterLogo.data.store.logoUrl === null,
+    `status=${crossLogo.status} logoPizza=${menuPizzaAfterLogo.data.store?.logoUrl}`);
+
+  const closeStore = await j(A, '/api/owner/store/settings', { method: 'PUT', headers: authH, body: JSON.stringify({ isOpen: false }) });
+  const menuClosed = await j(A, '/api/stores/teste-01/menu');
+  const orderClosed = await j(A, '/api/stores/teste-01/orders', {
+    method: 'POST',
+    body: JSON.stringify({ customerName: 'Cliente Loja Fechada', customerWhatsapp: '(11) 93333-0000', fulfillment: 'retirada', paymentMethod: 'dinheiro', items: [{ productId: burger.id, qty: 1 }] }),
+  });
+  const manualClosed = await j(A, `/api/owner/${teste.id}/orders/manual`, {
+    method: 'POST', headers: authH,
+    body: JSON.stringify({ customerName: 'Cliente Balcão Fechado', fulfillment: 'retirada', paymentMethod: 'dinheiro', channel: 'balcao', items: [{ productId: burger.id, qty: 1 }] }),
+  });
+  check('A loja fechada recusa pedido do cliente (409) mas aceita manual',
+    closeStore.status === 200 && menuClosed.data.store.isOpen === false && menuClosed.data.isOpen === false
+    && orderClosed.status === 409 && /fechada/i.test(orderClosed.data.error || '')
+    && manualClosed.status === 201,
+    `fechar=${closeStore.status} cliente=${orderClosed.status} manual=${manualClosed.status}`);
+  const reopenStore = await j(A, '/api/owner/store/settings', { method: 'PUT', headers: authH, body: JSON.stringify({ isOpen: true }) });
+  const orderReopened = await j(A, '/api/stores/teste-01/orders', {
+    method: 'POST',
+    body: JSON.stringify({ customerName: 'Cliente Reabriu', customerWhatsapp: '(11) 93333-1111', fulfillment: 'retirada', paymentMethod: 'dinheiro', items: [{ productId: burger.id, qty: 1 }] }),
+  });
+  check('A reabrir loja volta a aceitar pedido do cliente',
+    reopenStore.status === 200 && reopenStore.data.settings.isOpen === true && orderReopened.status === 201,
+    `reabrir=${reopenStore.status} pedido=${orderReopened.status}`);
+
+  const waAiOn = await j(A, '/api/owner/store/settings', { method: 'PUT', headers: authH, body: JSON.stringify({ whatsappAiEnabled: true }) });
+  const settingsAfterWa = await j(A, '/api/owner/store/settings', { headers: authH });
+  const settingsPizzaWa = await j(A, '/api/owner/store/settings', { headers: pizzaAuth2 });
+  check('A toggle IA do WhatsApp persiste (sem fingir conexão)',
+    waAiOn.status === 200 && settingsAfterWa.data.settings.whatsappAiEnabled === true
+    && settingsAfterWa.data.settings.whatsappAiConnected === false
+    && /API oficial do WhatsApp Business/i.test(settingsAfterWa.data.settings.whatsappAiMessage || '')
+    && settingsPizzaWa.data.settings.whatsappAiEnabled === false,
+    `ligado=${settingsAfterWa.data.settings?.whatsappAiEnabled} conectado=${settingsAfterWa.data.settings?.whatsappAiConnected} outraLoja=${settingsPizzaWa.data.settings?.whatsappAiEnabled}`);
+
+  const importOk = await j(A, '/api/owner/menu/import', {
+    method: 'POST', headers: authH,
+    body: JSON.stringify({
+      categories: [{
+        name: 'Importados da Foto',
+        products: [
+          { name: 'Smash Importado', priceCents: 2490, description: 'Veio da foto', addons: [{ name: 'Ovo frito', priceCents: 300, maxQty: 3 }, { name: 'Bacon', priceCents: 500 }] },
+          { name: 'Refri Importado', priceCents: 600 },
+        ],
+      }],
+    }),
+  });
+  const menuImported = await j(A, '/api/stores/teste-01/menu');
+  const importedCat = menuImported.data.categories.find((c) => c.name === 'Importados da Foto');
+  const importedProd = importedCat?.products.find((p) => p.name === 'Smash Importado');
+  const menuPizzaImported = await j(A, '/api/stores/pizza-do-bairro/menu');
+  check('A importação cria categorias/produtos/adicionais com isolamento',
+    importOk.status === 201 && importOk.data.created.categories === 1 && importOk.data.created.products === 2 && importOk.data.created.addons === 2
+    && importedProd?.priceCents === 2490 && importedProd.addons.length === 2
+    && importedProd.addons.find((a) => a.name === 'Ovo frito')?.maxQty === 3
+    && !menuPizzaImported.data.categories.some((c) => c.name === 'Importados da Foto'),
+    `status=${importOk.status} criados=${JSON.stringify(importOk.data.created)} produto=${importedProd?.priceCents} adicionais=${importedProd?.addons?.length}`);
+  const importBad = await j(A, '/api/owner/menu/import', {
+    method: 'POST', headers: authH,
+    body: JSON.stringify({
+      categories: [{
+        name: 'Nao Deve Entrar',
+        products: [
+          { name: 'Produto Bom', priceCents: 1000 },
+          { name: 'Produto Preço Quebrado', priceCents: -50 },
+        ],
+      }],
+    }),
+  });
+  const importBadFloat = await j(A, '/api/owner/menu/import', {
+    method: 'POST', headers: authH,
+    body: JSON.stringify({ categories: [{ name: 'Tambem Nao Entra', products: [{ name: 'X', priceCents: 10.5 }] }] }),
+  });
+  const menuAfterBadImport = await j(A, '/api/stores/teste-01/menu');
+  check('A importação rejeita preço inválido sem criar nada parcialmente',
+    importBad.status === 400 && importBadFloat.status === 400
+    && !menuAfterBadImport.data.categories.some((c) => c.name === 'Nao Deve Entrar' || c.name === 'Tambem Nao Entra'),
+    `negativo=${importBad.status} quebrado=${importBadFloat.status}`);
+
+  const { createRequire } = await import('node:module');
+  const requireLocal = createRequire(import.meta.url);
+  const { parseMenuText } = requireLocal('../public/painel/menu-parser.js');
+  const parsed = parseMenuText([
+    'LANCHES',
+    'Smash Clássico ......... R$ 24,90',
+    'Pão brioche, carne 160g, queijo e molho da casa',
+    '+ Ovo frito (até 3) +R$ 3,00',
+    '+ Bacon crocante +R$ 5,00',
+    'X-Salada',
+    'BEBIDAS',
+    'Refrigerante lata R$ 6,00',
+  ].join('\n'));
+  const parsedSmash = parsed.categories[0]?.products.find((p) => p.name === 'Smash Clássico');
+  check('A parser estrutura categorias/produtos/preços/adicionais',
+    parsed.categories.map((c) => c.name).join('|') === 'LANCHES|BEBIDAS'
+    && parsedSmash?.priceCents === 2490 && /brioche/i.test(parsedSmash.description || '')
+    && parsedSmash.addons.length === 2
+    && parsedSmash.addons[0].name === 'Ovo frito' && parsedSmash.addons[0].priceCents === 300 && parsedSmash.addons[0].maxQty === 3
+    && parsedSmash.addons[1].priceCents === 500
+    && parsed.categories[1].products[0].priceCents === 600,
+    `cats=${parsed.categories.map((c) => c.name).join(',')} smash=${parsedSmash?.priceCents} adicionais=${JSON.stringify(parsedSmash?.addons)}`);
+  const parsedPending = parsed.categories[0]?.products.find((p) => p.name === 'X-Salada');
+  check('A parser marca item sem preço como confirmar',
+    !!parsedPending && parsedPending.priceCents === null && parsedPending.needsConfirm === true
+    && parsed.needsConfirm === true && parsed.pending.some((p) => p.product === 'X-Salada'),
+    `xSalada=${JSON.stringify(parsedPending)} pending=${JSON.stringify(parsed.pending)}`);
+
+  const painelIndex = await (await fetch(`http://127.0.0.1:${A}/painel/`)).text();
+  const painelJs = await (await fetch(`http://127.0.0.1:${A}/painel/app.js`)).text();
+  const parserJs = await fetch(`http://127.0.0.1:${A}/painel/menu-parser.js`);
+  const tabLabels = ['Pedidos', 'Financeiro', 'Mesas e Comandas', 'Produtos', 'Categorias', 'Adicionais', 'Estoque', 'Lista de Mercado', 'WhatsApp', 'Personalização', 'Importar Cardápio', 'Configurações'];
+  check('A painel menu lateral + personalização/QR/importação/WhatsApp honesto',
+    tabLabels.every((label) => painelIndex.includes(label))
+    && painelIndex.includes('store-open-toggle') && painelIndex.includes('Loja aberta')
+    && !/cashback|cupons|nota fiscal|entregadores/i.test(painelIndex)
+    && painelJs.includes('padrao-azul') && painelJs.includes('acai-roxo') && painelJs.includes('QRCode')
+    && painelJs.includes('Baixar PNG') && painelJs.includes('Ver cardápio público')
+    && painelJs.includes('Tesseract') && painelJs.includes("'por'") && painelJs.includes('confirmar')
+    && painelJs.includes('Não conectado — depende da API oficial do WhatsApp Business')
+    && parserJs.status === 200,
+    `abas=${tabLabels.filter((l) => painelIndex.includes(l)).length}/12 parser=${parserJs.status}`);
+  check('A cliente aplica tema/layout/logo e aviso de fechado, sem referências internas',
+    clientJs.includes('STORE_THEMES') && clientJs.includes('acai-roxo') && clientJs.includes('productLayout')
+    && clientJs.includes('logoUrl') && clienteIndex.includes('Loja fechada no momento') && clientJs.includes('A loja está fechada no momento.')
+    && !/painel/i.test(clientJs) && !/admin/i.test(clientJs) && !/painel/i.test(clienteIndex) && !/admin/i.test(clienteIndex),
+    'app.js do cliente com tema/layout/logo/fechado; index limpo');
+
   // --- Pix real (Asaas falso local, servidor C) ---
   check('C health', await waitHealth(C));
   const cfgC = await j(C, '/api/config');

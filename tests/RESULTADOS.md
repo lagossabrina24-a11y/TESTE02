@@ -1,6 +1,6 @@
 # Resultados dos testes (tests/smoke.mjs)
 
-Executados em 2026-12-22T18:41:45.433Z
+Executados em 2026-12-22T19:19:07.009Z
 
 ```
 PASS A health 
@@ -13,7 +13,7 @@ PASS A config publicTest {"cardapio":"/loja/{slug}","painel":"/painel","admin":"
 PASS A seed lojas brasa.id=1 teste.id=2
 PASS A cardápio Brasa carrega Smash Clássico=2490
 PASS A pedido recalculado no servidor + taxa R$ 0,99 (adulteração ignorada) status=201 subtotal=4190 entrega=500 taxa=99 total=4789
-PASS A código de acompanhamento gerado code=PJ5U-7X7M
+PASS A código de acompanhamento gerado code=DUA9-P3K9
 PASS A stub sem chave: Pix sem QR falso paymentStatus=aguardando_pagamento pixPayload="" pixQrImage=""
 PASS A acompanhamento exige código sem=400 errado=404 certo=200
 PASS A PUBLIC_TEST bloqueia definir senha sem SETUP_TOKEN semToken=403 tokenErrado=403 code=setup_token_required
@@ -53,6 +53,18 @@ PASS A despesas CRUD + validação + isolamento (404 outra loja) criar=201 kind=
 PASS A mesa tempos: sem pedido -> com item (openedAt/lastOrderAt/hasOrdered) semPedido=false/null comItem=true/2
 PASS A pedido manual com taxa (padrão) e sem taxa (desmarcada), preço do servidor comTaxa=2889 semTaxa=600 outraLoja=403
 PASS A lista comprar -> despesa + estoque sem duplicar (409 na repetição) comprar=200 repetir=409 despesas=1 estoque=2/6000
+PASS A settings salva e reflete no payload público (isolamento) tema=acai-roxo layout=grade logo=/api/uploads/1 outraLoja=atual/null
+PASS A tema/layout inválidos recusados sem alterar tema=400 layout=400 mantido=acai-roxo/grade
+PASS A logo de outra loja recusada status=403 logoPizza=null
+PASS A loja fechada recusa pedido do cliente (409) mas aceita manual fechar=200 cliente=409 manual=201
+PASS A reabrir loja volta a aceitar pedido do cliente reabrir=200 pedido=201
+PASS A toggle IA do WhatsApp persiste (sem fingir conexão) ligado=true conectado=false outraLoja=false
+PASS A importação cria categorias/produtos/adicionais com isolamento status=201 criados={"categories":1,"products":2,"addons":2} produto=2490 adicionais=2
+PASS A importação rejeita preço inválido sem criar nada parcialmente negativo=400 quebrado=400
+PASS A parser estrutura categorias/produtos/preços/adicionais cats=LANCHES,BEBIDAS smash=2490 adicionais=[{"name":"Ovo frito","priceCents":300,"maxQty":3,"needsConfirm":false},{"name":"Bacon crocante","priceCents":500,"maxQty":1,"needsConfirm":false}]
+PASS A parser marca item sem preço como confirmar xSalada={"name":"X-Salada","priceCents":null,"description":"","addons":[],"needsConfirm":true,"confirm":true} pending=[{"category":"LANCHES","product":"X-Salada"}]
+PASS A painel menu lateral + personalização/QR/importação/WhatsApp honesto abas=12/12 parser=200
+PASS A cliente aplica tema/layout/logo e aviso de fechado, sem referências internas app.js do cliente com tema/layout/logo/fechado; index limpo
 PASS C health 
 PASS C config gateway ativo pede CPF {"asaasConfigured":true,"asaasSandbox":true,"pixRequiresCpf":true}
 PASS C Pix sem CPF / CPF inválido recusado semCpf=400/cpf_required invalido=400
@@ -76,5 +88,5 @@ PASS B cardapio.* só cliente (sem portal) home=200 /painel=404 /admin=404 /port
 PASS B admin.* só super-admin + noindex admin=200 painel/admin=404
 PASS B painel.* só dono + noindex home=200 robots=noindex, nofollow
 PASS B api.* só API status=200
-Resultado: 73 passaram, 0 falharam.
+Resultado: 85 passaram, 0 falharam.
 ```

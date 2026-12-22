@@ -78,6 +78,10 @@ function noteRegisterAttempt(ip) {
   registerAttempts.set(ip, list);
 }
 const TZ_NAME = process.env.TZ_NAME || 'America/Sao_Paulo';
+/* Personalização por loja (22/12/2026): paletas e layouts permitidos.
+   O cliente aplica as cores via variáveis CSS a partir do payload público. */
+const STORE_THEMES = ['atual', 'padrao-azul', 'acai-roxo', 'hamburguer-laranja', 'hotdog-vermelho'];
+const PRODUCT_LAYOUTS = ['lista', 'grade'];
 
 function json(res, status, obj, extraHeaders) {
   const body = JSON.stringify(obj);
@@ -182,9 +186,32 @@ function publicStore(row, rating) {
     id: row.id, slug: row.slug, name: row.name, kind: row.kind, tagline: row.tagline,
     address: row.address, whatsapp: row.whatsapp, deliveryFeeCents: row.delivery_fee_cents,
     etaMin: row.eta_min, etaMax: row.eta_max, freeAboveCents: row.free_above_cents,
-    isOpen: !!row.is_open, hasOwnerPassword: !!row.owner_password_hash,
+    isOpen: row.is_open === undefined ? true : !!row.is_open, hasOwnerPassword: !!row.owner_password_hash,
     suspended: !!row.suspended,
+    theme: STORE_THEMES.includes(row.theme) ? row.theme : 'atual',
+    productLayout: PRODUCT_LAYOUTS.includes(row.product_layout) ? row.product_layout : 'lista',
+    logoUploadId: row.logo_upload_id || null,
+    logoUrl: row.logo_upload_id ? `/api/uploads/${row.logo_upload_id}` : null,
+    whatsappAiEnabled: !!row.whatsapp_ai_enabled,
     rating: rating || { average: 0, count: 0 },
+  };
+}
+/* Configurações do dono: tema/layout/logo/aberta-fechada/IA do WhatsApp.
+   A IA do WhatsApp é só preferência guardada: sem a API oficial do
+   WhatsApp Business conectada ela NÃO responde ninguém; o toggle passa a
+   valer quando a conexão oficial existir. */
+function storeSettings(row) {
+  const pub = publicStore(row);
+  const whatsappConnected = !!(process.env.WHATSAPP_API_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
+  return {
+    theme: pub.theme, productLayout: pub.productLayout,
+    logoUploadId: pub.logoUploadId, logoUrl: pub.logoUrl,
+    isOpen: pub.isOpen, whatsappAiEnabled: pub.whatsappAiEnabled,
+    whatsappAiConnected: whatsappConnected,
+    whatsappAiStatus: whatsappConnected ? 'conectado' : 'nao_conectado',
+    whatsappAiMessage: whatsappConnected
+      ? 'API oficial do WhatsApp Business configurada nesta plataforma.'
+      : 'Não conectado — depende da API oficial do WhatsApp Business. A preferência fica guardada e valerá quando conectar.',
   };
 }
 function storeSuspended(res) {
@@ -195,8 +222,10 @@ function getStoreById(db, id) { return db.prepare('SELECT * FROM establishments 
 
 function menuFor(db, store) {
   const cats = db.prepare('SELECT * FROM categories WHERE establishment_id = ? ORDER BY sort, id').all(store.id);
+  const pub = publicStore(store, ratingFor(db, store.id));
   return {
-    store: publicStore(store, ratingFor(db, store.id)),
+    store: pub,
+    theme: pub.theme, productLayout: pub.productLayout, logoUrl: pub.logoUrl, isOpen: pub.isOpen,
     categories: cats.map((c) => ({
       id: c.id, name: c.name,
       products: db.prepare('SELECT * FROM products WHERE category_id = ? ORDER BY id').all(c.id).map((p) => ({
@@ -434,6 +463,117 @@ function newTrackingCode(db) {
   return code;
 }
 
+function requireOwnerSession(db, req, res) {
+  const session = auth.getSession(db, requestToken(req));
+  if (!session) { fail(res, 401, 'Sessão expirada ou ausente. Faça login no painel.', 'unauthorized'); return null; }
+  const store = getStoreById(db, session.establishment_id);
+  if (!store) { fail(res, 404, 'Loja não encontrada.', 'not_found'); return null; }
+  if (store.suspended) { storeSuspended(res); return null; }
+  return { session, store };
+}
+/** Valida e aplica settings parciais; retorna {error,status,code} ou {store}. */
+function applyStoreSettings(db, store, body) {
+  const updates = {};
+  if (body.theme !== undefined) {
+    if (!STORE_THEMES.includes(body.theme)) return { status: 400, code: 'theme_invalid', error: 'Tema inválido. Escolha uma das paletas disponíveis.' };
+    updates.theme = body.theme;
+  }
+  if (body.productLayout !== undefined) {
+    if (!PRODUCT_LAYOUTS.includes(body.productLayout)) return { status: 400, code: 'layout_invalid', error: 'Layout inválido. Escolha lista ou grade.' };
+    updates.product_layout = body.productLayout;
+  }
+  if (body.logoUploadId !== undefined) {
+    if (body.logoUploadId === null || body.logoUploadId === '') {
+      updates.logo_upload_id = null;
+    } else {
+      const logoId = Number(body.logoUploadId);
+      if (!Number.isInteger(logoId) || logoId <= 0) return { status: 400, code: 'logo_invalid', error: 'Logo inválida.' };
+      const row = db.prepare('SELECT id FROM uploads WHERE id = ? AND establishment_id = ?').get(logoId, store.id);
+      if (!row) return { status: 403, code: 'logo_other_store', error: 'Esta foto não pertence à sua loja.' };
+      updates.logo_upload_id = logoId;
+    }
+  }
+  if (body.isOpen !== undefined) {
+    if (typeof body.isOpen !== 'boolean') return { status: 400, code: 'is_open_invalid', error: 'Informe se a loja está aberta ou fechada.' };
+    updates.is_open = body.isOpen ? 1 : 0;
+  }
+  if (body.whatsappAiEnabled !== undefined) {
+    if (typeof body.whatsappAiEnabled !== 'boolean') return { status: 400, code: 'whatsapp_ai_invalid', error: 'Informe ligado ou desligado para a IA do WhatsApp.' };
+    updates.whatsapp_ai_enabled = body.whatsappAiEnabled ? 1 : 0;
+  }
+  const keys = Object.keys(updates);
+  if (keys.length) {
+    db.prepare(`UPDATE establishments SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`)
+      .run(...keys.map((k) => updates[k]), store.id);
+    auth.audit(db, store.id, 'store_settings_updated', keys.join(','));
+  }
+  return { store: getStoreById(db, store.id) };
+}
+function validImportPrice(v) { return Number.isInteger(v) && v >= 0 && v <= 10000000; }
+/** Importação de cardápio conferido pelo dono: valida tudo antes e grava em transação. */
+function importMenu(db, store, body) {
+  const categories = body && body.categories;
+  if (!Array.isArray(categories) || !categories.length || categories.length > 50) {
+    return { status: 400, code: 'import_invalid', error: 'Envie de 1 a 50 categorias para importar.' };
+  }
+  let totalProducts = 0; let totalAddons = 0;
+  for (const cat of categories) {
+    if (!cat || !str(cat.name, 60) || String(cat.name).trim().length > 60 || !Array.isArray(cat.products) || cat.products.length > 200) {
+      return { status: 400, code: 'import_invalid', error: 'Categoria inválida na importação (nome ou produtos).' };
+    }
+    totalProducts += cat.products.length;
+    if (totalProducts > 500) return { status: 400, code: 'import_invalid', error: 'Importação grande demais: máximo de 500 produtos por vez.' };
+    for (const prod of cat.products) {
+      if (!prod || !str(prod.name, 80) || String(prod.name).trim().length > 80 || !validImportPrice(prod.priceCents)) {
+        return { status: 400, code: 'import_price_invalid', error: 'Produto inválido na importação: confira nome e preço (centavos inteiros, zero ou mais).' };
+      }
+      if (prod.description !== undefined && typeof prod.description !== 'string') {
+        return { status: 400, code: 'import_invalid', error: 'Descrição inválida na importação.' };
+      }
+      const addons = prod.addons === undefined ? [] : prod.addons;
+      if (!Array.isArray(addons) || addons.length > 50) {
+        return { status: 400, code: 'import_invalid', error: 'Adicionais inválidos na importação.' };
+      }
+      totalAddons += addons.length;
+      if (totalAddons > 2000) return { status: 400, code: 'import_invalid', error: 'Importação grande demais: máximo de 2000 adicionais por vez.' };
+      for (const ad of addons) {
+        if (!ad || !str(ad.name, 60) || String(ad.name).trim().length > 60 || !validImportPrice(ad.priceCents)
+          || (ad.maxQty !== undefined && (!Number.isInteger(ad.maxQty) || ad.maxQty < 1 || ad.maxQty > 20))) {
+          return { status: 400, code: 'import_addon_invalid', error: 'Adicional inválido na importação: confira nome, preço e quantidade máxima.' };
+        }
+      }
+    }
+  }
+  const created = { categories: 0, products: 0, addons: 0 };
+  db.exec('BEGIN');
+  try {
+    let sort = (db.prepare('SELECT COALESCE(MAX(sort), -1) AS m FROM categories WHERE establishment_id = ?').get(store.id).m) + 1;
+    for (const cat of categories) {
+      const catInfo = db.prepare('INSERT INTO categories (establishment_id, name, sort) VALUES (?, ?, ?)')
+        .run(store.id, str(cat.name, 60), sort++);
+      const categoryId = Number(catInfo.lastInsertRowid);
+      created.categories++;
+      for (const prod of cat.products) {
+        const prodInfo = db.prepare(`INSERT INTO products (establishment_id, category_id, name, description, price_cents, image, model_kind, available)
+          VALUES (?, ?, ?, ?, ?, '', 'plate', 1)`)
+          .run(store.id, categoryId, str(prod.name, 80), str(prod.description, 300), prod.priceCents);
+        const productId = Number(prodInfo.lastInsertRowid);
+        created.products++;
+        for (const ad of prod.addons || []) {
+          db.prepare('INSERT INTO addons (product_id, name, price_cents, max_qty) VALUES (?, ?, ?, ?)')
+            .run(productId, str(ad.name, 60), ad.priceCents, ad.maxQty === undefined ? 1 : ad.maxQty);
+          created.addons++;
+        }
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw err;
+  }
+  auth.audit(db, store.id, 'menu_imported', `${created.categories} categorias, ${created.products} produtos, ${created.addons} adicionais`);
+  return { created };
+}
 function requireOwner(db, req, res, storeId) {
   const session = auth.getSession(db, requestToken(req));
   if (!session) { fail(res, 401, 'Sessão expirada ou ausente. Faça login no painel.', 'unauthorized'); return null; }
@@ -913,6 +1053,32 @@ async function handleApi(db, req, res, url) {
     return true;
   }
 
+  // --- contrato settings/importação: a sessão do dono define a loja ---
+  if (seg[1] === 'owner' && seg[2] === 'store' && seg[3] === 'settings' && seg.length === 4) {
+    const ctx = requireOwnerSession(db, req, res);
+    if (!ctx) return true;
+    if (method === 'GET') { json(res, 200, { settings: storeSettings(ctx.store), store: publicStore(ctx.store, ratingFor(db, ctx.store.id)) }); return true; }
+    if (method === 'PUT') {
+      const r = applyStoreSettings(db, ctx.store, body || {});
+      if (r.error) { fail(res, r.status, r.error, r.code); return true; }
+      json(res, 200, { settings: storeSettings(r.store), store: publicStore(r.store, ratingFor(db, r.store.id)) });
+      return true;
+    }
+    fail(res, 404, 'Rota não encontrada.', 'not_found'); return true;
+  }
+  if (seg[1] === 'owner' && seg[2] === 'menu' && seg[3] === 'import' && seg.length === 4) {
+    const ctx = requireOwnerSession(db, req, res);
+    if (!ctx) return true;
+    if (method !== 'POST') { fail(res, 404, 'Rota não encontrada.', 'not_found'); return true; }
+    const r = importMenu(db, ctx.store, body || {});
+    if (r.error) { fail(res, r.status, r.error, r.code); return true; }
+    json(res, 201, {
+      ok: true, created: r.created,
+      categoriesCreated: r.created.categories, productsCreated: r.created.products, addonsCreated: r.created.addons,
+    });
+    return true;
+  }
+
   // --- área do dono (isolamento multi-tenant) ---
   if (seg[1] === 'owner') {
     const storeId = Number(seg[2]);
@@ -921,7 +1087,22 @@ async function handleApi(db, req, res, url) {
     const { store } = ctx;
     const rest = seg.slice(3);
 
-    if (method === 'GET' && rest.length === 1 && rest[0] === 'store') { json(res, 200, { store: publicStore(store, ratingFor(db, store.id)) }); return true; }
+    if (method === 'GET' && rest.length === 1 && rest[0] === 'store') { json(res, 200, { store: publicStore(store, ratingFor(db, store.id)), settings: storeSettings(store) }); return true; }
+    if (rest.length === 2 && rest[0] === 'store' && rest[1] === 'settings') {
+      if (method === 'GET') { json(res, 200, { settings: storeSettings(store), store: publicStore(store, ratingFor(db, store.id)) }); return true; }
+      if (method === 'PUT') {
+        const r = applyStoreSettings(db, store, body || {});
+        if (r.error) { fail(res, r.status, r.error, r.code); return true; }
+        json(res, 200, { settings: storeSettings(r.store), store: publicStore(r.store, ratingFor(db, r.store.id)) });
+        return true;
+      }
+    }
+    if (method === 'POST' && rest.length === 2 && rest[0] === 'menu' && rest[1] === 'import') {
+      const r = importMenu(db, store, body || {});
+      if (r.error) { fail(res, r.status, r.error, r.code); return true; }
+      json(res, 201, { ok: true, created: r.created, categoriesCreated: r.created.categories, productsCreated: r.created.products, addonsCreated: r.created.addons });
+      return true;
+    }
     if (method === 'GET' && rest.length === 1 && rest[0] === 'reviews') {
       const rows = db.prepare('SELECT * FROM reviews WHERE establishment_id = ? ORDER BY id DESC LIMIT 50').all(store.id);
       json(res, 200, {
@@ -942,9 +1123,14 @@ async function handleApi(db, req, res, url) {
         .run(str(body.name, 80) || store.name, str(body.kind, 30) || store.kind, str(body.tagline, 120), str(body.address, 200), str(body.whatsapp, 30),
           intIn(body.deliveryFeeCents, 0, 100000, store.delivery_fee_cents), intIn(body.etaMin, 0, 600, store.eta_min),
           intIn(body.etaMax, 0, 900, store.eta_max), intIn(body.freeAboveCents, 0, 10000000, store.free_above_cents),
-          body.isOpen === false ? 0 : 1, store.id);
+          body.isOpen === undefined ? (store.is_open ? 1 : 0) : (body.isOpen === false ? 0 : 1), store.id);
+      if (body.theme !== undefined || body.productLayout !== undefined || body.logoUploadId !== undefined || body.whatsappAiEnabled !== undefined) {
+        const r = applyStoreSettings(db, getStoreById(db, store.id), body);
+        if (r.error) { fail(res, r.status, r.error, r.code); return true; }
+      }
       auth.audit(db, store.id, 'store_updated', '');
-      json(res, 200, { store: publicStore(getStoreById(db, store.id)) });
+      const updatedStore = getStoreById(db, store.id);
+      json(res, 200, { store: publicStore(updatedStore), settings: storeSettings(updatedStore) });
       return true;
     }
     if (method === 'DELETE' && rest.length === 1 && rest[0] === 'store') {
