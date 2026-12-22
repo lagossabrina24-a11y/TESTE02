@@ -21,7 +21,7 @@ run_worker_first = ["/api/*", "/loja/*", "/painel", "/painel/*", "/admin", "/adm
 [[d1_databases]]
 binding = "DB"
 database_name = "cardapio-digital"
-database_id = "SUBSTITUA_PELO_ID_DO_BANCO_D1"
+database_id = "afd252c4-b08b-42de-b883-1e1bf9bdd682"
 migrations_dir = "migrations"
 
 # Variáveis NÃO secretas. Segredos (SETUP_TOKEN, PLATFORM_ADMIN_TOKEN,
