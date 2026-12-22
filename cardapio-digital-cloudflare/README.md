@@ -52,19 +52,55 @@ Nova versão (22/12/2026):
   copiar link, logo no centro opcional, cor do tema; biblioteca via CDN
   sob demanda, com o link como fallback). Endpoints do contrato:
   `GET/PUT /api/owner/store/settings` (e `/api/owner/:id/store/settings`).
-- **Importar cardápio por foto (automático)**: anexou a foto (OCR no
-  navegador, Tesseract.js via CDN, português) ou colou o texto → lê,
-  organiza e sobe sozinho, com tempo estimado, contagem regressiva e
-  progresso por etapas; tela final "Cardápio digital pronto" com resumo e
-  botão de ver o cardápio. Item sem preço legível não sobe com preço
-  inventado: fica fora e é listado no resumo ("não subiu por falta de
-  preço"). Reimportar não duplica: categoria existente é reaproveitada e
-  produto de mesmo nome na mesma categoria é pulado e listado
-  (`skippedDuplicates`). Conferência editável opcional ("revisar antes de
-  subir", desligada por padrão). Publica em
-  `POST /api/owner/menu/import` (e `/api/owner/:id/menu/import`); preço
-  presente mas inválido recusa tudo sem criar parcial. Erro de OCR mostra
-  mensagem honesta e oferece colar o texto (mesmo fluxo automático).
+- **Importar cardápio por foto (automático, leitura avançada primeiro)**:
+  anexou a foto → a **leitura avançada** (Workers AI visão, modelo
+  `@cf/meta/llama-3.2-11b-vision-instruct`, binding `[ai]` no
+  `wrangler.toml`) lê respeitando colunas/seções — o OCR simples misturava
+  as duas colunas de cardápio de pizzaria e gerava lixo e preço absurdo
+  ("Presunto R$ 500,00"). Endpoint do dono
+  `POST /api/owner/menu/import-photo` (e `/api/owner/:id/menu/import-photo`),
+  mesma autenticação do import, foto reduzida no painel (~3 MB máx. em
+  base64): devolve só `{categories, model, source:"vision"}` e o painel
+  importa pelo fluxo existente, respeitando a revisão opcional. Se a
+  leitura avançada estiver indisponível (503 `vision_unavailable`,
+  `vision_limit` ou `vision_license_needed`), o painel avisa na tela
+  ("leitura avançada indisponível, usando leitura simples — confira os
+  itens") e cai para o OCR no navegador (Tesseract.js via CDN,
+  português); colar o texto segue o mesmo fluxo automático. Várias fotos
+  têm as categorias mescladas. Tempo estimado, contagem regressiva e
+  progresso por etapas ("lendo a foto (leitura avançada)"); tela final
+  "Cardápio digital pronto" com resumo e botão de ver o cardápio.
+  - **Regra de tamanhos**: tabela de tamanhos/preços por categoria (ex.:
+    Tradicionais Pequena R$ 35, Média R$ 45, Grande R$ 55) vira UM
+    produto por sabor com o preço do MENOR tamanho e adicionais de
+    tamanho com a diferença ("Tamanho Média" +R$ 10,00, "Tamanho Grande"
+    +R$ 20,00, máx. 1) — o preço no servidor continua exato. Seção de
+    adicionais é anexada às categorias principais (pizzas/lanches), não a
+    bebidas/doces; sem categoria principal clara, a todos exceto bebidas.
+  - **Proteção anti-bugado no servidor** (vale para visão, OCR e texto):
+    item sem preço legível não sobe com preço inventado
+    (`skippedNoPrice`); preço acima de R$ 300,00 e nome com lixo evidente
+    (R$/RS + dígitos, preço embutido tipo 22.80, excesso de símbolos)
+    também não sobem automático (`skippedSuspect`, com motivo, na
+    resposta, na auditoria e no resumo "não subiu: preço
+    suspeito/confirmar"); descrição com R$/outro preço é limpa cortando a
+    partir do preço. Reimportar não duplica: categoria existente é
+    reaproveitada e produto de mesmo nome na mesma categoria é pulado e
+    listado (`skippedDuplicates`). Conferência editável opcional
+    ("revisar antes de subir", desligada por padrão). Publica em
+    `POST /api/owner/menu/import` (e `/api/owner/:id/menu/import`); preço
+    presente mas inválido (negativo/quebrado) recusa tudo sem criar
+    parcial.
+  - **Custo/limite da visão**: Workers AI no plano gratuito tem 10.000
+    neurons/dia na conta, sem cartão; estourou o limite do dia, o
+    endpoint responde 503 `vision_limit` e o painel usa a leitura simples
+    até virar o dia. A Meta exige aceitar a licença do modelo UMA vez por
+    conta antes do primeiro uso: isso **não** é feito automaticamente no
+    código. Se cair em `vision_license_needed`, a Sabrina (dona da conta
+    Cloudflare) aceita uma vez — pelo painel da Cloudflare (Workers AI →
+    modelo `@cf/meta/llama-3.2-11b-vision-instruct`) ou pela chamada de
+    aceite da API da Cloudflare — e a leitura avançada passa a funcionar
+    nas próximas fotos. Enquanto isso, nada quebra: vale o fallback OCR.
 - **Financeiro**: informações em cima e, embaixo, o chat "Pergunte ao
   financeiro" num cartão bem delimitado (borda na cor de destaque, fundo
   próprio, histórico e campo dentro do cartão).
@@ -138,6 +174,9 @@ responde 404 para `/painel` e `/admin`).
   da Meta (wa.me manual sem credenciais).
 - `src/finance-ai.js` — IA financeira determinística (função pura, sem
   serviço externo) por trás do "Pergunte ao financeiro".
+- `src/menu-vision.js` — prompt e normalização da leitura avançada de
+  cardápio por foto (Workers AI visão; função pura, testável em Node),
+  com a regra de tamanhos documentada no topo do arquivo.
 - `src/seed.js` + `src/schema.js` — bootstrap: cria tabelas, aplica o
   upgrade de colunas em banco antigo, popula as lojas de exemplo e
   garante a demonstração (senha + dados `[demo]`) na primeira abertura.
@@ -188,6 +227,9 @@ Fontes oficiais conferidas em 09/12/2026 (links no roteiro de publicação):
   limitada a 1,5 MB (o painel reduz para 1200 px antes).
 - **Workers Assets:** 20.000 arquivos por versão, 25 MiB por arquivo.
 - **Workers Builds:** 3.000 minutos de build/mês, 1 build por vez.
+- **Workers AI (visão do cardápio):** 10.000 neurons/dia no plano
+  gratuito, sem cartão. Limite estourado ou licença da Meta ainda não
+  aceita na conta → 503 honesto e o painel usa a leitura simples (OCR).
 - **Cartão:** nenhum passo (conta, Workers, D1, Builds, workers.dev)
   exige cartão no plano gratuito.
 
@@ -206,7 +248,7 @@ Troque a senha ou suspenda a loja antes de uso real.
 ## Testes
 
 `npm test` sobe o Worker localmente (`wrangler dev --local`, D1 local),
-um Asaas falso e uma Meta falsa, e roda 95 verificações: taxa de
+um Asaas falso e uma Meta falsa, e roda 127 verificações: taxa de
 serviço de R$ 0,99 (entrega, retirada, WhatsApp e manual com/sem taxa),
 preço recalculado mesmo com adulteração, portal na raiz, login de
 demonstração, financeiro mensal e lançamentos com isolamento, IA
@@ -214,13 +256,17 @@ financeira conferindo os números do seed `[demo]`, compra na lista
 gerando despesa e estoque sem duplicar, tempos do salão, Pix com QR e
 webhook, botões de status do WhatsApp, lockout, cadastro de loja
 (senha mínima de 8), super-admin (suspender/reativar/redefinir senha),
-avaliação por código, upload de foto, foto estática servida, separação
+avaliação por código, upload de foto, foto estática servida, leitura
+avançada por foto (normalização da visão, anti-bugado com
+`skippedSuspect`, `import-photo` sem login e 503 honesto sem AI local),
+separação
 das superfícies e o bootstrap completo a partir de um banco zerado
 (incluindo demonstração e financeiro `[demo]` sem migrations).
 
 O que os testes locais **não** provam: o limite real de CPU de 10 ms
 em produção (o ambiente local não o aplica), o comportamento visual
-no celular e as integrações reais com Asaas/Meta (exigem as contas).
+no celular, a leitura real do modelo de visão (exige a conta Cloudflare
+com a licença da Meta aceita) e as integrações reais com Asaas/Meta.
 
 ## Desenvolvimento local
 

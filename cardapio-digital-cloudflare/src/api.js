@@ -17,6 +17,7 @@ import * as auth from './auth.js';
 import * as payments from './payments.js';
 import * as whatsapp from './whatsapp.js';
 import { parseFinanceQuestion, answerFinanceQuestion, neededMonths, shiftMonth } from './finance-ai.js';
+import { VISION_MODEL, MENU_VISION_PROMPT, parseVisionMenu } from './menu-vision.js';
 
 /* Taxa de serviço fixa de R$ 0,99 em toda finalização de pedido pelo
    cardápio (entrega e retirada), recalculada no servidor. Pedido manual
@@ -565,38 +566,106 @@ async function updateStoreSettings(db, store, body) {
      mesmo nome na mesma categoria (já no banco ou repetido no próprio
      envio) é pulado e listado em skippedDuplicates. Para atualizar preço
      de item existente, o dono edita na aba Produtos.
+   - PROTEÇÃO ANTI-BUGADO (leitura de foto errada, ex.: OCR de pizzaria em
+     duas colunas gerando "Presunto R$ 500,00"): preço acima de R$ 300,00
+     (30000 centavos) e nome com lixo evidente (R$/RS + dígitos, preço
+     embutido tipo 22.80, excesso de símbolos) NÃO sobem automático —
+     ficam fora e voltam listados em skippedSuspect com o motivo, para o
+     dono confirmar/cadastrar na aba Produtos. Descrição com R$/outro
+     preço é limpa cortando a partir do preço; se sobrar lixo, vai vazia.
+     Vale para produto e adicional, venha da visão, do OCR ou do texto.
    As gravações vão em batches D1 (categorias, produtos, adicionais). */
 function importNameKey(name) {
   return String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/* Teto do preço que sobe sozinho na importação. Acima disso é quase
+   sempre leitura errada (coluna misturada, dígito a mais): não sobe,
+   vai para skippedSuspect. O dono cadastra na aba Produtos se for real. */
+const SUSPECT_PRICE_CENTS = 30000;
+
+/* Nome com lixo evidente de leitura? Devolve o motivo ou null.
+   Não barra nome legítimo com número ("Pizza 35cm", "Coca 1,5L",
+   "Combo 2"): só preço embutido (22.80 / 22,80), R$/RS com dígito,
+   excesso de símbolos ou nome quase sem letras. */
+function suspectNameReason(name) {
+  const s = String(name || '');
+  if (/R\s*\$\s*\d/i.test(s) || /\bRS\s*\d/i.test(s)) return 'nome com preço na leitura (lixo) — confirmar';
+  if (/\b\d{1,4}[.,]\d{2}\b/.test(s)) return 'nome com preço embutido na leitura (lixo) — confirmar';
+  const letters = (s.match(/\p{L}/gu) || []).length;
+  if (letters < 2) return 'nome ilegível na leitura (lixo) — confirmar';
+  const symbols = s.replace(/[\p{L}\p{N}\s\-'&()./]/gu, '').length;
+  if (symbols >= 3 || (symbols >= 2 && symbols / Math.max(1, s.length) > 0.25)) {
+    return 'nome com símbolos demais na leitura (lixo) — confirmar';
+  }
+  return null;
+}
+
+/* Descrição limpa: corta a partir do primeiro R$/preço que vazou da
+   coluna vizinha e tira o lixo do final. Se o que sobrar ainda for lixo
+   (símbolos demais, quase sem letras), descrição vazia — nunca sobe
+   descrição com preço dentro. */
+function cleanImportDescription(value) {
+  let s = str(value, 300);
+  const cut = /(R\s*\$|\bRS\s*\d|\b\d{1,4}[.,]\d{2}\b)/i.exec(s);
+  if (cut) s = s.slice(0, cut.index);
+  s = s.replace(/\s+/g, ' ').replace(/^[\s\-–—:;,.|/\\]+/, '').replace(/[\s\-–—:;,.|/\\]+$/, '').trim();
+  if (!s) return '';
+  const letters = (s.match(/\p{L}/gu) || []).length;
+  const symbols = s.replace(/[\p{L}\p{N}\s\-'&().,/]/gu, '').length;
+  if (letters < 3 || symbols >= 3 || (symbols >= 2 && symbols / s.length > 0.25)) return '';
+  return s;
 }
 function validateMenuImport(body) {
   const bad = (msg) => ({ error: fail(400, msg, 'menu_import_invalid') });
   const categoriesIn = body ? body.categories : null;
   if (!Array.isArray(categoriesIn) || !categoriesIn.length) return bad('Envie pelo menos uma categoria para importar.');
   if (categoriesIn.length > 50) return bad('Importação grande demais: no máximo 50 categorias por vez.');
-  const priceOk = (v) => Number.isInteger(v) && v >= 0 && v <= 10000000;
+  const priceOk = (v) => Number.isInteger(v) && v >= 0;
   const priceMissing = (v) => v === null || v === undefined;
+  const suspectPrice = (v) => Number.isInteger(v) && v > SUSPECT_PRICE_CENTS;
+  const suspectPriceReason = 'preço suspeito acima de R$ 300,00 — confirmar';
   let totalProducts = 0;
   let seenProducts = 0;
   const categories = [];
   const skippedNoPrice = [];
+  const skippedSuspect = [];
   for (const catIn of categoriesIn) {
     const catName = str(catIn && catIn.name, 60);
     if (!catName) return bad('Toda categoria precisa de nome.');
     const productsIn = Array.isArray(catIn.products) ? catIn.products : null;
     if (!productsIn) return bad(`A categoria "${catName}" precisa da lista de produtos.`);
     if (productsIn.length > 200) return bad(`A categoria "${catName}" tem produtos demais (máx. 200).`);
+    const catSuspect = suspectNameReason(catName);
     const products = [];
     for (const prodIn of productsIn) {
       const name = str(prodIn && prodIn.name, 80);
       if (!name) return bad(`Produto sem nome na categoria "${catName}". Confira antes de publicar.`);
       seenProducts++;
+      const nameSuspect = catSuspect
+        ? 'categoria com lixo na leitura — confirmar'
+        : suspectNameReason(name);
+      if (nameSuspect) {
+        skippedSuspect.push({
+          category: catName, name, kind: 'produto',
+          priceCents: Number.isInteger(prodIn.priceCents) ? prodIn.priceCents : null,
+          reason: nameSuspect,
+        });
+        continue;
+      }
       if (priceMissing(prodIn.priceCents)) {
         skippedNoPrice.push({ category: catName, name, kind: 'produto' });
         continue;
       }
       if (!priceOk(prodIn.priceCents)) return bad(`Preço inválido para "${name}". Confira o valor antes de publicar.`);
+      if (suspectPrice(prodIn.priceCents)) {
+        skippedSuspect.push({
+          category: catName, name, kind: 'produto',
+          priceCents: prodIn.priceCents, reason: suspectPriceReason,
+        });
+        continue;
+      }
       const addonsIn = prodIn.addons === undefined ? [] : prodIn.addons;
       if (!Array.isArray(addonsIn) || addonsIn.length > 30) return bad(`Adicionais inválidos em "${name}" (máx. 30).`);
       const addons = [];
@@ -604,11 +673,27 @@ function validateMenuImport(body) {
       for (const addonIn of addonsIn) {
         const addonName = str(addonIn && addonIn.name, 60);
         if (!addonName) return bad(`Adicional sem nome em "${name}".`);
+        const addonNameSuspect = suspectNameReason(addonName);
+        if (addonNameSuspect) {
+          skippedSuspect.push({
+            category: catName, name: addonName, kind: 'adicional', product: name,
+            priceCents: Number.isInteger(addonIn.priceCents) ? addonIn.priceCents : null,
+            reason: addonNameSuspect,
+          });
+          continue;
+        }
         if (priceMissing(addonIn.priceCents)) {
           skippedNoPrice.push({ category: catName, name: addonName, kind: 'adicional', product: name });
           continue;
         }
         if (!priceOk(addonIn.priceCents)) return bad(`Preço inválido do adicional "${addonName}" em "${name}".`);
+        if (suspectPrice(addonIn.priceCents)) {
+          skippedSuspect.push({
+            category: catName, name: addonName, kind: 'adicional', product: name,
+            priceCents: addonIn.priceCents, reason: suspectPriceReason,
+          });
+          continue;
+        }
         const maxQty = addonIn.maxQty === undefined ? 1 : addonIn.maxQty;
         if (!Number.isInteger(maxQty) || maxQty < 1 || maxQty > 20) return bad(`Quantidade máxima inválida do adicional "${addonName}".`);
         const addonKey = importNameKey(addonName);
@@ -616,17 +701,17 @@ function validateMenuImport(body) {
         seenAddons.add(addonKey);
         addons.push({ name: addonName, priceCents: addonIn.priceCents, maxQty });
       }
-      products.push({ name, priceCents: prodIn.priceCents, description: str(prodIn.description, 300), addons });
+      products.push({ name, priceCents: prodIn.priceCents, description: cleanImportDescription(prodIn.description), addons });
       totalProducts++;
     }
     if (products.length) categories.push({ name: catName, products });
   }
   if (totalProducts > 500) return bad('Importação grande demais: no máximo 500 produtos por vez.');
   if (!seenProducts) return bad('Nenhum produto para importar. Confira o cardápio lido antes de publicar.');
-  return { categories, skippedNoPrice };
+  return { categories, skippedNoPrice, skippedSuspect };
 }
 
-async function importMenu(db, store, categories, skippedNoPrice = []) {
+async function importMenu(db, store, categories, skippedNoPrice = [], skippedSuspect = []) {
   /* Estado atual da loja para deduplicar: categoria pelo nome normalizado
      e produtos já existentes dentro de cada categoria. */
   const existingRows = await all(db, `
@@ -690,8 +775,82 @@ async function importMenu(db, store, categories, skippedNoPrice = []) {
   await auth.audit(db, store.id, 'menu_imported',
     `${counts.categories} categorias, ${counts.products} produtos, ${counts.addons} adicionais`
     + (skippedNoPrice.length ? `, ${skippedNoPrice.length} sem preço fora` : '')
+    + (skippedSuspect.length
+      ? `, ${skippedSuspect.length} suspeitos fora (${skippedSuspect.map((i) => i.name).join('; ').slice(0, 400)})`
+      : '')
     + (skippedDuplicates.length ? `, ${skippedDuplicates.length} duplicados pulados` : ''));
-  return { ...counts, reusedCategories, skippedNoPrice, skippedDuplicates };
+  return { ...counts, reusedCategories, skippedNoPrice, skippedSuspect, skippedDuplicates };
+}
+
+/* --- leitura avançada da foto (Workers AI visão) ---
+   POST /api/owner/menu/import-photo (e /api/owner/:id/menu/import-photo),
+   mesma autenticação de dono do menu/import. Recebe { imageDataUrl } e
+   devolve só a leitura estruturada { categories, model, source:'vision' }
+   — NÃO importa direto: o painel importa pelo fluxo existente, respeitando
+   a revisão opcional e as proteções anti-bugado do servidor.
+   Sem binding AI, com limite diário estourado ou sem a licença da Meta
+   aceita na conta, responde 503 com código honesto e o painel cai para a
+   leitura simples (OCR no navegador). A licença NUNCA é aceita
+   automaticamente aqui: é uma ação única da dona da plataforma. */
+const MAX_VISION_IMAGE_CHARS = 3_000_000; // ~3 MB de base64 (foto já reduzida no painel)
+
+function visionErrorResponse(err) {
+  const detail = String((err && (err.message || err.code)) || err || '').toLowerCase();
+  if (/5016|agreement|license|licence|agree|meta.*terms|terms.*meta/.test(detail)) {
+    return fail(503,
+      'A leitura avançada ainda precisa do aceite único da licença do modelo na conta Cloudflare. Usando a leitura simples por enquanto.',
+      'vision_license_needed');
+  }
+  if (/429|rate.?limit|quota|neuron|usage limit|daily limit|too many requests|capacity/.test(detail)) {
+    return fail(503,
+      'A leitura avançada atingiu o limite gratuito de hoje. Usando a leitura simples por enquanto.',
+      'vision_limit');
+  }
+  return fail(503,
+    'A leitura avançada está indisponível agora. Usando a leitura simples por enquanto.',
+    'vision_unavailable');
+}
+
+async function readMenuPhotoWithVision(env, db, store, body) {
+  const imageDataUrl = body && typeof body.imageDataUrl === 'string' ? body.imageDataUrl : '';
+  if (imageDataUrl.length > MAX_VISION_IMAGE_CHARS) {
+    return fail(413, 'A foto está grande demais para a leitura avançada (máx. ~3 MB). O painel reduz a foto antes de enviar.', 'vision_image_too_large');
+  }
+  if (!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=\s]+$/.test(imageDataUrl)) {
+    return fail(400, 'Envie a foto do cardápio em JPG, PNG ou WebP.', 'vision_image_invalid');
+  }
+  if (!env.AI || typeof env.AI.run !== 'function') {
+    return fail(503,
+      'A leitura avançada não está configurada neste servidor. Usando a leitura simples por enquanto.',
+      'vision_unavailable');
+  }
+  let response;
+  try {
+    /* Formato oficial do modelo na Cloudflare: messages + image como
+       data URL completa (data:image/...;base64,...). */
+    response = await env.AI.run(VISION_MODEL, {
+      messages: [{ role: 'user', content: MENU_VISION_PROMPT }],
+      image: imageDataUrl.replace(/\s/g, ''),
+      max_tokens: 4096,
+    });
+  } catch (err) {
+    return visionErrorResponse(err);
+  }
+  const text = typeof response === 'string'
+    ? response
+    : (response && (response.response
+      ?? (response.result && (response.result.response ?? response.result))
+      ?? response));
+  const { categories } = parseVisionMenu(text);
+  const totalProducts = categories.reduce((sum, cat) => sum + cat.products.length, 0);
+  if (!totalProducts) {
+    return fail(503,
+      'A leitura avançada não conseguiu estruturar itens dessa foto. Usando a leitura simples por enquanto.',
+      'vision_unavailable');
+  }
+  await auth.audit(db, store.id, 'menu_import_photo_vision',
+    `${categories.length} categorias, ${totalProducts} produtos lidos (${VISION_MODEL})`);
+  return json(200, { ok: true, categories, model: VISION_MODEL, source: 'vision' });
 }
 
 /* --- super-admin --- */
@@ -790,7 +949,12 @@ export async function handleApi(env, request, url) {
     }
   }
 
-  const isUpload = method === 'POST' && seg[1] === 'owner' && seg[3] === 'uploads';
+  /* Upload de foto e leitura avançada da foto carregam imagem em base64:
+     corpo maior que o padrão de 1 MB (a foto em si é limitada na rota). */
+  const isUpload = method === 'POST' && seg[1] === 'owner' && (
+    seg[3] === 'uploads'
+    || (seg[2] === 'menu' && seg[3] === 'import-photo')
+    || (seg[3] === 'menu' && seg[4] === 'import-photo'));
   let body = {};
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
     try { body = await readJsonBody(request, isUpload ? 4_000_000 : 1_000_000); }
@@ -1173,14 +1337,18 @@ export async function handleApi(env, request, url) {
     if (method === 'POST' && rest.length === 2 && rest[0] === 'menu' && rest[1] === 'import') {
       const validated = validateMenuImport(body);
       if (validated.error) return validated.error;
-      const result = await importMenu(db, store, validated.categories, validated.skippedNoPrice);
+      const result = await importMenu(db, store, validated.categories, validated.skippedNoPrice, validated.skippedSuspect);
       const created = { categories: result.categories, products: result.products, addons: result.addons };
       return json(201, {
         ok: true, created, ...created,
         reusedCategories: result.reusedCategories,
         skippedNoPrice: result.skippedNoPrice,
+        skippedSuspect: result.skippedSuspect,
         skippedDuplicates: result.skippedDuplicates,
       });
+    }
+    if (method === 'POST' && rest.length === 2 && rest[0] === 'menu' && rest[1] === 'import-photo') {
+      return readMenuPhotoWithVision(env, db, store, body);
     }
     if (method === 'GET' && rest.length === 1 && rest[0] === 'reviews') {
       const rows = await all(db, 'SELECT * FROM reviews WHERE establishment_id = ? ORDER BY id DESC LIMIT 50', store.id);

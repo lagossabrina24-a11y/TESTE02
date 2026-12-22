@@ -24,6 +24,15 @@ database_name = "cardapio-digital"
 database_id = "afd252c4-b08b-42de-b883-1e1bf9bdd682"
 migrations_dir = "migrations"
 
+# Workers AI (leitura avançada de cardápio por foto no painel do dono,
+# modelo @cf/meta/llama-3.2-11b-vision-instruct). Plano gratuito:
+# 10.000 neurons/dia, sem cartão; estourou o limite, o painel cai para a
+# leitura simples (OCR no navegador). A Meta exige aceitar a licença do
+# modelo UMA vez por conta antes do primeiro uso — ação manual da dona da
+# plataforma, nunca automática no código (ver README, "Importar por foto").
+[ai]
+binding = "AI"
+
 # Variáveis NÃO secretas. Segredos (SETUP_TOKEN, PLATFORM_ADMIN_TOKEN,
 # ASAAS_API_KEY etc.) vão em "Settings > Variables and Secrets" do painel
 # da Cloudflare ou via `wrangler secret put` — nunca neste arquivo.

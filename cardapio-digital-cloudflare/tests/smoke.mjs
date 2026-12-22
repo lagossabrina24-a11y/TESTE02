@@ -22,6 +22,7 @@ const VALID_CPF = '52998224725'; // CPF de teste com dígitos verificadores vál
 const TINY_JPEG = '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwcJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AvwH/2Q==';
 
 import { parseFinanceQuestion } from '../src/finance-ai.js';
+import { parseVisionMenu, MENU_VISION_PROMPT, VISION_MODEL } from '../src/menu-vision.js';
 
 let passed = 0;
 let failed = 0;
@@ -125,6 +126,57 @@ try {
     && parsedNamed.intent === 'resumo_mes' && parsedNamed.month === '2026-10'
     && parsedMaior.intent === 'maior_gasto' && parsedMaior.month === '2026-12',
     JSON.stringify({ parsedCompare, parsedNamed, parsedMaior }));
+
+  /* leitura avançada (visão): normalização da resposta do modelo, com
+     cercas de markdown e a regra de tamanhos já convertida pelo prompt
+     (menor tamanho + adicionais com a diferença) */
+  const visionParsed = parseVisionMenu([
+    '```json',
+    JSON.stringify({
+      categories: [
+        {
+          name: 'Tradicionais',
+          products: [
+            {
+              name: 'Mussarela', description: 'molho, mussarela e orégano', priceCents: 3500,
+              addons: [
+                { name: 'Tamanho Média', priceCents: 1000, maxQty: 1 },
+                { name: 'Tamanho Grande', priceCents: 2000, maxQty: 1 },
+                { name: 'Borda recheada', priceCents: 'R$ 8,00' },
+              ],
+            },
+            { name: 'Calabresa', description: 'calabresa e cebola', priceCents: null, addons: [] },
+            { name: '  ', priceCents: 1000 },
+          ],
+        },
+        { name: 'Bebidas', products: [{ name: 'Refrigerante lata', priceCents: 600 }] },
+        { name: 'Tradicionais', products: [{ name: 'Portuguesa', priceCents: 4200.4 }] },
+      ],
+    }),
+    '```',
+  ].join('\n'));
+  const visionMussarela = visionParsed.categories[0]?.products.find((prod) => prod.name === 'Mussarela');
+  const visionCalabresa = visionParsed.categories[0]?.products.find((prod) => prod.name === 'Calabresa');
+  check('visão: parseVisionMenu normaliza JSON de pizzaria (tamanhos, sem preço, mescla categoria)',
+    VISION_MODEL === '@cf/meta/llama-3.2-11b-vision-instruct'
+    && visionParsed.categories.map((cat) => cat.name).join(',') === 'Tradicionais,Bebidas'
+    && visionMussarela.priceCents === 3500
+    && visionMussarela.addons.length === 3
+    && visionMussarela.addons[0].name === 'Tamanho Média' && visionMussarela.addons[0].priceCents === 1000
+    && visionMussarela.addons[1].priceCents === 2000 && visionMussarela.addons[1].maxQty === 1
+    && visionMussarela.addons[2].priceCents === 800 && visionMussarela.addons[2].maxQty === 1
+    && visionCalabresa.priceCents === null
+    && visionParsed.categories[0].products.some((prod) => prod.name === 'Portuguesa' && prod.priceCents === 4200)
+    && visionParsed.categories[0].products.length === 3,
+    JSON.stringify(visionParsed));
+  check('visão: resposta sem JSON vira vazio e prompt manda só JSON com regra de tamanhos/adicionais',
+    parseVisionMenu('não consegui ler').categories.length === 0
+    && parseVisionMenu('').categories.length === 0
+    && MENU_VISION_PROMPT.includes('Responda SÓ com JSON')
+    && MENU_VISION_PROMPT.includes('Tamanho Média')
+    && MENU_VISION_PROMPT.includes('COLUNAS')
+    && MENU_VISION_PROMPT.includes('priceCents = null'),
+    MENU_VISION_PROMPT.slice(0, 80));
 
   await startWorker();
 
@@ -754,6 +806,74 @@ try {
     r.status === 201 && r.data.created.products === 0 && r.data.created.categories === 0
     && (r.data.skippedNoPrice || []).some((i) => i.name === 'Mistério'),
     JSON.stringify(r.data));
+
+  /* proteção anti-bugado: leitura de pizzaria em duas colunas não sobe
+     preço absurdo nem nome com lixo; descrição com R$ é limpa */
+  r = await req('POST', '/api/owner/menu/import', {
+    cookie: ownerCookie,
+    body: {
+      categories: [{
+        name: 'Pizzas Suspeitas',
+        products: [
+          { name: 'Presunto', priceCents: 50000, addons: [] },
+          { name: 'Calabresa R$ 45,00 |||', priceCents: 4500, addons: [] },
+          { name: 'Frango Catupiry 22.80', priceCents: 2280, addons: [] },
+          {
+            name: 'Mussarela Boa', priceCents: 4000,
+            description: 'molho e queijo R$ 99,00 coluna vizinha ###',
+            addons: [
+              { name: 'Bacon Ouro', priceCents: 50000, maxQty: 1 },
+              { name: 'Ovo 22.80', priceCents: 300, maxQty: 1 },
+              { name: 'Queijo extra', priceCents: 500, maxQty: 2 },
+            ],
+          },
+          { name: 'Portuguesa Boa', priceCents: 4200, description: 'R$ 10,00 lixo', addons: [] },
+        ],
+      }],
+    },
+  });
+  const suspectList = r.data.skippedSuspect || [];
+  const suspectNames = suspectList.map((item) => item.name).sort().join(',');
+  const suspectCounts = r.status === 201 && r.data.created.products === 2 && r.data.created.addons === 1;
+  r = await req('GET', '/api/stores/teste-01/menu');
+  const suspectMenu = r.data.categories.flatMap((cat) => cat.products);
+  const mussarelaBoa = suspectMenu.find((prod) => prod.name === 'Mussarela Boa');
+  const portuguesaBoa = suspectMenu.find((prod) => prod.name === 'Portuguesa Boa');
+  check('anti-bugado: Presunto R$ 500 e nome com lixo não sobem, skippedSuspect lista com motivo',
+    suspectCounts
+    && suspectNames === 'Bacon Ouro,Calabresa R$ 45,00 |||,Frango Catupiry 22.80,Ovo 22.80,Presunto'
+    && suspectList.find((item) => item.name === 'Presunto')?.priceCents === 50000
+    && suspectList.every((item) => item.reason && item.category === 'Pizzas Suspeitas')
+    && !suspectMenu.some((prod) => prod.name === 'Presunto' || prod.priceCents > 30000)
+    && mussarelaBoa.description === 'molho e queijo'
+    && mussarelaBoa.addons.length === 1 && mussarelaBoa.addons[0].name === 'Queijo extra'
+    && portuguesaBoa.description === '',
+    `counts=${suspectCounts} suspect=${JSON.stringify(suspectList)} mussarela=${JSON.stringify(mussarelaBoa)}`);
+
+  /* leitura avançada da foto: exige dono; local sem AI responde 503 honesto
+     (o painel cai para a leitura simples) e imagem inválida é 400 */
+  const visionNoLogin = await req('POST', '/api/owner/menu/import-photo', {
+    body: { imageDataUrl: `data:image/jpeg;base64,${TINY_JPEG}` },
+  });
+  const visionNoLoginId = await req('POST', `/api/owner/${testeId}/menu/import-photo`, {
+    body: { imageDataUrl: `data:image/jpeg;base64,${TINY_JPEG}` },
+  });
+  check('import-photo sem login do dono é recusado (alias e com id)',
+    visionNoLogin.status === 401 && visionNoLoginId.status === 401,
+    `alias=${visionNoLogin.status} id=${visionNoLoginId.status}`);
+  r = await req('POST', '/api/owner/menu/import-photo', {
+    cookie: ownerCookie,
+    body: { imageDataUrl: 'não é uma foto' },
+  });
+  check('import-photo com imagem inválida é recusado', r.status === 400 && r.data.code === 'vision_image_invalid',
+    JSON.stringify(r.data));
+  r = await req('POST', '/api/owner/menu/import-photo', {
+    cookie: ownerCookie,
+    body: { imageDataUrl: `data:image/jpeg;base64,${TINY_JPEG}` },
+  });
+  check('import-photo local sem AI utilizável responde 503 honesto (fallback OCR no painel)',
+    r.status === 503 && ['vision_unavailable', 'vision_license_needed', 'vision_limit'].includes(r.data.code),
+    `status=${r.status} ${JSON.stringify(r.data)}`);
 
   /* super-admin */
   r = await req('GET', '/api/admin/stores');

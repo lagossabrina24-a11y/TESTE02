@@ -34,6 +34,7 @@ async function api(path, opts = {}) {
     headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
     credentials: 'same-origin',
     body: opts.body ? JSON.stringify(opts.body) : undefined,
+    signal: opts.signal,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -1710,13 +1711,20 @@ async function drawQrCode(menuUrl, store) {
 }
 
 /* ---------- importar cardápio por foto ou texto (automático) ---------- */
-/* OCR no navegador (Tesseract.js via CDN, idioma português), sem chave de
-   IA externa e sem custo. Anexou a foto (ou colou o texto) → lê → organiza
-   → sobe sozinho, com progresso por etapas e contagem regressiva do tempo
-   estimado. Item sem preço legível NÃO sobe com preço inventado: o servidor
-   deixa fora e devolve a lista para o resumo final. Reimportar não duplica
-   (servidor reaproveita a categoria e pula produto já existente). A
-   conferência editável continua disponível, desligada por padrão.
+/* Leitura avançada primeiro: a foto (reduzida) vai para
+   POST /api/owner/:id/menu/import-photo (Workers AI visão no servidor),
+   que respeita colunas/seções — o OCR simples misturava as duas colunas
+   de cardápio de pizzaria e gerava lixo/preço absurdo. Se a leitura
+   avançada estiver indisponível (503: sem binding, limite diário ou
+   licença pendente), a tela avisa e cai para a leitura simples: OCR no
+   navegador (Tesseract.js via CDN, idioma português). Anexou a foto (ou
+   colou o texto) → lê → organiza → sobe sozinho, com progresso por etapas
+   e contagem regressiva do tempo estimado. Item sem preço legível NÃO
+   sobe com preço inventado e item suspeito (preço acima de R$ 300, nome
+   com lixo) também fica fora: o servidor devolve as listas para o resumo
+   final. Reimportar não duplica (servidor reaproveita a categoria e pula
+   produto já existente). A conferência editável continua disponível,
+   desligada por padrão.
    Anti-travamento (bug real no celular): a CSP do painel libera
    'wasm-unsafe-eval' para o Chrome compilar o Wasm do Tesseract, a foto é
    reduzida para no máximo 1600px antes da leitura e cada foto tem um
@@ -1729,16 +1737,18 @@ async function renderImport() {
   box.innerHTML = `
     <div class="card">
       <h2>Importar cardápio por foto</h2>
-      <p><small class="dim">Anexe a foto do cardápio impresso e pronto: o sistema lê aqui no navegador
-      (sem custo e sem enviar a foto para fora), organiza categorias e preços e sobe para o seu cardápio
-      automaticamente. Foto nítida e reta lê melhor. Item sem preço legível não sobe com preço inventado —
-      ele aparece no resumo final para você completar.</small></p>
+      <p><small class="dim">Anexe a foto do cardápio impresso e pronto: a leitura avançada lê a foto
+      respeitando colunas e seções, organiza categorias e preços e sobe para o seu cardápio
+      automaticamente. Se ela estiver indisponível, o sistema avisa e usa a leitura simples aqui no
+      navegador. Foto nítida e reta lê melhor. Item sem preço legível não sobe com preço inventado, e
+      item com preço suspeito também fica fora — os dois aparecem no resumo final para você conferir.</small></p>
       <div class="field"><label>Foto(s) do cardápio</label>
         <input id="importFiles" type="file" accept="image/*" multiple></div>
       <label class="field" style="display:block">
         <input type="checkbox" id="importReviewToggle" style="width:auto">
         Revisar antes de subir <small class="dim">(opcional — desligado, sobe automático)</small>
       </label>
+      <div id="importVisionNotice"></div>
       <div id="importStatus"></div>
       <div class="field" style="margin-top:16px"><label>Ou cole o texto do cardápio</label>
         <textarea id="importText" rows="8" placeholder="LANCHES&#10;X-Burger R$ 24,90&#10;+ Ovo frito +R$ 3,00 (até 3)"></textarea></div>
@@ -1762,6 +1772,7 @@ async function renderImport() {
   const OCR_LANG_PATH = 'https://tessdata.projectnaptha.com/4.0.0';
   const OCR_TIMEOUT_MS = 90_000; // por foto, incluindo preparo e download
   const OCR_MAX_SIDE_PX = 1600;
+  const VISION_TIMEOUT_MS = 90_000; // por foto, na leitura avançada
 
   /* Pré-carrega a biblioteca ao abrir a aba, sem bloquear a tela: quando a
      foto for anexada, sobra baixar só o núcleo e o idioma. Se falhar aqui,
@@ -1832,6 +1843,7 @@ async function renderImport() {
     status.innerHTML = '';
     const created = result.created || result;
     const noPrice = result.skippedNoPrice || [];
+    const suspect = result.skippedSuspect || [];
     const duplicates = result.skippedDuplicates || [];
     const slug = state.store.slug;
     document.getElementById('importReview').innerHTML = `
@@ -1846,6 +1858,13 @@ async function renderImport() {
             </ul>
             Para completar: cadastre o item com o preço na aba <strong>Produtos</strong>, ou importe a foto de novo
             com o preço legível (o que já subiu não duplica).</div>` : ''}
+        ${suspect.length ? `
+          <div class="notice-box"><strong>Não subiu: preço suspeito/confirmar</strong>
+            (a leitura pode ter misturado colunas — nada absurdo foi publicado):
+            <ul style="margin:8px 0 0;padding-left:18px">
+              ${suspect.map((item) => `<li>${esc(item.name)}${item.kind === 'adicional' ? ` (adicional de ${esc(item.product || '')})` : ''} — categoria ${esc(item.category)}${item.priceCents != null ? ` · lido como ${money(item.priceCents)}` : ''} · ${esc(item.reason || 'confirmar')}</li>`).join('')}
+            </ul>
+            Se o item for real, cadastre com o preço certo na aba <strong>Produtos</strong>.</div>` : ''}
         ${duplicates.length ? `
           <div class="notice-box"><strong>Já existia e não foi duplicado:</strong>
             ${duplicates.map((item) => esc(item.name)).join(', ')}.
@@ -1871,6 +1890,13 @@ async function renderImport() {
   async function processText(text, progress) {
     if (progress) progress.setStep(1);
     draft = window.MenuParser.parseMenuText(text);
+    await processDraft(progress);
+  }
+
+  /* Sobe o draft já lido (visão, OCR ou texto), respeitando a revisão
+     opcional. É o mesmo fluxo de importação para todas as leituras. */
+  async function processDraft(progress) {
+    if (progress) progress.setStep(1);
     const total = draft.categories.reduce((sum, cat) => sum + cat.products.length, 0);
     if (!total) {
       if (progress) progress.stop();
@@ -1990,26 +2016,121 @@ async function renderImport() {
     }
   }
 
+  /* Aviso visível (fica na tela durante o progresso e no resumo) quando a
+     leitura avançada falha e a foto cai para a leitura simples. */
+  function showVisionFallbackNotice() {
+    const notice = document.getElementById('importVisionNotice');
+    if (notice) {
+      notice.innerHTML = '<div class="notice-box">Aviso: leitura avançada indisponível, usando leitura simples — confira os itens no resumo final.</div>';
+    }
+  }
+
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Não foi possível preparar a foto.'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  /* Leitura avançada de uma foto: reduz (1600px, igual ao OCR), converte
+     para data URL e manda para o servidor (Workers AI visão) com limite
+     de 90s. Devolve as categorias lidas; qualquer erro (503 de limite/
+     licença/indisponível, timeout, rede) sobe para o chamador cair no OCR. */
+  async function visionPhoto(file, progress, prefix) {
+    progress.setStep(0, `${prefix}lendo a foto (leitura avançada)`);
+    const reduced = await resizePhotoForOcr(file);
+    let imageDataUrl = ['image/jpeg', 'image/png', 'image/webp'].includes(reduced.type)
+      ? await blobToDataUrl(reduced)
+      : await resizePhoto(file); // formato estranho (ex.: HEIC): reencoda em JPEG 1200px
+    if (imageDataUrl.length > 3_000_000) imageDataUrl = await resizePhoto(file);
+    if (imageDataUrl.length > 3_000_000) throw new Error('Foto grande demais para a leitura avançada.');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), VISION_TIMEOUT_MS);
+    try {
+      const result = await ownerApi('/menu/import-photo', {
+        method: 'POST',
+        body: { imageDataUrl },
+        signal: controller.signal,
+      });
+      const categories = Array.isArray(result.categories) ? result.categories : [];
+      if (!categories.some((cat) => (cat.products || []).length)) {
+        throw new Error('A leitura avançada não estruturou itens dessa foto.');
+      }
+      return categories;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /* Mescla as categorias de várias fotos (e de leituras diferentes):
+     categoria de mesmo nome vira uma só e produto repetido na mesma
+     categoria entra uma vez. */
+  function mergeImportCategories(groups) {
+    const keyOf = (name) => String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/\s+/g, ' ').trim();
+    const merged = [];
+    const byCategory = new Map();
+    for (const categories of groups) {
+      for (const cat of categories || []) {
+        const catName = String(cat.name || '').trim();
+        if (!catName) continue;
+        let entry = byCategory.get(keyOf(catName));
+        if (!entry) {
+          entry = { name: catName, products: [], seen: new Set() };
+          byCategory.set(keyOf(catName), entry);
+          merged.push(entry);
+        }
+        for (const prod of cat.products || []) {
+          const prodName = String(prod.name || '').trim();
+          if (!prodName || entry.seen.has(keyOf(prodName))) continue;
+          entry.seen.add(keyOf(prodName));
+          entry.products.push({
+            name: prodName,
+            description: prod.description || '',
+            priceCents: prod.priceCents === undefined ? null : prod.priceCents,
+            addons: Array.isArray(prod.addons) ? prod.addons : [],
+          });
+        }
+      }
+    }
+    return merged
+      .filter((cat) => cat.products.length)
+      .map((cat) => ({ name: cat.name, products: cat.products }));
+  }
+
   filesInput.addEventListener('change', async () => {
     const files = [...filesInput.files];
     if (!files.length || busy) return;
     setBusy(true);
     document.getElementById('importReview').innerHTML = '';
-    /* Estimativa realista: na primeira leitura o navegador ainda baixa o
-       leitor e o idioma português (pode levar dezenas de segundos numa
-       internet fraca); as fotos seguintes leem bem mais rápido. */
+    document.getElementById('importVisionNotice').innerHTML = '';
+    /* Estimativa realista: a leitura avançada leva alguns segundos por
+       foto; se cair para a leitura simples, a primeira ainda baixa o
+       leitor e o idioma português. */
     const estimate = 40 + files.length * 15;
-    const progress = showProgress(0, estimate, files.length > 1 ? `foto 1 de ${files.length} · ` : '');
+    const progress = showProgress(0, estimate, files.length > 1 ? `foto 1 de ${files.length} · ` : '', 'Lendo a foto (leitura avançada)');
     try {
-      const texts = [];
+      const groups = [];
+      const ocrTexts = [];
       for (let i = 0; i < files.length; i++) {
         const prefix = files.length > 1 ? `foto ${i + 1} de ${files.length} · ` : '';
-        texts.push(await ocrPhoto(files[i], progress, prefix));
+        try {
+          groups.push(await visionPhoto(files[i], progress, prefix));
+        } catch {
+          /* 503/erro/timeout na leitura avançada: avisa na tela e lê a
+             mesma foto com a leitura simples (OCR no navegador). */
+          showVisionFallbackNotice();
+          progress.setStep(0, `${prefix}lendo a foto (leitura simples)`);
+          const text = await ocrPhoto(files[i], progress, prefix);
+          ocrTexts.push(text);
+          groups.push(window.MenuParser.parseMenuText(text).categories);
+        }
       }
-      const text = texts.join('\n');
-      textInput.value = text;
-      if (!text.trim()) throw new Error('Não consegui ler texto dessa foto.');
-      await processText(text, progress);
+      if (ocrTexts.length) textInput.value = ocrTexts.join('\n');
+      draft = { categories: mergeImportCategories(groups) };
+      await processDraft(progress);
     } catch (err) {
       progress.stop();
       if (err && err.ocrTimeout) {
