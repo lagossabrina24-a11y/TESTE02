@@ -841,15 +841,29 @@ async function importMenu(db, store, categories, skippedNoPrice = [], skippedSus
    devolve só a leitura estruturada { categories, model, source:'vision' }
    — NÃO importa direto: o painel importa pelo fluxo existente, respeitando
    a revisão opcional e as proteções anti-bugado do servidor.
-   Sem binding AI, com limite diário estourado ou sem a licença da Meta
-   aceita na conta, responde 503 com código honesto e o painel cai para a
-   leitura simples (OCR no navegador). A licença NUNCA é aceita
-   automaticamente aqui: é uma ação única da dona da plataforma. */
+   Sem binding AI ou com limite diário estourado, responde 503 com código
+   honesto e o painel cai para a leitura simples (OCR no navegador).
+   Licença Meta: o modelo exige aceite único por conta (requisição inicial
+   com prompt "agree"). A dona da plataforma autorizou explicitamente esse
+   aceite em 2026-12-22 ("Sim, aceita a licença e liga a leitura
+   avançada"), então, se a leitura falhar por licença pendente, o sistema
+   envia o "agree" UMA vez e repete a leitura na mesma requisição.
+   Nenhuma outra licença/termo é aceita aqui, nada de cartão/plano pago. */
 const MAX_VISION_IMAGE_CHARS = 3_000_000; // ~3 MB de base64 (foto já reduzida no painel)
+
+/* Evita reenviar o "agree" a cada requisição no mesmo isolate; entre
+   isolates o reenvio é idempotente e barato (só acontece se a leitura
+   voltar a falhar por licença). */
+let visionLicenseAgreeSent = false;
+
+function isVisionLicenseError(err) {
+  const detail = String((err && (err.message || err.code)) || err || '').toLowerCase();
+  return /5016|agreement|license|licence|agree|meta.*terms|terms.*meta/.test(detail);
+}
 
 function visionErrorResponse(err) {
   const detail = String((err && (err.message || err.code)) || err || '').toLowerCase();
-  if (/5016|agreement|license|licence|agree|meta.*terms|terms.*meta/.test(detail)) {
+  if (isVisionLicenseError(err)) {
     return fail(503,
       'A leitura avançada ainda precisa do aceite único da licença do modelo na conta Cloudflare. Usando a leitura simples por enquanto.',
       'vision_license_needed');
@@ -877,17 +891,33 @@ async function readMenuPhotoWithVision(env, db, store, body) {
       'A leitura avançada não está configurada neste servidor. Usando a leitura simples por enquanto.',
       'vision_unavailable');
   }
+  /* Formato oficial do modelo na Cloudflare: messages + image como
+     data URL completa (data:image/...;base64,...). */
+  const runVision = () => env.AI.run(VISION_MODEL, {
+    messages: [{ role: 'user', content: MENU_VISION_PROMPT }],
+    image: imageDataUrl.replace(/\s/g, ''),
+    max_tokens: 4096,
+  });
   let response;
   try {
-    /* Formato oficial do modelo na Cloudflare: messages + image como
-       data URL completa (data:image/...;base64,...). */
-    response = await env.AI.run(VISION_MODEL, {
-      messages: [{ role: 'user', content: MENU_VISION_PROMPT }],
-      image: imageDataUrl.replace(/\s/g, ''),
-      max_tokens: 4096,
-    });
+    response = await runVision();
   } catch (err) {
-    return visionErrorResponse(err);
+    if (!isVisionLicenseError(err)) return visionErrorResponse(err);
+    /* Licença Meta pendente: aceite único autorizado pela dona da
+       plataforma em 2026-12-22. Envia o "agree" uma vez e repete a
+       leitura na mesma requisição; se ainda falhar, 503 honesto. */
+    try {
+      if (!visionLicenseAgreeSent) {
+        await env.AI.run(VISION_MODEL, { prompt: 'agree' });
+        visionLicenseAgreeSent = true;
+        console.log('vision: aceite da licença Meta enviado (autorizado pela dona da plataforma em 2026-12-22)');
+        await auth.audit(db, store.id, 'vision_license_accepted',
+          `Aceite único da licença Meta (${VISION_MODEL}) enviado com prompt "agree"; autorizado pela dona da plataforma em 2026-12-22.`);
+      }
+      response = await runVision();
+    } catch (retryErr) {
+      return visionErrorResponse(retryErr);
+    }
   }
   const text = typeof response === 'string'
     ? response

@@ -14,10 +14,11 @@
  *   limite do dia, a chamada falha e o endpoint responde 503
  *   `vision_limit` — o painel usa a leitura simples (OCR).
  * - A Meta exige aceitar a licença do modelo UMA vez por conta antes do
- *   primeiro uso. Isso NÃO é feito automaticamente aqui: se a chamada
- *   falhar por licença/agreement, o endpoint responde 503
- *   `vision_license_needed` para a dona da plataforma aceitar uma vez na
- *   conta Cloudflare (ver README).
+ *   primeiro uso (requisição inicial com prompt "agree"). A dona da
+ *   plataforma autorizou explicitamente esse aceite em 2026-12-22, então
+ *   o endpoint (src/api.js) envia o "agree" uma vez se a leitura falhar
+ *   por licença pendente e repete a leitura; se ainda falhar, responde
+ *   503 `vision_license_needed` e o painel usa a leitura simples.
  *
  * REGRA DE TAMANHOS (tabela "Tamanhos e Preços" por categoria):
  * quando a categoria tem preços por tamanho (ex.: Tradicionais — Pequena
