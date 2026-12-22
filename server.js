@@ -89,7 +89,7 @@ function serveFile(res, filePath, area) {
   fs.readFile(filePath, (err, data) => {
     if (err) { res.writeHead(404, securityHeaders(area)); res.end('Não encontrado'); return; }
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, { ...securityHeaders(area), 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600' });
+    res.writeHead(200, { ...securityHeaders(area), 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': ['.html','.js','.css'].includes(ext) ? 'no-cache' : 'public, max-age=3600' });
     res.end(data);
   });
 }

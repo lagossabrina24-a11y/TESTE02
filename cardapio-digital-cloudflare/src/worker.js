@@ -95,7 +95,7 @@ async function serveAsset(env, request, url, area) {
       const isHtml = (res.headers.get('content-type') || '').includes('text/html');
       return withHeaders(res, {
         ...securityHeaders(area),
-        'Cache-Control': isHtml ? 'no-cache' : 'public, max-age=3600',
+        'Cache-Control': 'no-cache',
       });
     }
   }
