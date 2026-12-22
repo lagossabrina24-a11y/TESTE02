@@ -1879,11 +1879,11 @@ async function renderImport() {
     document.getElementById('importReview').scrollIntoView({ behavior: 'smooth' });
   }
 
-  async function uploadDraft(progress, autoPublish = false) {
+  async function uploadDraft(progress, autoPublish = false, manualReview = false) {
     if (progress) progress.setStep(2);
     const result = await ownerApi('/menu/import', {
       method: 'POST',
-      body: { ...draftPayload(), autoPublish: !!autoPublish },
+      body: { ...draftPayload(), autoPublish: !!autoPublish, manualReview: !!manualReview },
     });
     if (progress) progress.setStep(3);
     draft = null;
@@ -2087,7 +2087,9 @@ async function renderImport() {
     } else {
       reason = 'a leitura avançada está indisponível agora';
     }
-    notice.innerHTML = `<div class="notice-box">Aviso: ${esc(reason)}. Usando a leitura simples aqui no navegador — confira os itens no resumo final. Se a leitura simples ficar lixo, nada sobe automático.</div>`;
+    const upstream = err && err.data && err.data.upstreamError
+      ? ` Detalhe do servidor: ${esc(String(err.data.upstreamError).slice(0, 220))}` : '';
+    notice.innerHTML = `<div class="notice-box">Aviso: ${esc(reason)}. Usando a leitura simples aqui no navegador — confira os itens no resumo final. Se a leitura simples ficar lixo, nada sobe automático.${upstream}</div>`;
   }
 
   function blobToDataUrl(blob) {
@@ -2380,7 +2382,7 @@ async function renderImport() {
       }
       const progress = showProgress(2, 5);
       try {
-        await uploadDraft(progress);
+        await uploadDraft(progress, false, true);
       } catch (err) {
         progress.stop();
         showError(`<div class="error-box">${esc(err.message)}</div>`);

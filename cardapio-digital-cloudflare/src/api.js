@@ -856,26 +856,40 @@ const MAX_VISION_IMAGE_CHARS = 3_000_000; // ~3 MB de base64 (foto já reduzida 
    voltar a falhar por licença). */
 let visionLicenseAgreeSent = false;
 
-function isVisionLicenseError(err) {
-  const detail = String((err && (err.message || err.code)) || err || '').toLowerCase();
-  return /5016|agreement|license|licence|agree|meta.*terms|terms.*meta/.test(detail);
+function visionUpstreamDetail(err) {
+  /* Mensagem E código: o Workers AI pode devolver código numérico (ex.:
+     5016 = licença) com mensagem genérica — olhar só a mensagem fazia a
+     detecção de licença não casar e o "agree" nunca ser enviado. */
+  const parts = [err && err.code, err && err.message, err && err.name]
+    .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+    .map((v) => String(v));
+  const raw = parts.length ? [...new Set(parts)].join(' | ') : String(err || 'erro desconhecido');
+  return raw.replace(/\s+/g, ' ').slice(0, 300);
 }
 
-function visionErrorResponse(err) {
-  const detail = String((err && (err.message || err.code)) || err || '').toLowerCase();
+function isVisionLicenseError(err) {
+  const detail = visionUpstreamDetail(err).toLowerCase();
+  return /5016|model agreement|agreement|license|licence|agree|meta.*terms|terms.*meta/.test(detail);
+}
+
+function visionErrorResponse(err, attempts) {
+  const detail = visionUpstreamDetail(err);
+  const lower = detail.toLowerCase();
+  let code = 'vision_unavailable';
+  let message = 'A leitura avançada está indisponível agora. Usando a leitura simples por enquanto.';
   if (isVisionLicenseError(err)) {
-    return fail(503,
-      'A leitura avançada ainda precisa do aceite único da licença do modelo na conta Cloudflare. Usando a leitura simples por enquanto.',
-      'vision_license_needed');
+    code = 'vision_license_needed';
+    message = 'A leitura avançada ainda precisa do aceite único da licença do modelo na conta Cloudflare. Usando a leitura simples por enquanto.';
+  } else if (/429|rate.?limit|quota|neuron|usage limit|daily limit|too many requests|capacity|4006|3036/.test(lower)) {
+    code = 'vision_limit';
+    message = 'A leitura avançada atingiu o limite gratuito de hoje. Usando a leitura simples por enquanto.';
   }
-  if (/429|rate.?limit|quota|neuron|usage limit|daily limit|too many requests|capacity/.test(detail)) {
-    return fail(503,
-      'A leitura avançada atingiu o limite gratuito de hoje. Usando a leitura simples por enquanto.',
-      'vision_limit');
-  }
-  return fail(503,
-    'A leitura avançada está indisponível agora. Usando a leitura simples por enquanto.',
-    'vision_unavailable');
+  console.error(`vision: leitura avançada falhou (${code}): ${detail}`);
+  return json(503, {
+    ok: false, error: message, code,
+    upstreamError: detail,
+    ...(attempts && attempts.length ? { visionAttempts: attempts } : {}),
+  });
 }
 
 async function readMenuPhotoWithVision(env, db, store, body) {
@@ -883,57 +897,88 @@ async function readMenuPhotoWithVision(env, db, store, body) {
   if (imageDataUrl.length > MAX_VISION_IMAGE_CHARS) {
     return fail(413, 'A foto está grande demais para a leitura avançada (máx. ~3 MB). O painel reduz a foto antes de enviar.', 'vision_image_too_large');
   }
-  if (!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=\s]+$/.test(imageDataUrl)) {
+  const imageMatch = /^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/.exec(imageDataUrl);
+  if (!imageMatch) {
     return fail(400, 'Envie a foto do cardápio em JPG, PNG ou WebP.', 'vision_image_invalid');
   }
   if (!env.AI || typeof env.AI.run !== 'function') {
-    return fail(503,
-      'A leitura avançada não está configurada neste servidor. Usando a leitura simples por enquanto.',
-      'vision_unavailable');
+    return visionErrorResponse(new Error('binding AI ausente neste servidor (env.AI.run indisponível)'));
   }
-  /* Formato oficial do modelo na Cloudflare: messages + image como
-     data URL completa (data:image/...;base64,...). */
-  const runVision = () => env.AI.run(VISION_MODEL, {
-    messages: [{ role: 'user', content: MENU_VISION_PROMPT }],
-    image: imageDataUrl.replace(/\s/g, ''),
-    max_tokens: 4096,
-  });
-  let response;
-  try {
-    response = await runVision();
-  } catch (err) {
-    if (!isVisionLicenseError(err)) return visionErrorResponse(err);
-    /* Licença Meta pendente: aceite único autorizado pela dona da
-       plataforma em 2026-12-22. Envia o "agree" uma vez e repete a
-       leitura na mesma requisição; se ainda falhar, 503 honesto. */
+  const cleanDataUrl = imageDataUrl.replace(/\s/g, '');
+  const rawBase64 = imageMatch[1].replace(/\s/g, '');
+
+  /* Aceite único da licença Meta, autorizado pela dona da plataforma em
+     2026-12-22: enviado ANTES da primeira leitura de cada isolate (não
+     só depois de um erro classificado como licença — se a mensagem de
+     erro upstream vier diferente do esperado, o aceite já foi feito).
+     Idempotente e barato; falha aqui não bloqueia a tentativa de leitura,
+     mas fica registrada com o detalhe upstream. */
+  if (!visionLicenseAgreeSent) {
     try {
-      if (!visionLicenseAgreeSent) {
-        await env.AI.run(VISION_MODEL, { prompt: 'agree' });
-        visionLicenseAgreeSent = true;
-        console.log('vision: aceite da licença Meta enviado (autorizado pela dona da plataforma em 2026-12-22)');
-        await auth.audit(db, store.id, 'vision_license_accepted',
-          `Aceite único da licença Meta (${VISION_MODEL}) enviado com prompt "agree"; autorizado pela dona da plataforma em 2026-12-22.`);
-      }
-      response = await runVision();
-    } catch (retryErr) {
-      return visionErrorResponse(retryErr);
+      await env.AI.run(VISION_MODEL, { prompt: 'agree' });
+      visionLicenseAgreeSent = true;
+      console.log('vision: aceite da licença Meta enviado (autorizado pela dona da plataforma em 2026-12-22)');
+      await auth.audit(db, store.id, 'vision_license_accepted',
+        `Aceite único da licença Meta (${VISION_MODEL}) enviado com prompt "agree"; autorizado pela dona da plataforma em 2026-12-22.`);
+    } catch (agreeErr) {
+      console.error(`vision: envio do aceite da licença falhou: ${visionUpstreamDetail(agreeErr)}`);
     }
   }
-  const text = typeof response === 'string'
-    ? response
-    : (response && (response.response
-      ?? (response.result && (response.result.response ?? response.result))
-      ?? response));
-  const { categories } = parseVisionMenu(text);
-  const totalProducts = categories.reduce((sum, cat) => sum + cat.products.length, 0);
-  if (!totalProducts) {
-    return fail(503,
-      'A leitura avançada não conseguiu estruturar itens dessa foto. Usando a leitura simples por enquanto.',
-      'vision_unavailable');
+
+  /* Formatos aceitos pela documentação oficial do modelo, em ordem:
+     1) tutorial oficial: messages + image como data URL completa;
+     2) schema ImageToText: prompt + image como array de bytes (uint8);
+     3) messages + image como base64 puro (sem prefixo data:).
+     Se um formato falhar ou voltar sem itens estruturados, tenta o
+     próximo e registra o detalhe upstream de cada tentativa. */
+  const attempts = [];
+  const formats = [
+    ['messages+dataUrl', () => env.AI.run(VISION_MODEL, {
+      messages: [{ role: 'user', content: MENU_VISION_PROMPT }],
+      image: cleanDataUrl,
+      max_tokens: 4096,
+    })],
+    ['prompt+bytes', () => {
+      const bytes = b64ToBytes(rawBase64);
+      if (bytes.length > 1_500_000) throw new Error(`imagem de ${bytes.length} bytes grande demais para o formato em bytes`);
+      return env.AI.run(VISION_MODEL, {
+        prompt: MENU_VISION_PROMPT,
+        image: Array.from(bytes),
+        max_tokens: 4096,
+      });
+    }],
+    ['messages+base64', () => env.AI.run(VISION_MODEL, {
+      messages: [{ role: 'user', content: MENU_VISION_PROMPT }],
+      image: rawBase64,
+      max_tokens: 4096,
+    })],
+  ];
+  let lastErr = null;
+  for (const [formatName, runFormat] of formats) {
+    try {
+      const response = await runFormat();
+      const text = typeof response === 'string'
+        ? response
+        : (response && (response.response
+          ?? (response.result && (response.result.response ?? response.result))
+          ?? response));
+      const { categories } = parseVisionMenu(text);
+      const totalProducts = categories.reduce((sum, cat) => sum + cat.products.length, 0);
+      if (totalProducts) {
+        await auth.audit(db, store.id, 'menu_import_photo_vision',
+          `${categories.length} categorias, ${totalProducts} produtos lidos (${VISION_MODEL}, formato ${formatName})`);
+        return json(200, { ok: true, categories, model: VISION_MODEL, source: 'vision', visionFormat: formatName });
+      }
+      lastErr = new Error(`modelo respondeu sem itens estruturados (formato ${formatName}): ${String(text ?? '').replace(/\s+/g, ' ').slice(0, 200)}`);
+      attempts.push(`${formatName}: sem itens`);
+      console.error(`vision: ${visionUpstreamDetail(lastErr)}`);
+    } catch (err) {
+      lastErr = err;
+      attempts.push(`${formatName}: ${visionUpstreamDetail(err)}`);
+      console.error(`vision: formato ${formatName} falhou: ${visionUpstreamDetail(err)}`);
+    }
   }
-  await auth.audit(db, store.id, 'menu_import_photo_vision',
-    `${categories.length} categorias, ${totalProducts} produtos lidos (${VISION_MODEL})`);
-  return json(200, { ok: true, categories, model: VISION_MODEL, source: 'vision' });
+  return visionErrorResponse(lastErr || new Error('leitura avançada sem resposta'), attempts);
 }
 
 /* --- super-admin --- */
@@ -1419,11 +1464,15 @@ export async function handleApi(env, request, url) {
     }
     if (method === 'POST' && rest.length === 2 && rest[0] === 'menu' && rest[1] === 'import') {
       /* Automático só com leitura confiável: lixo não publica nem
-         contornando o painel. Revisão manual (autoPublish ausente/false)
-         continua liberada — o dono viu e editou antes de publicar. */
-      if (body && body.autoPublish === true) {
+         contornando o painel — inclusive painel antigo/cacheado que não
+         manda autoPublish (caso real 22/12: aba aberta com JS antigo
+         publicou OCR lixo). Só a revisão manual explícita do painel
+         (manualReview:true, dono viu/editou) passa sem a trava. */
+      if (!(body && body.manualReview === true)) {
         const quality = assessImportQuality(body.categories);
-        if (!quality.ok) {
+        const severeGarbage = !quality.ok && quality.total >= 6
+          && (quality.badRatio > 0.5 || quality.brokenRatio > 0.3);
+        if ((body && body.autoPublish === true && !quality.ok) || severeGarbage) {
           return json(422, {
             ok: false, code: 'import_low_quality', quality,
             error: 'A leitura dessa foto não ficou confiável, nada foi publicado. Tente outra foto, revise/edite antes de subir ou cole o texto do cardápio.',

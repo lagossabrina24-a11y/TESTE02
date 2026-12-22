@@ -906,7 +906,8 @@ try {
     body: { imageDataUrl: `data:image/jpeg;base64,${TINY_JPEG}` },
   });
   check('import-photo local sem AI utilizável responde 503 honesto (fallback OCR no painel)',
-    r.status === 503 && ['vision_unavailable', 'vision_license_needed', 'vision_limit'].includes(r.data.code),
+    r.status === 503 && ['vision_unavailable', 'vision_license_needed', 'vision_limit'].includes(r.data.code)
+    && typeof r.data.upstreamError === 'string' && r.data.upstreamError.length > 0,
     `status=${r.status} ${JSON.stringify(r.data)}`);
 
   /* qualidade mínima no servidor: automático com lixo = 422 e nada criado;
@@ -957,7 +958,14 @@ try {
     cookie: ownerCookie,
     body: { categories: lixoPayload.categories },
   });
-  check('revisão manual não passa pela trava de qualidade (dono decide)',
+  check('lixo severo sem flag nenhuma é barrado (painel antigo não publica bugado)',
+    r.status === 422 && r.data.code === 'import_low_quality',
+    `status=${r.status} ${JSON.stringify(r.data)}`);
+  r = await req('POST', '/api/owner/menu/import', {
+    cookie: ownerCookie,
+    body: { categories: lixoPayload.categories, manualReview: true },
+  });
+  check('revisão manual explícita não passa pela trava de qualidade (dono decide)',
     r.status === 201 && r.data.created.products === 1,
     JSON.stringify(r.data));
 
