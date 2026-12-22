@@ -23,9 +23,12 @@ import { json } from './util.js';
 const CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'self'; frame-ancestors 'self'";
 /* Só o painel carrega bibliotecas sob demanda via CDN (QR Code e OCR da
    importação por foto, no navegador do dono). Cliente, portal e admin
-   seguem com a CSP estrita acima. */
+   seguem com a CSP estrita acima.
+   'wasm-unsafe-eval' é obrigatório só aqui: sem ele o Chrome (Android)
+   bloqueia a compilação do WebAssembly do Tesseract.js e a leitura da
+   foto nunca termina. Não é 'unsafe-eval' — só permite compilar Wasm. */
 const CSP_PAINEL = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
-  + "script-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; "
+  + "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; "
   + "connect-src 'self' https://cdn.jsdelivr.net https://tessdata.projectnaptha.com; "
   + "base-uri 'self'; frame-ancestors 'self'";
 

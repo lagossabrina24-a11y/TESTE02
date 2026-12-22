@@ -1,6 +1,6 @@
 # Resultados dos testes (tests/smoke.mjs)
 
-Executados em 2026-12-22T19:39:25.063Z
+Executados em 2026-12-22T19:47:06.773Z
 
 ```
 PASS A health 
@@ -9,11 +9,12 @@ PASS A portal na raiz (criar conta/entrar/demonstração) status=200 portalJs=30
 PASS A código do cliente sem painel app.js do cliente não contém painel nem rotas do dono
 PASS A painel por rota com noindex status=200 robots=noindex, nofollow
 PASS A rota /loja/teste-01 status=200
+PASS A CSP do painel libera WASM do OCR e a do cliente segue estrita painelCsp=default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; connect-src 'self' https://cdn.jsdelivr.net https://tessdata.projectnaptha.com clienteCsp=default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'
 PASS A config publicTest {"cardapio":"/loja/{slug}","painel":"/painel","admin":"/admin","api":"/api"}
 PASS A seed lojas brasa.id=1 teste.id=2
 PASS A cardápio Brasa carrega Smash Clássico=2490
 PASS A pedido recalculado no servidor + taxa R$ 0,99 (adulteração ignorada) status=201 subtotal=4190 entrega=500 taxa=99 total=4789
-PASS A código de acompanhamento gerado code=4UFN-8AAB
+PASS A código de acompanhamento gerado code=W22C-CMHZ
 PASS A stub sem chave: Pix sem QR falso paymentStatus=aguardando_pagamento pixPayload="" pixQrImage=""
 PASS A acompanhamento exige código sem=400 errado=404 certo=200
 PASS A PUBLIC_TEST bloqueia definir senha sem SETUP_TOKEN semToken=403 tokenErrado=403 code=setup_token_required
@@ -95,5 +96,5 @@ PASS B cardapio.* só cliente (sem portal) home=200 /painel=404 /admin=404 /port
 PASS B admin.* só super-admin + noindex admin=200 painel/admin=404
 PASS B painel.* só dono + noindex home=200 robots=noindex, nofollow
 PASS B api.* só API status=200
-Resultado: 92 passaram, 0 falharam.
+Resultado: 93 passaram, 0 falharam.
 ```

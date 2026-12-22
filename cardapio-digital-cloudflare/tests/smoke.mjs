@@ -785,6 +785,18 @@ try {
   check('página do cliente sem entrada para o painel', r.status === 200 && r.text.includes('Cardápio Digital') && !/Painel do dono/i.test(r.text));
   r = await req('GET', '/painel/');
   check('painel com noindex', r.status === 200 && /noindex/i.test(r.text));
+  /* CSP: só o painel libera compilar o Wasm do OCR ('wasm-unsafe-eval');
+     sem isso o Chrome Android trava a leitura da foto. Cliente, nunca. */
+  const cspPainel = r.headers.get('content-security-policy') || '';
+  r = await req('GET', '/loja/brasa-burger');
+  const cspCliente = r.headers.get('content-security-policy') || '';
+  const headersFile = readFileSync(path.join(root, 'public', '_headers'), 'utf8');
+  const painelHeaders = headersFile.split('/painel/*')[1] || '';
+  const clienteHeaders = (headersFile.split('/cliente/*')[1] || '').split('\n\n')[0];
+  check("CSP do painel libera 'wasm-unsafe-eval' (OCR) e a do cliente não",
+    cspPainel.includes("'wasm-unsafe-eval'") && !cspCliente.includes('wasm-unsafe-eval')
+    && painelHeaders.includes("'wasm-unsafe-eval'") && !clienteHeaders.includes('wasm-unsafe-eval'),
+    `painel=${cspPainel} cliente=${cspCliente}`);
   r = await req('GET', '/painel/app.js');
   check('painel com aba Salão (mesas e comandas)', r.status === 200 && r.text.includes('Salão') && r.text.includes('renderSalao'));
   check('painel com quadro de pedidos, lançamento manual e IA financeira',
@@ -793,6 +805,10 @@ try {
   check('painel com menu lateral e abas novas (Personalização, Importar, WhatsApp)',
     r.text.includes('sidebar') && r.text.includes('Personalização') && r.text.includes('Importar Cardápio')
     && r.text.includes('Loja aberta') && r.text.includes('não conectado — depende da API oficial do WhatsApp Business'));
+  check('OCR da importação com versão fixa, foto reduzida e limite de 90s por foto',
+    r.text.includes('tesseract.js@5.1.0') && r.text.includes('tesseract.js-core@5.1.0')
+    && r.text.includes('createWorker') && r.text.includes('OCR_TIMEOUT_MS = 90_000')
+    && r.text.includes('resizePhotoForOcr') && !r.text.includes('Tesseract.recognize'));
   r = await req('GET', '/painel/menu-parser.js');
   r = await req('GET', '/painel/app.js');
   check('painel com tema da dashboard, importação automática e chat do financeiro delimitado',

@@ -130,6 +130,19 @@ try {
   check('A painel por rota com noindex', painel.status === 200 && (painel.headers.get('x-robots-tag') || '').includes('noindex') && (await painel.text()).includes('Painel do dono'), `status=${painel.status} robots=${painel.headers.get('x-robots-tag')}`);
   const loja = await fetch(`http://127.0.0.1:${A}/loja/teste-01`);
   check('A rota /loja/teste-01', loja.status === 200, `status=${loja.status}`);
+  // OCR do painel compila WebAssembly: sem 'wasm-unsafe-eval' o Chrome
+  // Android trava a leitura da foto para sempre. Só o painel libera; o
+  // cardápio do cliente segue estrito (sem WASM, sem CDN).
+  const painelCsp = painel.headers.get('content-security-policy') || '';
+  const clienteCsp = loja.headers.get('content-security-policy') || '';
+  check('A CSP do painel libera WASM do OCR e a do cliente segue estrita',
+    painelCsp.includes("'wasm-unsafe-eval'")
+    && painelCsp.includes("script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net")
+    && painelCsp.includes("worker-src 'self' blob: https://cdn.jsdelivr.net")
+    && painelCsp.includes('img-src') && painelCsp.includes('blob:')
+    && painelCsp.includes("connect-src 'self' https://cdn.jsdelivr.net https://tessdata.projectnaptha.com")
+    && !clienteCsp.includes('wasm-unsafe-eval') && !clienteCsp.includes('cdn.jsdelivr.net'),
+    `painelCsp=${painelCsp} clienteCsp=${clienteCsp}`);
   const cfg = await j(A, '/api/config');
   check('A config publicTest', cfg.data.publicTest === true && cfg.data.firstAccessRequiresSetupToken === true, JSON.stringify(cfg.data.addresses));
 
@@ -867,11 +880,18 @@ try {
     && painelJs.includes('padrao-azul') && painelJs.includes('acai-roxo') && painelJs.includes('QRCode')
     && painelJs.includes('Baixar PNG') && painelJs.includes('Ver cardápio público')
     && painelJs.includes('Tesseract') && painelJs.includes("'por'") && painelJs.includes('confirmar')
+    && painelJs.includes('tesseract.js@5.1.0/dist/tesseract.min.js')
+    && painelJs.includes("createWorker('por', undefined")
+    && painelJs.includes('tesseract.js@5.1.0/dist/worker.min.js')
+    && painelJs.includes('tesseract.js-core@5.1.0')
+    && painelJs.includes('https://tessdata.projectnaptha.com/4.0.0')
+    && painelJs.includes('ocr_timeout') && painelJs.includes('90_000')
+    && painelJs.includes('demorou demais e foi cancelada')
     && painelJs.includes('Não conectado — depende da API oficial do WhatsApp Business')
     && parserJs.status === 200,
     `abas=${tabLabels.filter((l) => painelIndex.includes(l)).length}/12 parser=${parserJs.status}`);
   check('A painel tema da dashboard + importação automática c/ progresso + chat do financeiro embaixo',
-    painelIndex.includes('?v=20261222c')
+    painelIndex.includes('?v=20261222d')
     && painelJs.includes('Tema da dashboard') && painelJs.includes('Tema do cardápio')
     && painelJs.includes('dashboardTheme') && painelJs.includes('dashboardAccent')
     && painelJs.includes('data-dashboard-theme') && painelJs.includes('applyDashboardTheme')

@@ -59,9 +59,14 @@ function securityHeaders(area) {
   // Painel: QR Code e OCR (Tesseract.js) são bibliotecas públicas carregadas
   // sob demanda via CDN (sem custo/chave). Só o painel libera o CDN; o
   // cardápio do cliente continua com CSP fechada.
+  // 'wasm-unsafe-eval' é obrigatório aqui: o OCR compila WebAssembly no
+  // navegador e, sem essa permissão, o Chrome Android bloqueia a compilação
+  // e a leitura da foto fica travada para sempre (bug real no celular).
+  // Ela libera só compilar WASM — não é 'unsafe-eval' de JavaScript — e vale
+  // apenas para o painel; o cliente segue estrito, sem WASM nem CDN.
   if (area === 'painel') {
     h['Content-Security-Policy'] = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
-      + "script-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; "
+      + "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; "
       + "connect-src 'self' https://cdn.jsdelivr.net https://tessdata.projectnaptha.com";
   }
   if (area === 'painel' || area === 'admin') h['X-Robots-Tag'] = 'noindex, nofollow';

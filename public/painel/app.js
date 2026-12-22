@@ -1152,18 +1152,144 @@ async function renderPersonalization(box) {
    servidor deixa fora e ele aparece no resumo final para completar em
    Produtos. Importar de novo não duplica (servidor deduplica por nome na
    mesma categoria e avisa no resumo). */
+/* OCR com versões fixas (sem @5 solto, que pode mudar debaixo da gente) e
+   caminhos explícitos de worker/core/idioma. O worker é criado uma vez por
+   importação, reaproveitado entre as fotos e encerrado (terminate) ao fim,
+   no erro ou no timeout — recognize() solto não dava para cancelar e, com a
+   CSP sem 'wasm-unsafe-eval', a promessa nunca resolvia no Chrome Android:
+   a tela ficava infinita em "Lendo a foto". Agora há watchdog de 90s por
+   foto (incluindo baixar/preparar o leitor na primeira vez). */
+const OCR_TIMEOUT_MS = 90_000;
 let ocrLibPromise = null;
+let ocrWorker = null;
+let ocrLoggerHandler = null;
+let ocrReadyOnce = false; // leitor+idioma já baixaram nesta sessão
 function loadOcrLib() {
+  if (window.Tesseract) return Promise.resolve();
   if (!ocrLibPromise) {
     ocrLibPromise = new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+      s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js';
       s.onload = resolve;
       s.onerror = () => { ocrLibPromise = null; reject(new Error('ocr_lib')); };
       document.head.appendChild(s);
     });
   }
   return ocrLibPromise;
+}
+function terminateOcrWorker() {
+  const worker = ocrWorker;
+  ocrWorker = null;
+  if (worker) {
+    try {
+      const p = worker.terminate();
+      if (p && p.catch) p.catch(() => {});
+    } catch { /* encerrar é melhor esforço; nunca trava a tela */ }
+  }
+}
+async function getOcrWorker() {
+  if (ocrWorker) return ocrWorker;
+  await loadOcrLib();
+  if (!window.Tesseract || typeof window.Tesseract.createWorker !== 'function') {
+    throw new Error('ocr_lib');
+  }
+  const worker = await window.Tesseract.createWorker('por', undefined, {
+    logger: (m) => { if (ocrLoggerHandler) ocrLoggerHandler(m); },
+    workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/worker.min.js',
+    corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0',
+    langPath: 'https://tessdata.projectnaptha.com/4.0.0',
+  });
+  ocrReadyOnce = true;
+  ocrWorker = worker;
+  return worker;
+}
+/* Foto de celular vem gigante (4000px+): reduz para no máximo 1600px no
+   lado maior, JPEG 0.85, antes do OCR — leitura bem mais rápida e leve.
+   Se qualquer passo falhar, usa o arquivo original. */
+async function resizePhotoForOcr(file) {
+  let source = null;
+  let objectUrl = null;
+  try {
+    if (typeof createImageBitmap === 'function') {
+      source = await createImageBitmap(file, { imageOrientation: 'from-image' })
+        .catch(() => createImageBitmap(file))
+        .catch(() => null);
+    }
+    if (!source) {
+      objectUrl = URL.createObjectURL(file);
+      source = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = objectUrl;
+      });
+    }
+    const width = source.width || source.naturalWidth;
+    const height = source.height || source.naturalHeight;
+    if (!width || !height) throw new Error('ocr_resize');
+    const scale = Math.min(1, 1600 / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    return blob || file;
+  } catch {
+    return file;
+  } finally {
+    if (source && typeof source.close === 'function') source.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+function ocrTimeoutError() {
+  const err = new Error('A leitura da foto demorou demais e foi cancelada.');
+  err.code = 'ocr_timeout';
+  return err;
+}
+/* Lê UMA foto com limite de 90s contando tudo: baixar a biblioteca, baixar
+   o idioma/preparar o worker (primeira vez), reduzir a foto e reconhecer.
+   Estourou o limite: encerra o worker e rejeita — progresso infinito nunca. */
+async function ocrOnePhoto(file, onLogger) {
+  ocrLoggerHandler = onLogger;
+  let timedOut = false;
+  let timer = null;
+  const work = (async () => {
+    const worker = await getOcrWorker();
+    if (timedOut) {
+      // O watchdog estourou enquanto o leitor preparava: encerra o worker
+      // que acabou de nascer para não deixar nada rodando escondido.
+      if (ocrWorker === worker) ocrWorker = null;
+      try {
+        const p = worker.terminate();
+        if (p && p.catch) p.catch(() => {});
+      } catch { /* melhor esforço */ }
+      throw ocrTimeoutError();
+    }
+    const image = await resizePhotoForOcr(file);
+    if (timedOut) throw ocrTimeoutError();
+    const result = await worker.recognize(image);
+    return (result && result.data && result.data.text) || '';
+  })();
+  try {
+    return await Promise.race([
+      work,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => { timedOut = true; reject(ocrTimeoutError()); }, OCR_TIMEOUT_MS);
+      }),
+    ]);
+  } catch (err) {
+    if (err && err.code === 'ocr_timeout') {
+      terminateOcrWorker();
+      // Biblioteca nem chegou a carregar: libera para a próxima tentativa
+      // baixar de novo, em vez de esperar a mesma promessa travada.
+      if (!window.Tesseract) ocrLibPromise = null;
+      work.catch(() => {}); // rejeição tardia do trabalho cancelado
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    ocrLoggerHandler = null;
+  }
 }
 let importDraft = null;
 let importRunning = false;
@@ -1335,7 +1461,7 @@ async function renderImport(box) {
   box.innerHTML = `<h2>Importar Cardápio</h2>
   <div class="card">
     <h3>Importar cardápio por foto</h3>
-    <p class="muted small">Anexe foto(s) nítidas do cardápio impresso e pronto: a leitura acontece no seu navegador (OCR em português, sem custo) e o cardápio <strong>sobe sozinho</strong> — você acompanha o progresso e o tempo estimado aqui na tela. Item sem preço legível não sobe com preço inventado: ele aparece no resumo final para você completar. Importar a mesma foto de novo não duplica.</p>
+    <p class="muted small">Anexe foto(s) nítidas do cardápio impresso e pronto: a leitura acontece no seu navegador (OCR em português, sem custo) e o cardápio <strong>sobe sozinho</strong> — você acompanha o progresso e o tempo estimado aqui na tela. Na primeira vez o leitor e o idioma são baixados e pode levar cerca de 1 minuto; depois fica bem mais rápido. Item sem preço legível não sobe com preço inventado: ele aparece no resumo final para você completar. Importar a mesma foto de novo não duplica.</p>
     <label class="field">Foto(s) do cardápio — ao anexar, começa sozinho
       <input type="file" id="import-photos" accept="image/*" multiple></label>
     <label class="check"><input type="checkbox" id="import-review-first"> Revisar antes de subir
@@ -1349,6 +1475,11 @@ async function renderImport(box) {
   <div id="import-progress"></div>
   <div id="import-result"></div>
   <div id="import-review" class="import-review"></div>`;
+
+  // Pré-carrega a biblioteca do OCR ao abrir a aba, sem bloquear a tela:
+  // quando a foto for anexada, parte do caminho já andou. Se falhar aqui,
+  // a tentativa de verdade acontece de novo ao anexar.
+  loadOcrLib().catch(() => {});
 
   const setBusy = (busy) => {
     importRunning = busy;
@@ -1369,36 +1500,53 @@ async function renderImport(box) {
     if (!files.length || importRunning) return;
     clearOutputs();
     setBusy(true);
+    const firstRead = !ocrReadyOnce;
     const progress = createImportProgress(box, {
-      estimateSeconds: 12 + files.length * 25,
+      // Primeira leitura baixa leitor+idioma: estimativa honesta, sem
+      // prometer poucos segundos. Depois, só o tempo de ler as fotos.
+      estimateSeconds: (firstRead ? 45 : 10) + files.length * 25,
       readingLabel: files.length > 1 ? `Lendo as fotos (${files.length})` : 'Lendo a foto',
     });
-    progress.setStage('ler', 5, 'Foto recebida! Carregando o leitor de foto...');
+    progress.setStage('ler', 5, firstRead
+      ? 'Foto recebida! Preparando o leitor (só na primeira vez, pode levar cerca de 1 minuto)...'
+      : 'Foto recebida! Preparando o leitor...');
     box.querySelector('#import-progress')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
-      await loadOcrLib();
       const texts = [];
       for (let i = 0; i < files.length; i++) {
         progress.setStage('ler', 10 + (i / files.length) * 58,
-          `Lendo foto ${i + 1} de ${files.length}...`);
-        const result = await window.Tesseract.recognize(files[i], 'por', {
-          logger: (m) => {
-            if (m.status === 'recognizing text') {
-              const frac = (i + (m.progress || 0)) / files.length;
-              progress.setStage('ler', 10 + frac * 58,
-                `Lendo foto ${i + 1} de ${files.length}: ${Math.round((m.progress || 0) * 100)}%`);
-            } else if (m.status) {
-              progress.setStage('ler', undefined, `Preparando a leitura da foto ${i + 1} de ${files.length}...`);
-            }
-          },
-        });
-        texts.push(result.data.text || '');
+          i === 0 && firstRead
+            ? 'Preparando o leitor (só na primeira vez)...'
+            : `Lendo foto ${i + 1} de ${files.length}...`);
+        // Etapas reais do Tesseract, traduzidas. Se o logger não disparar,
+        // a etapa inicial acima já explica o preparo da primeira vez.
+        const onLogger = (m) => {
+          if (!m || !m.status) return;
+          const pctDone = Math.round((m.progress || 0) * 100);
+          if (m.status === 'recognizing text') {
+            const frac = (i + (m.progress || 0)) / files.length;
+            progress.setStage('ler', 10 + frac * 58,
+              `Lendo a foto ${i + 1} de ${files.length}: ${pctDone}%`);
+          } else if (/language|traineddata/i.test(m.status)) {
+            progress.setStage('ler', undefined,
+              `Baixando o idioma português (só na primeira vez)${pctDone ? `: ${pctDone}%` : ''}...`);
+          } else {
+            progress.setStage('ler', undefined, 'Preparando o leitor (só na primeira vez)...');
+          }
+        };
+        texts.push(await ocrOnePhoto(files[i], onLogger));
       }
+      terminateOcrWorker();
       const text = texts.join('\n');
       box.querySelector('#import-text').value = text;
       await parseAndImport(box, text, progress, reviewFirst());
     } catch (err) {
-      if (err && err.status) {
+      terminateOcrWorker();
+      if (err && err.code === 'ocr_timeout') {
+        progress.fail('A leitura demorou demais e foi cancelada.');
+        box.querySelector('#import-error').textContent =
+          'A leitura da foto demorou demais e foi cancelada — nada foi publicado. Tente de novo (na segunda vez costuma ser mais rápida, porque o leitor já baixou) ou cole o texto do cardápio aqui embaixo, que sobe pelo mesmo caminho.';
+      } else if (err && err.status) {
         // Leu, mas o servidor recusou subir: diz o motivo real.
         progress.fail('Li a foto, mas não consegui subir o cardápio.');
         box.querySelector('#import-error').textContent =

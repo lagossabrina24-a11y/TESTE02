@@ -15,9 +15,12 @@
 
 # Só o painel carrega bibliotecas sob demanda via CDN (QR Code e OCR da
 # importação por foto). O cardápio do cliente continua com CSP estrita.
+# 'wasm-unsafe-eval' é obrigatório só aqui: sem ele o Chrome (Android)
+# bloqueia a compilação do WebAssembly do Tesseract.js e a leitura da
+# foto nunca termina. Não é 'unsafe-eval' — só permite compilar Wasm.
 /painel/*
   X-Robots-Tag: noindex, nofollow
-  Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; connect-src 'self' https://cdn.jsdelivr.net https://tessdata.projectnaptha.com; base-uri 'self'; frame-ancestors 'self'
+  Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; connect-src 'self' https://cdn.jsdelivr.net https://tessdata.projectnaptha.com; base-uri 'self'; frame-ancestors 'self'
 
 /cliente/assets/*
   Cache-Control: public, max-age=86400
