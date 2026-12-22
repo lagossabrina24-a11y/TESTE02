@@ -1,4 +1,4 @@
--- Seed inicial: Brasa Burger (exemplo) e teste.01, sem senha do dono.
+-- Seed inicial: Brasa Burger (exemplo, sem senha) e teste.01 (demonstração, senha de teste).
 -- Gerado por scripts/gen-seed-sql.mjs a partir de src/seed-data.json.
 
 INSERT OR IGNORE INTO establishments (id, slug, name, kind, tagline, address, whatsapp, delivery_fee_cents, eta_min, eta_max, free_above_cents, is_open, owner_password_hash, created_at) VALUES (1, 'brasa-burger', 'Brasa Burger (exemplo)', 'hamburgueria', 'Smash burgers artesanais, do jeitinho que você gosta', 'Rua das Palmeiras, 123 — Centro', '(11) 99999-0000', 500, 30, 45, 6000, 1, NULL, '2026-12-08T05:16:15.397Z');
@@ -33,7 +33,7 @@ INSERT OR IGNORE INTO categories (id, establishment_id, name, sort) VALUES (4, 1
 INSERT OR IGNORE INTO products (id, establishment_id, category_id, name, description, price_cents, image, model_kind, available) VALUES (8, 1, 4, 'Brownie com Sorvete', 'Brownie de chocolate quentinho com uma bola de sorvete de creme.', 1590, 'brownie.jpg', 'dessert', 1);
 INSERT OR IGNORE INTO addons (id, product_id, name, price_cents, max_qty) VALUES (18, 8, 'Calda de chocolate', 250, 1);
 INSERT OR IGNORE INTO addons (id, product_id, name, price_cents, max_qty) VALUES (19, 8, 'Paçoca triturada', 300, 1);
-INSERT OR IGNORE INTO establishments (id, slug, name, kind, tagline, address, whatsapp, delivery_fee_cents, eta_min, eta_max, free_above_cents, is_open, owner_password_hash, created_at) VALUES (2, 'teste-01', 'teste.01', 'hamburgueria', 'Loja de teste — validar cardápio, pedidos e painel do dono', 'Endereço de teste', '(11) 99999-0000', 500, 30, 45, 6000, 1, NULL, '2026-12-08T05:16:15.397Z');
+INSERT OR IGNORE INTO establishments (id, slug, name, kind, tagline, address, whatsapp, delivery_fee_cents, eta_min, eta_max, free_above_cents, is_open, owner_password_hash, created_at) VALUES (2, 'teste-01', 'teste.01', 'hamburgueria', 'Loja de teste — validar cardápio, pedidos e painel do dono', 'Endereço de teste', '(11) 99999-0000', 500, 30, 45, 6000, 1, 'pbkdf2$20000$Y2FyZGFwaW8tZGVtby0wMQ==$Xi3X+J60U8z/vwje4KYk4qzCAj9512X+3si5iZ/FigI=', '2026-12-08T05:16:15.397Z');
 INSERT OR IGNORE INTO categories (id, establishment_id, name, sort) VALUES (5, 2, 'Lanches', 0);
 INSERT OR IGNORE INTO products (id, establishment_id, category_id, name, description, price_cents, image, model_kind, available) VALUES (9, 2, 5, 'Burger de Teste', 'Produto de teste para validar pedido, adicionais com quantidade e visualização 3D.', 1990, 'smash.jpg', 'burger', 1);
 INSERT OR IGNORE INTO addons (id, product_id, name, price_cents, max_qty) VALUES (20, 9, 'Ovo frito', 300, 3);

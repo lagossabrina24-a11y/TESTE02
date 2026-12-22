@@ -20,8 +20,11 @@ function waLink(phone, message) {
   return `https://wa.me/${full}?text=${encodeURIComponent(message)}`;
 }
 
+// A 0002 roda antes da 0004 (que cria service_fee_cents): o pedido de
+// teste ganha a taxa de R$ 0,99 na 0004; no bootstrap do Worker o seed
+// em tempo de execução já insere com a taxa.
 const lines = [
-  '-- Seed inicial: Brasa Burger (exemplo) e teste.01, sem senha do dono.',
+  '-- Seed inicial: Brasa Burger (exemplo, sem senha) e teste.01 (demonstração, senha de teste).',
   '-- Gerado por scripts/gen-seed-sql.mjs a partir de src/seed-data.json.',
   '',
 ];
@@ -29,7 +32,7 @@ const counters = { est: 0, cat: 0, prod: 0, addon: 0, inv: 0, shop: 0, order: 0,
 
 for (const est of seedData.establishments) {
   const estId = ++counters.est;
-  lines.push(`INSERT OR IGNORE INTO establishments (id, slug, name, kind, tagline, address, whatsapp, delivery_fee_cents, eta_min, eta_max, free_above_cents, is_open, owner_password_hash, created_at) VALUES (${n(estId)}, ${q(est.slug)}, ${q(est.name)}, ${q(est.kind)}, ${q(est.tagline || '')}, ${q(est.address || '')}, ${q(est.whatsapp || '')}, ${n(est.deliveryFeeCents || 0)}, ${n(est.etaMin ?? 30)}, ${n(est.etaMax ?? 50)}, ${n(est.freeAboveCents || 0)}, ${est.isOpen ? 1 : 0}, NULL, ${q(NOW)});`);
+  lines.push(`INSERT OR IGNORE INTO establishments (id, slug, name, kind, tagline, address, whatsapp, delivery_fee_cents, eta_min, eta_max, free_above_cents, is_open, owner_password_hash, created_at) VALUES (${n(estId)}, ${q(est.slug)}, ${q(est.name)}, ${q(est.kind)}, ${q(est.tagline || '')}, ${q(est.address || '')}, ${q(est.whatsapp || '')}, ${n(est.deliveryFeeCents || 0)}, ${n(est.etaMin ?? 30)}, ${n(est.etaMax ?? 50)}, ${n(est.freeAboveCents || 0)}, ${est.isOpen ? 1 : 0}, ${q(est.ownerPasswordHash || null)}, ${q(NOW)});`);
   const productIdByName = new Map();
   (est.categories || []).forEach((cat, ci) => {
     const catId = ++counters.cat;

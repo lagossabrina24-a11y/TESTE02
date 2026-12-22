@@ -117,7 +117,13 @@ try {
 
   // --- modo serviço único (teste público sem domínio) ---
   const home = await fetch(`http://127.0.0.1:${A}/`);
-  check('A cliente na raiz', home.status === 200 && (await home.text()).includes('Cardápio Digital'), `status=${home.status}`);
+  const homeText = await home.text();
+  const portalJs = await (await fetch(`http://127.0.0.1:${A}/portal/app.js`)).text();
+  const portalCss = await fetch(`http://127.0.0.1:${A}/portal/style.css`);
+  check('A portal na raiz (criar conta/entrar/demonstração)', home.status === 200 && homeText.includes('Criar conta') && homeText.includes('Entrar')
+    && homeText.includes('/loja/brasa-burger') && homeText.includes('/loja/teste-01') && homeText.includes('teste00')
+    && portalJs.includes('/api/stores/register') && portalJs.includes("sessionStorage.setItem('ownerToken'") && portalJs.includes('/painel/')
+    && portalCss.status === 200, `status=${home.status} portalJs=${portalJs.length}b`);
   const clientJs = await (await fetch(`http://127.0.0.1:${A}/app.js`)).text();
   check('A código do cliente sem painel', !/painel/i.test(clientJs) && !clientJs.includes('/api/owner'), 'app.js do cliente não contém painel nem rotas do dono');
   const painel = await fetch(`http://127.0.0.1:${A}/painel/`);
@@ -147,15 +153,17 @@ try {
     method: 'POST',
     body: JSON.stringify({
       customerName: 'Cliente Teste HTTP', customerWhatsapp: '(11) 98888-0000', fulfillment: 'entrega',
-      address: 'Rua de Teste, 100', paymentMethod: 'pix', priceCents: 1, totalCents: 1,
+      address: 'Rua de Teste, 100', paymentMethod: 'pix', priceCents: 1, totalCents: 1, serviceFeeCents: 0,
       items: [
         { productId: burger.id, qty: 1, priceCents: 1, addons: [{ addonId: ovo.id, qty: 3, priceCents: 1 }, { addonId: bacon.id, qty: 1 }] },
         { productId: refri.id, qty: 1 },
       ],
     }),
   });
-  check('A pedido recalculado no servidor (adulteração ignorada)', order.status === 201 && order.data.order.subtotalCents === 4190 && order.data.order.deliveryFeeCents === 500 && order.data.order.totalCents === 4690,
-    `status=${order.status} subtotal=${order.data.order?.subtotalCents} fee=${order.data.order?.deliveryFeeCents} total=${order.data.order?.totalCents}`);
+  check('A pedido recalculado no servidor + taxa R$ 0,99 (adulteração ignorada)', order.status === 201 && order.data.order.subtotalCents === 4190 && order.data.order.deliveryFeeCents === 500
+    && order.data.order.serviceFeeCents === 99 && order.data.order.totalCents === 4789
+    && order.data.order.source === 'cliente' && order.data.order.channel === 'cardapio',
+    `status=${order.status} subtotal=${order.data.order?.subtotalCents} entrega=${order.data.order?.deliveryFeeCents} taxa=${order.data.order?.serviceFeeCents} total=${order.data.order?.totalCents}`);
   const code = order.data.order.trackingCode;
   check('A código de acompanhamento gerado', /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code || ''), `code=${code}`);
   check('A stub sem chave: Pix sem QR falso', order.data.order.paymentStatus === 'aguardando_pagamento' && !order.data.order.pixPayload && !order.data.order.pixQrImage,
@@ -183,7 +191,7 @@ try {
   check('A dono lista pedidos (seed + novo)', ownerOrders.status === 200 && ownerOrders.data.orders.length >= 2 && ownerOrders.data.orders.some((o) => o.trackingCode === 'TEST-0010'),
     `qtd=${ownerOrders.data.orders?.length}`);
   const finance = await j(A, `/api/owner/${teste.id}/finance`, { headers: authH });
-  check('A financeiro do dono', finance.status === 200 && finance.data.todayCents >= 4690 && finance.data.monthOrders >= 1,
+  check('A financeiro do dono', finance.status === 200 && finance.data.todayCents >= 4789 && finance.data.monthOrders >= 1,
     `hoje=${finance.data.todayCents} 7d=${finance.data.weekCents} 30d=${finance.data.monthCents} ticket=${finance.data.avgTicketCents}`);
   const isolation = await j(A, `/api/owner/${brasa.id}/orders`, { headers: authH });
   check('A isolamento multi-tenant', isolation.status === 403, `teste.01 lendo Brasa -> ${isolation.status}`);
@@ -245,14 +253,14 @@ try {
     wa.storeChannel === 'manual_wa_me' && (wa.storeWaLink || '').startsWith('https://wa.me/5511999990000?text=')
     && formText.includes('Novo pedido') && formText.includes('teste.01') && formText.includes(`Pedido #${order.data.order.id}`)
     && formText.includes('Burger de Teste') && formText.includes('3x Ovo frito') && formText.includes('1x Bacon crocante')
-    && formText.includes('41,90') && formText.includes('5,00') && formText.includes('46,90')
+    && formText.includes('41,90') && formText.includes('5,00') && formText.includes('Taxa de serviço') && formText.includes('0,99') && formText.includes('47,89')
     && formText.includes('Pagamento: Pix') && formText.includes('Cliente Teste HTTP') && formText.includes('(11) 98888-0000')
-    && formText.includes('Rua de Teste, 100') && waDecoded.includes('46,90'),
+    && formText.includes('Rua de Teste, 100') && waDecoded.includes('47,89') && waDecoded.includes('0,99'),
     `channel=${wa.storeChannel} link=${(wa.storeWaLink || '').slice(0, 42)}...`);
-  const clienteIndex = await (await fetch(`http://127.0.0.1:${A}/`)).text();
+  const clienteIndex = await (await fetch(`http://127.0.0.1:${A}/loja/teste-01`)).text();
   check('A cliente: botão WhatsApp + avaliação, sem painel/admin',
     clientJs.includes('Enviar pedido para o WhatsApp da loja') && clientJs.includes('Avalie a loja') && clientJs.includes('avaliar')
-    && !/painel/i.test(clientJs) && !/admin/i.test(clientJs) && !/admin/i.test(clienteIndex) && clienteIndex.includes('review-area'),
+    && clientJs.includes('Taxa de serviço') && !/painel/i.test(clientJs) && !/admin/i.test(clientJs) && !/admin/i.test(clienteIndex) && clienteIndex.includes('review-area'),
     'app.js/index do cliente com WhatsApp e avaliação, sem referências internas');
   const adminPage = await fetch(`http://127.0.0.1:${A}/admin/`);
   check('A página do super-admin com noindex', adminPage.status === 200 && (adminPage.headers.get('x-robots-tag') || '').includes('noindex') && (await adminPage.text()).includes('Administração da plataforma'),
@@ -270,7 +278,7 @@ try {
   const regDup = await j(A, '/api/stores/register', { method: 'POST', body: JSON.stringify({ name: 'Outra Pizza', slug: 'pizza-do-bairro', kind: 'pizzaria', whatsapp: '(11) 97777-2222', password: 'pizza12345' }) });
   const regBrasa = await j(A, '/api/stores/register', { method: 'POST', body: JSON.stringify({ name: 'Brasa Falsa', slug: 'brasa-burger', kind: 'hamburgueria', whatsapp: '(11) 97777-3333', password: 'invasor123' }) });
   const regKind = await j(A, '/api/stores/register', { method: 'POST', body: JSON.stringify({ name: 'Loja X', slug: 'loja-x', kind: 'mercado', whatsapp: '(11) 97777-4444', password: 'loja12345' }) });
-  const regShort = await j(A, '/api/stores/register', { method: 'POST', body: JSON.stringify({ name: 'Loja Y', slug: 'loja-y', kind: 'outro', whatsapp: '(11) 97777-5555', password: '123' }) });
+  const regShort = await j(A, '/api/stores/register', { method: 'POST', body: JSON.stringify({ name: 'Loja Y', slug: 'loja-y', kind: 'outro', whatsapp: '(11) 97777-5555', password: '1234567' }) });
   const storesAfterReg = await j(A, '/api/stores');
   const brasaAfter = storesAfterReg.data.stores.find((s) => s.slug === 'brasa-burger');
   check('A cadastro não invade loja existente nem define senha da Brasa',
@@ -281,6 +289,74 @@ try {
   const pizzaCrossMenu = await j(A, `/api/owner/${teste.id}/products`, { method: 'POST', headers: pizzaAuth, body: JSON.stringify({ categoryId: catTeste.id, name: 'Invasão', priceCents: 1 }) });
   check('A dono novo isolado (só a loja dele)', pizzaOwn.status === 200 && pizzaCross.status === 403 && pizzaCrossMenu.status === 403,
     `propria=${pizzaOwn.status} alheia=${pizzaCross.status} escritaAlheia=${pizzaCrossMenu.status}`);
+
+  // --- salão: mesas e comandas ---
+  const finBefore = await j(A, `/api/owner/${teste.id}/finance`, { headers: authH });
+  const salonNoAuth = await j(A, `/api/owner/${teste.id}/salon`);
+  const salonCross = await j(A, `/api/owner/${teste.id}/salon`, { headers: pizzaAuth });
+  const setupTables = await j(A, `/api/owner/${teste.id}/tables/setup`, { method: 'POST', headers: authH, body: JSON.stringify({ count: 8 }) });
+  const setupAgain = await j(A, `/api/owner/${teste.id}/tables/setup`, { method: 'POST', headers: authH, body: JSON.stringify({ count: 8 }) });
+  const pizzaSalon = await j(A, `/api/owner/${pizzaId}/salon`, { headers: pizzaAuth });
+  check('A salão exige dono e setup cria mesas 1 a 8 (loja nova já nasce com mesas)',
+    salonNoAuth.status === 401 && salonCross.status === 403 && setupTables.status === 201 && setupTables.data.created === 8
+    && setupAgain.data.created === 0 && setupTables.data.tables.length === 8 && pizzaSalon.data.tables.length === 8,
+    `semAuth=${salonNoAuth.status} outraLoja=${salonCross.status} criadas=${setupTables.data.created} deNovo=${setupAgain.data.created} mesasPizza=${pizzaSalon.data.tables?.length}`);
+  const mesa1 = setupTables.data.tables.find((t) => t.name === 'Mesa 1');
+  const mesa2 = setupTables.data.tables.find((t) => t.name === 'Mesa 2');
+  const mesa8 = setupTables.data.tables.find((t) => t.name === 'Mesa 8');
+  const tab1 = await j(A, `/api/owner/${teste.id}/tabs`, { method: 'POST', headers: authH, body: JSON.stringify({ tableId: mesa1.id, customerName: 'Cliente Mesa' }) });
+  const tab1Id = tab1.data.tab.id;
+  const addBurger = await j(A, `/api/owner/${teste.id}/tabs/${tab1Id}/items`, {
+    method: 'POST', headers: authH,
+    body: JSON.stringify({ productId: burger.id, qty: 1, priceCents: 1, totalCents: 1, note: 'ponto da casa', addons: [{ addonId: ovo.id, qty: 3, priceCents: 1 }, { addonId: bacon.id, qty: 1 }] }),
+  });
+  const addRefri = await j(A, `/api/owner/${teste.id}/tabs/${tab1Id}/items`, {
+    method: 'POST', headers: authH, body: JSON.stringify({ productId: refri.id, qty: 2, priceCents: 1 }),
+  });
+  const refriItemId = addRefri.data.tab.items.find((i) => i.productId === refri.id).id;
+  const removeRefri = await j(A, `/api/owner/${teste.id}/tabs/${tab1Id}/items/${refriItemId}`, { method: 'DELETE', headers: authH });
+  check('A comanda: item com adicionais recalculado no servidor (adulteração ignorada) e remoção',
+    tab1.status === 201 && addBurger.data.tab.totalCents === 3590 && addRefri.data.tab.totalCents === 4790
+    && removeRefri.data.tab.totalCents === 3590 && removeRefri.data.tab.items.length === 1,
+    `burger+adicionais=${addBurger.data.tab?.totalCents} comRefri=${addRefri.data.tab?.totalCents} aposRemover=${removeRefri.data.tab?.totalCents}`);
+  const tab2 = await j(A, `/api/owner/${teste.id}/tabs`, { method: 'POST', headers: authH, body: JSON.stringify({ tableId: mesa1.id, customerName: 'Segundo Cliente' }) });
+  const tab2Id = tab2.data.tab.id;
+  await j(A, `/api/owner/${teste.id}/tabs/${tab2Id}/items`, { method: 'POST', headers: authH, body: JSON.stringify({ productId: refri.id, qty: 1 }) });
+  const salonOccupied = await j(A, `/api/owner/${teste.id}/salon`, { headers: authH });
+  const mesa1Now = salonOccupied.data.tables.find((t) => t.id === mesa1.id);
+  const transfer = await j(A, `/api/owner/${teste.id}/tabs/${tab2Id}/transfer`, { method: 'POST', headers: authH, body: JSON.stringify({ tableId: mesa2.id }) });
+  const delBusy = await j(A, `/api/owner/${teste.id}/tables/${mesa2.id}`, { method: 'DELETE', headers: authH });
+  const delFree = await j(A, `/api/owner/${teste.id}/tables/${mesa8.id}`, { method: 'DELETE', headers: authH });
+  const setupRecreate = await j(A, `/api/owner/${teste.id}/tables/setup`, { method: 'POST', headers: authH, body: JSON.stringify({ count: 8 }) });
+  check('A mesa ocupada com 2 comandas, transferência e exclusão só de mesa livre',
+    mesa1Now.occupied === true && mesa1Now.openTabs === 2 && mesa1Now.openTotalCents === 4190 && !!mesa1Now.oldestOpenedAt
+    && transfer.data.tab.tableId === mesa2.id && delBusy.status === 409 && delFree.status === 200 && setupRecreate.data.created === 1,
+    `ocupada=${mesa1Now.occupied} comandas=${mesa1Now.openTabs} aberto=${mesa1Now.openTotalCents} transferiu=${transfer.data.tab?.tableName} excluirOcupada=${delBusy.status} excluirLivre=${delFree.status}`);
+  const crossProduct = await j(A, `/api/owner/${teste.id}/tabs/${tab1Id}/items`, { method: 'POST', headers: authH, body: JSON.stringify({ productId: smash.id, qty: 1 }) });
+  const pizzaTableId = pizzaSalon.data.tables[0].id;
+  const crossTable = await j(A, `/api/owner/${teste.id}/tabs`, { method: 'POST', headers: authH, body: JSON.stringify({ tableId: pizzaTableId }) });
+  const crossClose = await j(A, `/api/owner/${teste.id}/tabs/${tab1Id}/close`, { method: 'POST', headers: pizzaAuth, body: JSON.stringify({ paymentMethod: 'pix' }) });
+  check('A salão isolado: produto/mesa de outra loja e fechamento por outro dono recusados',
+    crossProduct.status === 400 && crossTable.status === 404 && crossClose.status === 403,
+    `produtoAlheio=${crossProduct.status} mesaAlheia=${crossTable.status} fecharAlheio=${crossClose.status}`);
+  const closeTab1 = await j(A, `/api/owner/${teste.id}/tabs/${tab1Id}/close`, { method: 'POST', headers: authH, body: JSON.stringify({ paymentMethod: 'pix' }) });
+  const addAfterClose = await j(A, `/api/owner/${teste.id}/tabs/${tab1Id}/items`, { method: 'POST', headers: authH, body: JSON.stringify({ productId: refri.id, qty: 1 }) });
+  const closeAgain = await j(A, `/api/owner/${teste.id}/tabs/${tab1Id}/close`, { method: 'POST', headers: authH, body: JSON.stringify({ paymentMethod: 'pix' }) });
+  const cancelTab2 = await j(A, `/api/owner/${teste.id}/tabs/${tab2Id}/cancel`, { method: 'POST', headers: authH, body: '{}' });
+  const balcaoTab = await j(A, `/api/owner/${teste.id}/tabs`, { method: 'POST', headers: authH, body: JSON.stringify({ customerName: 'Balcão' }) });
+  const closeEmpty = await j(A, `/api/owner/${teste.id}/tabs/${balcaoTab.data.tab.id}/close`, { method: 'POST', headers: authH, body: JSON.stringify({ paymentMethod: 'dinheiro' }) });
+  await j(A, `/api/owner/${teste.id}/tabs/${balcaoTab.data.tab.id}/cancel`, { method: 'POST', headers: authH, body: '{}' });
+  const finAfter = await j(A, `/api/owner/${teste.id}/finance`, { headers: authH });
+  const salonFinal = await j(A, `/api/owner/${teste.id}/salon`, { headers: authH });
+  check('A fechar comanda entra no financeiro; cancelada não; encerrada não aceita item',
+    closeTab1.data.tab.status === 'fechada' && closeTab1.data.tab.totalCents === 3590 && addAfterClose.status === 409 && closeAgain.status === 409
+    && cancelTab2.data.tab.status === 'cancelada' && closeEmpty.status === 409
+    && finAfter.data.todayCents === finBefore.data.todayCents + 3590 && finAfter.data.todayOrders === finBefore.data.todayOrders + 1
+    && finAfter.data.salonTodayCents >= 3590 && finAfter.data.salonTodayCount >= 1
+    && salonFinal.data.historyToday.some((t) => t.id === tab1Id && t.status === 'fechada')
+    && salonFinal.data.historyToday.some((t) => t.id === tab2Id && t.status === 'cancelada')
+    && salonFinal.data.openTabs.length === 0 && !/comanda|salão/i.test(clientJs),
+    `hojeAntes=${finBefore.data.todayCents} hojeDepois=${finAfter.data.todayCents} vendas=${finBefore.data.todayOrders}->${finAfter.data.todayOrders} salaoHoje=${finAfter.data.salonTodayCents}`);
 
   // transições de status + avaliação (pedido novo na teste.01)
   const order2 = await j(A, '/api/stores/teste-01/orders', {
@@ -342,6 +418,207 @@ try {
     reactivate.status === 200 && menuBack.status === 200 && reset.status === 200 && oldLogin.status === 401 && newLogin.status === 200,
     `reativar=${reactivate.status} menu=${menuBack.status} reset=${reset.status} antiga=${oldLogin.status} nova=${newLogin.status}`);
 
+
+  // --- taxa na retirada, financeiro mensal, IA, mesa tempos, manual, lista ---
+  const pizzaAuth2 = { Authorization: `Bearer ${newLogin.data.token}` };
+  const retirada = await j(A, '/api/stores/teste-01/orders', {
+    method: 'POST',
+    body: JSON.stringify({
+      customerName: 'Cliente Retirada', customerWhatsapp: '(11) 95555-0000', fulfillment: 'retirada',
+      paymentMethod: 'dinheiro', serviceFeeCents: 0, totalCents: 1, items: [{ productId: burger.id, qty: 1, priceCents: 1 }],
+    }),
+  });
+  check('A taxa R$ 0,99 também na retirada (preço falso ignorado)',
+    retirada.status === 201 && retirada.data.order.subtotalCents === 1990 && retirada.data.order.deliveryFeeCents === 0
+    && retirada.data.order.serviceFeeCents === 99 && retirada.data.order.totalCents === 2089
+    && retirada.data.whatsapp.storeForm.includes('Taxa de serviço') && retirada.data.whatsapp.storeForm.includes('0,99'),
+    `subtotal=${retirada.data.order?.subtotalCents} entrega=${retirada.data.order?.deliveryFeeCents} taxa=${retirada.data.order?.serviceFeeCents} total=${retirada.data.order?.totalCents}`);
+
+  const nowMonth = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7);
+  const shiftM = (month, delta) => {
+    const [y, m] = month.split('-').map(Number);
+    const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  };
+  const prevMonth = shiftM(nowMonth, -1);
+  const finMonth = await j(A, `/api/owner/${teste.id}/finance?month=${nowMonth}&compare=${prevMonth}`, { headers: authH });
+  const demoEntries = await j(A, `/api/owner/${teste.id}/finance/entries?month=${prevMonth}`, { headers: authH });
+  check('A financeiro mensal + seed demo (resumo, anterior, comparativo, legados)',
+    finMonth.status === 200 && finMonth.data.month === nowMonth && finMonth.data.compareMonth === prevMonth
+    && finMonth.data.summary.month === nowMonth && finMonth.data.previous.month === prevMonth
+    && finMonth.data.summary.expensesCents >= 695000 && finMonth.data.previous.expensesCents === 662000
+    && finMonth.data.summary.serviceFeesCents >= 990 && finMonth.data.summary.topProducts.length >= 1
+    && finMonth.data.comparison.expensesDeltaCents === finMonth.data.summary.expensesCents - 662000
+    && typeof finMonth.data.todayCents === 'number' && Array.isArray(finMonth.data.daily)
+    && demoEntries.data.entries.length === 6 && demoEntries.data.entries.every((e) => e.description.includes('[demo]')),
+    `mes=${finMonth.data.month} despesas=${finMonth.data.summary?.expensesCents} anterior=${finMonth.data.previous?.expensesCents} taxas=${finMonth.data.summary?.serviceFeesCents} demo=${demoEntries.data.entries?.length}`);
+
+  // IA comparativo conferindo com o resumo do mesmo instante
+  const finNow = await j(A, `/api/owner/${teste.id}/finance?month=${nowMonth}&compare=${prevMonth}`, { headers: authH });
+  const askCompare = await j(A, `/api/owner/${teste.id}/finance/ask`, {
+    method: 'POST', headers: authH, body: JSON.stringify({ question: 'Gastei a mais neste mês do que no mês passado?' }),
+  });
+  const ingNow = finNow.data.summary.expensesByCategory.find((c) => c.category === 'Ingredientes/Mercado');
+  const ingPrev = finNow.data.previous.expensesByCategory.find((c) => c.category === 'Ingredientes/Mercado');
+  const ingAsk = askCompare.data.data?.categories?.find((c) => c.category === 'Ingredientes/Mercado');
+  check('A IA comparativo de gastos confere com o financeiro (seed)',
+    askCompare.status === 200 && askCompare.data.intent === 'comparativo_gastos'
+    && askCompare.data.data.currentExpensesCents === finNow.data.summary.expensesCents
+    && askCompare.data.data.previousExpensesCents === finNow.data.previous.expensesCents
+    && askCompare.data.data.deltaCents === finNow.data.summary.expensesCents - finNow.data.previous.expensesCents
+    && ingAsk?.currentCents === ingNow.totalCents && ingAsk?.previousCents === ingPrev.totalCents
+    && ingNow.totalCents > ingPrev.totalCents && askCompare.data.answer.includes('Ingredientes/Mercado')
+    && Array.isArray(askCompare.data.suggestions) && askCompare.data.suggestions.length >= 5,
+    `atual=${askCompare.data.data?.currentExpensesCents} anterior=${askCompare.data.data?.previousExpensesCents} delta=${askCompare.data.data?.deltaCents}`);
+  const monthNamesPt = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  const prevMonthName = monthNamesPt[Number(prevMonth.split('-')[1]) - 1];
+  const askNamed = await j(A, `/api/owner/${teste.id}/finance/ask`, {
+    method: 'POST', headers: authH, body: JSON.stringify({ question: `Gastei a mais neste mês do que em ${prevMonthName}?` }),
+  });
+  const askTop = await j(A, `/api/owner/${teste.id}/finance/ask`, {
+    method: 'POST', headers: authH, body: JSON.stringify({ question: 'Qual foi meu maior gasto neste mês?' }),
+  });
+  const askFees = await j(A, `/api/owner/${teste.id}/finance/ask`, {
+    method: 'POST', headers: authH, body: JSON.stringify({ question: 'Quanto paguei de taxas de serviço?' }),
+  });
+  const askStock = await j(A, `/api/owner/${teste.id}/finance/ask`, {
+    method: 'POST', headers: authH, body: JSON.stringify({ question: 'O que está com estoque baixo?' }),
+  });
+  const askUnknown = await j(A, `/api/owner/${teste.id}/finance/ask`, {
+    method: 'POST', headers: authH, body: JSON.stringify({ question: 'Qual a previsão do tempo amanhã?' }),
+  });
+  const askCross = await j(A, `/api/owner/${teste.id}/finance/ask`, {
+    method: 'POST', headers: pizzaAuth2, body: JSON.stringify({ question: 'Resumo do mês' }),
+  });
+  check('A IA maior categoria/taxas/estoque/mês nomeado/desconhecida/isolamento',
+    askNamed.data.intent === 'comparativo_gastos' && askNamed.data.data.compareMonth === prevMonth
+    && askTop.data.intent === 'maior_gasto' && askTop.data.data.topCategory.category === 'Ingredientes/Mercado'
+    && askFees.data.intent === 'taxas_servico' && askFees.data.data.serviceFeesCents >= 990
+    && askStock.data.intent === 'estoque_baixo' && askStock.data.answer.includes('Ovo')
+    && askUnknown.data.intent === 'nao_reconhecida' && askUnknown.data.suggestions.length >= 5
+    && askCross.status === 403,
+    `nomeado=${askNamed.data.data?.compareMonth} maior=${askTop.data.data?.topCategory?.category} taxas=${askFees.data.data?.serviceFeesCents} estoque=${askStock.data.intent} outraLoja=${askCross.status}`);
+
+  // CRUD de lançamentos + isolamento + validação
+  const entryDate = `${nowMonth}-15`;
+  const entryCreate = await j(A, `/api/owner/${teste.id}/finance/entries`, {
+    method: 'POST', headers: authH,
+    body: JSON.stringify({ kind: 'despesa', category: 'Marketing', description: 'Anúncio de teste', amountCents: 12345, entryDate }),
+  });
+  const entryId = entryCreate.data.entry?.id;
+  const entryBadKind = await j(A, `/api/owner/${teste.id}/finance/entries`, {
+    method: 'POST', headers: authH, body: JSON.stringify({ kind: 'outro', category: 'Marketing', amountCents: 100, entryDate }),
+  });
+  const entryBadAmount = await j(A, `/api/owner/${teste.id}/finance/entries`, {
+    method: 'POST', headers: authH, body: JSON.stringify({ kind: 'despesa', category: 'Marketing', amountCents: 0, entryDate }),
+  });
+  const entryBadDate = await j(A, `/api/owner/${teste.id}/finance/entries`, {
+    method: 'POST', headers: authH, body: JSON.stringify({ kind: 'despesa', category: 'Marketing', amountCents: 100, entryDate: '2026-02-30' }),
+  });
+  const entryCross = await j(A, `/api/owner/${pizzaId}/finance/entries/${entryId}`, {
+    method: 'PUT', headers: pizzaAuth2, body: JSON.stringify({ amountCents: 1 }),
+  });
+  const entryUpdate = await j(A, `/api/owner/${teste.id}/finance/entries/${entryId}`, {
+    method: 'PUT', headers: authH, body: JSON.stringify({ amountCents: 15000, description: 'Anúncio de teste (editado)' }),
+  });
+  const entriesList = await j(A, `/api/owner/${teste.id}/finance/entries?month=${nowMonth}`, { headers: authH });
+  const entryDelete = await j(A, `/api/owner/${teste.id}/finance/entries/${entryId}`, { method: 'DELETE', headers: authH });
+  const entriesAfterDelete = await j(A, `/api/owner/${teste.id}/finance/entries?month=${nowMonth}`, { headers: authH });
+  check('A despesas CRUD + validação + isolamento (404 outra loja)',
+    entryCreate.status === 201 && entryBadKind.status === 400 && entryBadAmount.status === 400 && entryBadDate.status === 400
+    && entryCross.status === 404 && entryUpdate.status === 200 && entryUpdate.data.entry.amountCents === 15000
+    && entriesList.data.entries.some((e) => e.id === entryId && e.amountCents === 15000)
+    && entryDelete.status === 200 && !entriesAfterDelete.data.entries.some((e) => e.id === entryId),
+    `criar=${entryCreate.status} kind=${entryBadKind.status} valor=${entryBadAmount.status} data=${entryBadDate.status} outraLoja=${entryCross.status} editar=${entryUpdate.status} excluir=${entryDelete.status}`);
+
+  // mesa sem pedido -> com item (tempos do salão)
+  const salonBefore = await j(A, `/api/owner/${teste.id}/salon`, { headers: authH });
+  const freeTable = salonBefore.data.tables.find((t) => !t.occupied);
+  const tabTimes = await j(A, `/api/owner/${teste.id}/tabs`, {
+    method: 'POST', headers: authH, body: JSON.stringify({ tableId: freeTable.id, customerName: 'Cliente Tempos' }),
+  });
+  const salonNoOrder = await j(A, `/api/owner/${teste.id}/salon`, { headers: authH });
+  const tableNoOrder = salonNoOrder.data.tables.find((t) => t.id === freeTable.id);
+  const tabNoOrder = salonNoOrder.data.openTabs.find((t) => t.id === tabTimes.data.tab.id);
+  await j(A, `/api/owner/${teste.id}/tabs/${tabTimes.data.tab.id}/items`, {
+    method: 'POST', headers: authH, body: JSON.stringify({ productId: refri.id, qty: 2 }),
+  });
+  const salonOrdered = await j(A, `/api/owner/${teste.id}/salon`, { headers: authH });
+  const tableOrdered = salonOrdered.data.tables.find((t) => t.id === freeTable.id);
+  const tabOrdered = salonOrdered.data.openTabs.find((t) => t.id === tabTimes.data.tab.id);
+  await j(A, `/api/owner/${teste.id}/tabs/${tabTimes.data.tab.id}/cancel`, { method: 'POST', headers: authH, body: '{}' });
+  check('A mesa tempos: sem pedido -> com item (openedAt/lastOrderAt/hasOrdered)',
+    tabTimes.status === 201 && tableNoOrder.occupied === true && !!tableNoOrder.openedAt
+    && tableNoOrder.hasOrdered === false && tableNoOrder.lastOrderAt === null
+    && tabNoOrder.itemsCount === 0 && tabNoOrder.hasOrdered === false && tabNoOrder.lastItemAt === null
+    && tableOrdered.hasOrdered === true && !!tableOrdered.lastOrderAt
+    && tabOrdered.itemsCount === 2 && tabOrdered.hasOrdered === true && !!tabOrdered.lastItemAt,
+    `semPedido=${tableNoOrder.hasOrdered}/${tableNoOrder.lastOrderAt} comItem=${tableOrdered.hasOrdered}/${tabOrdered.itemsCount}`);
+
+  // pedido manual com e sem taxa
+  const manualFee = await j(A, `/api/owner/${teste.id}/orders/manual`, {
+    method: 'POST', headers: authH,
+    body: JSON.stringify({
+      customerName: 'Cliente Telefone', customerWhatsapp: '(11) 94444-0000', fulfillment: 'entrega',
+      address: 'Rua Manual, 10', paymentMethod: 'dinheiro', channel: 'telefone',
+      items: [{ productId: burger.id, qty: 1, priceCents: 1, addons: [{ addonId: ovo.id, qty: 1 }] }],
+    }),
+  });
+  const manualNoFee = await j(A, `/api/owner/${teste.id}/orders/manual`, {
+    method: 'POST', headers: authH,
+    body: JSON.stringify({
+      customerName: 'Cliente Balcão', fulfillment: 'retirada', paymentMethod: 'pix', channel: 'balcao',
+      includeServiceFee: false, items: [{ productId: refri.id, qty: 1 }],
+    }),
+  });
+  const manualCross = await j(A, `/api/owner/${teste.id}/orders/manual`, {
+    method: 'POST', headers: pizzaAuth2,
+    body: JSON.stringify({ customerName: 'Invasor', channel: 'telefone', items: [{ productId: burger.id, qty: 1 }] }),
+  });
+  check('A pedido manual com taxa (padrão) e sem taxa (desmarcada), preço do servidor',
+    manualFee.status === 201 && manualFee.data.order.source === 'manual' && manualFee.data.order.channel === 'telefone'
+    && manualFee.data.order.status === 'novo' && !!manualFee.data.order.trackingCode
+    && manualFee.data.order.subtotalCents === 2290 && manualFee.data.order.deliveryFeeCents === 500
+    && manualFee.data.order.serviceFeeCents === 99 && manualFee.data.order.totalCents === 2889
+    && manualFee.data.order.paymentStatus === 'pagar_na_entrega'
+    && manualNoFee.status === 201 && manualNoFee.data.order.serviceFeeCents === 0
+    && manualNoFee.data.order.totalCents === 600 && manualNoFee.data.order.channel === 'balcao'
+    && manualNoFee.data.order.paymentStatus === 'aguardando_pagamento'
+    && manualCross.status === 403,
+    `comTaxa=${manualFee.data.order?.totalCents} semTaxa=${manualNoFee.data.order?.totalCents} outraLoja=${manualCross.status}`);
+
+  // lista de mercado: comprar gera despesa + estoque, sem duplicar
+  const shopCreate = await j(A, `/api/owner/${teste.id}/shopping`, {
+    method: 'POST', headers: authH,
+    body: JSON.stringify({ name: 'Queijo mussarela (teste compra)', qty: 2, unit: 'kg', estimatedPriceCents: 10000 }),
+  });
+  const shopItemId = shopCreate.data.id;
+  const buy = await j(A, `/api/owner/${teste.id}/shopping/${shopItemId}/buy`, {
+    method: 'POST', headers: authH,
+    body: JSON.stringify({ paidPriceCents: 12000, generateExpense: true, addToStock: true }),
+  });
+  const buyAgain = await j(A, `/api/owner/${teste.id}/shopping/${shopItemId}/buy`, {
+    method: 'POST', headers: authH,
+    body: JSON.stringify({ paidPriceCents: 12000, generateExpense: true, addToStock: true }),
+  });
+  const entriesBuy = await j(A, `/api/owner/${teste.id}/finance/entries?month=${nowMonth}`, { headers: authH });
+  const buyExpenses = entriesBuy.data.entries.filter((e) => e.shoppingItemId === shopItemId);
+  const invAfterBuy = await j(A, `/api/owner/${teste.id}/inventory`, { headers: authH });
+  const cheeseStock = invAfterBuy.data.items.find((i) => i.name === 'Queijo mussarela (teste compra)');
+  const shopAfterBuy = await j(A, `/api/owner/${teste.id}/shopping`, { headers: authH });
+  const shopItemAfter = shopAfterBuy.data.items.find((i) => i.id === shopItemId);
+  check('A lista comprar -> despesa + estoque sem duplicar (409 na repetição)',
+    shopCreate.status === 201 && buy.status === 200 && buy.data.item.bought === true
+    && buy.data.item.paidPriceCents === 12000 && !!buy.data.item.boughtAt
+    && buy.data.expense?.amountCents === 12000 && buy.data.expense?.category === 'Ingredientes/Mercado'
+    && buy.data.expense?.source === 'lista_mercado'
+    && buy.data.inventoryItem?.qty === 2 && buy.data.inventoryItem?.costCents === 6000
+    && buyAgain.status === 409 && buyExpenses.length === 1
+    && cheeseStock?.qty === 2 && cheeseStock?.costCents === 6000
+    && shopItemAfter.estimatedPriceCents === 10000,
+    `comprar=${buy.status} repetir=${buyAgain.status} despesas=${buyExpenses.length} estoque=${cheeseStock?.qty}/${cheeseStock?.costCents}`);
+
+
   // --- Pix real (Asaas falso local, servidor C) ---
   check('C health', await waitHealth(C));
   const cfgC = await j(C, '/api/config');
@@ -392,7 +669,7 @@ try {
   check('C webhook vencido/cancelado (sem despagar)', trackStillPaid.data.order.paymentStatus === 'pago' && trackOverdue.data.order.paymentStatus === 'vencido' && trackDeleted.data.order.paymentStatus === 'pagamento_cancelado',
     `pago=${trackStillPaid.data.order?.paymentStatus} vencido=${trackOverdue.data.order?.paymentStatus} cancelado=${trackDeleted.data.order?.paymentStatus}`);
   const clientJsC = await (await fetch(`http://127.0.0.1:${C}/app.js`)).text();
-  const indexC = await (await fetch(`http://127.0.0.1:${C}/`)).text();
+  const indexC = await (await fetch(`http://127.0.0.1:${C}/loja/teste-01`)).text();
   check('C tela do cliente tem QR, copia-e-cola e CPF', clientJsC.includes('pixPayload') && clientJsC.includes('Copiar código Pix') && clientJsC.includes('Aguardando pagamento') && indexC.includes('customerCpfCnpj') && !/painel/i.test(clientJsC),
     'app.js com pixPayload/copiar/aguardando; index com campo CPF');
 
@@ -459,7 +736,11 @@ try {
   const cHome = await hostGet(B, 'cardapio.example.com', '/');
   const cPainel = await hostGet(B, 'cardapio.example.com', '/painel');
   const cAdmin = await hostGet(B, 'cardapio.example.com', '/admin');
-  check('B cardapio.* só cliente', cHome.status === 200 && cPainel.status === 404 && cAdmin.status === 404, `home=${cHome.status} /painel=${cPainel.status} /admin=${cAdmin.status}`);
+  const cPortal = await hostGet(B, 'cardapio.example.com', '/portal');
+  const cPortalJs = await hostGet(B, 'cardapio.example.com', '/portal/app.js');
+  check('B cardapio.* só cliente (sem portal)', cHome.status === 200 && cHome.body.includes('Cardápio Digital') && !cHome.body.includes('Criar conta')
+    && cPainel.status === 404 && cAdmin.status === 404 && cPortal.status === 404 && cPortalJs.status === 404,
+    `home=${cHome.status} /painel=${cPainel.status} /admin=${cAdmin.status} /portal=${cPortal.status}`);
   const aHome = await hostGet(B, 'admin.example.com', '/');
   const pAdmin = await hostGet(B, 'painel.example.com', '/admin');
   check('B admin.* só super-admin + noindex', aHome.status === 200 && aHome.body.includes('Administração da plataforma') && (aHome.headers['x-robots-tag'] || '').includes('noindex') && pAdmin.status === 404,

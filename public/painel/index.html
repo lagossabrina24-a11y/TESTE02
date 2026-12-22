@@ -42,8 +42,8 @@
         <option value="outro">Outro</option>
       </select></label>
       <label class="field">WhatsApp da loja (com DDD)<input name="whatsapp" required placeholder="(11) 98888-0000"></label>
-      <label class="field">Crie sua senha do dono<input name="password" type="password" required minlength="6" autocomplete="new-password"></label>
-      <label class="field">Repita a senha<input name="password2" type="password" required minlength="6" autocomplete="new-password"></label>
+      <label class="field">Crie sua senha do dono (mínimo 8 caracteres)<input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+      <label class="field">Repita a senha<input name="password2" type="password" required minlength="8" autocomplete="new-password"></label>
       <button class="btn primary big" type="submit">Criar loja e entrar</button>
       <p id="register-error" class="error"></p>
       <button class="btn" id="btn-hide-register" type="button">Já tenho loja, voltar ao login</button>
@@ -53,6 +53,7 @@
   <section id="app" class="hidden">
     <nav class="tabs" aria-label="Seções do painel">
       <button data-tab="orders" class="active" type="button">Pedidos</button>
+      <button data-tab="salon" type="button">Salão</button>
       <button data-tab="finance" type="button">Financeiro</button>
       <button data-tab="menu" type="button">Cardápio</button>
       <button data-tab="inventory" type="button">Estoque</button>

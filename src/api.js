@@ -11,6 +11,14 @@ const { nowIso } = require('./db');
 const auth = require('./auth');
 const payments = require('./payments');
 const whatsapp = require('./whatsapp');
+const { answerFinanceQuestion, shiftMonth } = require('./finance-ai');
+
+/* Taxa de serviço fixa da plataforma: R$ 0,99 em toda finalização de
+   pedido pelo cliente no cardápio (entrega e retirada), recalculada no
+   servidor — qualquer valor vindo do navegador é ignorado. Comanda do
+   salão NÃO tem taxa de serviço. Pedido manual lançado pelo dono tem a
+   taxa por padrão, mas ele pode desmarcar (includeServiceFee=false). */
+const SERVICE_FEE_CENTS = 99;
 
 const PUBLIC_TEST = String(process.env.PUBLIC_TEST || '').toLowerCase() === 'true';
 
@@ -56,7 +64,7 @@ const INITIAL_CATEGORIES = {
   restaurante: ['Pratos principais', 'Acompanhamentos', 'Bebidas', 'Sobremesas'],
   outro: ['Cardápio', 'Bebidas'],
 };
-const RESERVED_SLUGS = new Set(['admin', 'painel', 'api', 'loja', 'login', 'www', 'cardapio', 'avaliar', 'health', 'config', 'stores', 'orders', 'owner', 'auth', 'uploads', 'whatsapp', 'payments', 'robots']);
+const RESERVED_SLUGS = new Set(['admin', 'painel', 'api', 'loja', 'login', 'www', 'cardapio', 'avaliar', 'health', 'config', 'stores', 'orders', 'owner', 'auth', 'uploads', 'whatsapp', 'payments', 'robots', 'portal']);
 const registerAttempts = new Map(); // ip -> [timestamps] (limite simples antiabuso)
 function registerRateLimited(ip) {
   const now = Date.now();
@@ -218,6 +226,7 @@ function orderView(db, o, opts = {}) {
     pixQrImage: opts.includePixImage ? (o.pix_qr_image || '') : '',
     pixExpiresAt: o.pix_expires_at || '',
     status: o.status, subtotalCents: o.subtotal_cents, deliveryFeeCents: o.delivery_fee_cents,
+    serviceFeeCents: o.service_fee_cents || 0, source: o.source || 'cliente', channel: o.channel || 'cardapio',
     totalCents: o.total_cents, note: o.note, createdAt: o.created_at, items,
     review: (() => {
       const r = db.prepare('SELECT stars, comment, created_at FROM reviews WHERE order_id = ?').get(o.id);
@@ -234,6 +243,195 @@ function shiftDay(key, delta) {
   const [y, m, d] = key.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + delta));
   return dt.toISOString().slice(0, 10);
+}
+
+/* --- módulo Salão: mesas e comandas (só painel do dono) --- */
+const TAB_PAYMENT_METHODS = ['pix', 'dinheiro', 'cartao'];
+function tabView(db, t) {
+  const items = db.prepare('SELECT * FROM tab_items WHERE tab_id = ? ORDER BY id').all(t.id).map((it) => ({
+    id: it.id, productId: it.product_id, productName: it.product_name, unitPriceCents: it.unit_price_cents,
+    qty: it.qty, lineTotalCents: it.line_total_cents, note: it.note, createdAt: it.created_at,
+    addons: db.prepare('SELECT * FROM tab_item_addons WHERE tab_item_id = ? ORDER BY id').all(it.id)
+      .map((a) => ({ name: a.addon_name, priceCents: a.price_cents, qty: a.qty })),
+  }));
+  return {
+    id: t.id, establishmentId: t.establishment_id, tableId: t.table_id, tableName: t.table_name,
+    customerName: t.customer_name, status: t.status, paymentMethod: t.payment_method,
+    totalCents: t.total_cents, openedAt: t.opened_at, closedAt: t.closed_at, items,
+    // Tempos do salão: quantos itens, quando foi o último pedido e se já pediu.
+    itemsCount: items.reduce((sum, i) => sum + i.qty, 0),
+    lastItemAt: items.length ? items.map((i) => i.createdAt).sort().slice(-1)[0] : null,
+    hasOrdered: items.length > 0,
+  };
+}
+function recalcTabTotal(db, tabId) {
+  const row = db.prepare('SELECT COALESCE(SUM(line_total_cents), 0) AS total FROM tab_items WHERE tab_id = ?').get(tabId);
+  db.prepare('UPDATE tabs SET total_cents = ? WHERE id = ?').run(row.total, tabId);
+  return row.total;
+}
+function salonView(db, store) {
+  const openTabs = db.prepare("SELECT * FROM tabs WHERE establishment_id = ? AND status = 'aberta' ORDER BY opened_at, id").all(store.id)
+    .map((t) => tabView(db, t));
+  const tables = db.prepare('SELECT * FROM dining_tables WHERE establishment_id = ? ORDER BY sort, id').all(store.id).map((r) => {
+    const tabs = openTabs.filter((t) => t.tableId === r.id);
+    const lastOrders = tabs.map((t) => t.lastItemAt).filter(Boolean).sort();
+    return {
+      id: r.id, name: r.name, seats: r.seats, occupied: tabs.length > 0, openTabs: tabs.length,
+      openTotalCents: tabs.reduce((sum, t) => sum + t.totalCents, 0),
+      oldestOpenedAt: tabs.length ? tabs.map((t) => t.openedAt).sort()[0] : null,
+      // Tempos da mesa: desde quando está no local, último pedido e se já pediu.
+      openedAt: tabs.length ? tabs.map((t) => t.openedAt).sort()[0] : null,
+      lastOrderAt: lastOrders.length ? lastOrders.slice(-1)[0] : null,
+      hasOrdered: tabs.some((t) => t.hasOrdered),
+    };
+  });
+  const today = dayKey(nowIso());
+  const historyToday = db.prepare("SELECT * FROM tabs WHERE establishment_id = ? AND status != 'aberta' ORDER BY closed_at DESC, id DESC LIMIT 100").all(store.id)
+    .filter((t) => t.closed_at && dayKey(t.closed_at) === today)
+    .map((t) => tabView(db, t));
+  return { tables, openTabs, historyToday };
+}
+function createDefaultTables(db, storeId) {
+  for (let i = 1; i <= 8; i++) {
+    db.prepare('INSERT OR IGNORE INTO dining_tables (establishment_id, name, seats, sort, created_at) VALUES (?, ?, 0, ?, ?)')
+      .run(storeId, `Mesa ${i}`, i, nowIso());
+  }
+}
+
+
+/* --- financeiro mensal + lançamentos (despesas/receitas) --- */
+const FINANCE_CATEGORIES = ['Ingredientes/Mercado', 'Equipe', 'Aluguel', 'Energia/Água', 'Gás', 'Embalagens', 'Marketing', 'Taxas', 'Outros'];
+function validMonth(value) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(value || '')); }
+function currentMonth() { return dayKey(nowIso()).slice(0, 7); }
+function validEntryDate(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
+function financeEntryView(r) {
+  return {
+    id: r.id, kind: r.kind, category: r.category, description: r.description,
+    amountCents: r.amount_cents, entryDate: r.entry_date, source: r.source || 'manual',
+    shoppingItemId: r.shopping_item_id || null, createdAt: r.created_at,
+  };
+}
+/**
+ * Resumo financeiro de um mês ('YYYY-MM'), no fuso da loja (TZ_NAME/dayKey):
+ * pedidos não cancelados pela data de criação, comandas fechadas pela data
+ * de fechamento e lançamentos manuais pela entry_date. A taxa de serviço já
+ * está dentro do total do pedido — serviceFeesCents é só o detalhamento,
+ * nunca somado de novo ao faturamento.
+ */
+function financeSummary(db, storeId, month) {
+  const inMonth = (iso) => !!iso && dayKey(iso).slice(0, 7) === month;
+  const orders = db.prepare("SELECT * FROM orders WHERE establishment_id = ? AND status != 'cancelado'").all(storeId)
+    .filter((o) => inMonth(o.created_at));
+  const tabs = db.prepare("SELECT * FROM tabs WHERE establishment_id = ? AND status = 'fechada'").all(storeId)
+    .filter((t) => inMonth(t.closed_at));
+  const entries = db.prepare('SELECT * FROM finance_entries WHERE establishment_id = ? AND substr(entry_date, 1, 7) = ?').all(storeId, month);
+  const ordersRevenueCents = orders.reduce((sum, o) => sum + o.total_cents, 0);
+  const tabsRevenueCents = tabs.reduce((sum, t) => sum + t.total_cents, 0);
+  const manualIncomeCents = entries.filter((e) => e.kind === 'receita').reduce((sum, e) => sum + e.amount_cents, 0);
+  const expenses = entries.filter((e) => e.kind === 'despesa');
+  const expensesCents = expenses.reduce((sum, e) => sum + e.amount_cents, 0);
+  const byCat = new Map();
+  for (const e of expenses) {
+    const cur = byCat.get(e.category) || { category: e.category, totalCents: 0, count: 0 };
+    cur.totalCents += e.amount_cents; cur.count += 1; byCat.set(e.category, cur);
+  }
+  const topMap = new Map();
+  const addTop = (name, qty, totalCents) => {
+    const cur = topMap.get(name) || { name, qty: 0, totalCents: 0 };
+    cur.qty += qty; cur.totalCents += totalCents; topMap.set(name, cur);
+  };
+  for (const o of orders) {
+    for (const it of db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(o.id)) addTop(it.product_name, it.qty, it.line_total_cents);
+  }
+  for (const t of tabs) {
+    for (const it of db.prepare('SELECT * FROM tab_items WHERE tab_id = ?').all(t.id)) addTop(it.product_name, it.qty, it.line_total_cents);
+  }
+  const revenueCents = ordersRevenueCents + tabsRevenueCents + manualIncomeCents;
+  const salesCount = orders.length + tabs.length;
+  return {
+    month, ordersRevenueCents, tabsRevenueCents, manualIncomeCents, revenueCents,
+    serviceFeesCents: orders.reduce((sum, o) => sum + (o.service_fee_cents || 0), 0),
+    deliveryFeesCents: orders.reduce((sum, o) => sum + o.delivery_fee_cents, 0),
+    expensesCents,
+    expensesByCategory: [...byCat.values()].sort((a, b) => b.totalCents - a.totalCents),
+    resultCents: revenueCents - expensesCents,
+    ordersCount: orders.length, tabsCount: tabs.length, salesCount,
+    // Ticket médio das vendas (pedidos + comandas), sem receita manual.
+    avgTicketCents: salesCount ? Math.round((ordersRevenueCents + tabsRevenueCents) / salesCount) : 0,
+    topProducts: [...topMap.values()].sort((a, b) => b.qty - a.qty || b.totalCents - a.totalCents).slice(0, 5),
+  };
+}
+function financeComparison(current, previous) {
+  const pctOf = (delta, base) => (base ? Math.round((delta / Math.abs(base)) * 1000) / 10 : null);
+  const curCats = new Map(current.expensesByCategory.map((c) => [c.category, c.totalCents]));
+  const prevCats = new Map(previous.expensesByCategory.map((c) => [c.category, c.totalCents]));
+  return {
+    month: current.month, compareMonth: previous.month,
+    revenueDeltaCents: current.revenueCents - previous.revenueCents,
+    revenueDeltaPct: pctOf(current.revenueCents - previous.revenueCents, previous.revenueCents),
+    expensesDeltaCents: current.expensesCents - previous.expensesCents,
+    expensesDeltaPct: pctOf(current.expensesCents - previous.expensesCents, previous.expensesCents),
+    resultDeltaCents: current.resultCents - previous.resultCents,
+    resultDeltaPct: pctOf(current.resultCents - previous.resultCents, previous.resultCents),
+    categories: [...new Set([...curCats.keys(), ...prevCats.keys()])]
+      .map((category) => ({
+        category, currentCents: curCats.get(category) || 0, previousCents: prevCats.get(category) || 0,
+        deltaCents: (curCats.get(category) || 0) - (prevCats.get(category) || 0),
+      }))
+      .sort((a, b) => Math.abs(b.deltaCents) - Math.abs(a.deltaCents)),
+  };
+}
+
+/**
+ * Precifica itens de pedido SEMPRE pelo cardápio da loja (ids + quantidades;
+ * preço enviado pelo navegador é ignorado). Usado pelo pedido do cliente e
+ * pelo lançamento manual do dono.
+ */
+function priceOrderItems(db, store, itemsIn) {
+  const lines = [];
+  let subtotal = 0;
+  for (const it of itemsIn) {
+    const product = db.prepare('SELECT * FROM products WHERE id = ? AND establishment_id = ?').get(Number(it.productId), store.id);
+    if (!product || !product.available) return { error: 'Um dos produtos não está disponível nesta loja.', code: 'product_unavailable' };
+    const qty = intIn(it.qty, 1, 50, 1);
+    const addons = [];
+    let addonsTotal = 0;
+    for (const ad of Array.isArray(it.addons) ? it.addons : []) {
+      const addon = db.prepare('SELECT * FROM addons WHERE id = ? AND product_id = ?').get(Number(ad.addonId), product.id);
+      if (!addon) return { error: 'Adicional inválido para este produto.', code: 'addon_invalid' };
+      if (Number(ad.qty) > addon.max_qty) return { error: `Quantidade do adicional "${addon.name}" acima do máximo (${addon.max_qty}).`, code: 'addon_qty' };
+      const aq = intIn(ad.qty, 1, addon.max_qty, 1);
+      addons.push({ name: addon.name, priceCents: addon.price_cents, qty: aq });
+      addonsTotal += addon.price_cents * aq;
+    }
+    const lineTotal = (product.price_cents + addonsTotal) * qty;
+    subtotal += lineTotal;
+    lines.push({ product, qty, addons, lineTotal, note: str(it.note, 200) });
+  }
+  return { lines, subtotal };
+}
+function insertOrderItems(db, orderId, lines) {
+  for (const line of lines) {
+    const oi = db.prepare('INSERT INTO order_items (order_id, product_id, product_name, unit_price_cents, qty, line_total_cents, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(orderId, line.product.id, line.product.name, line.product.price_cents, line.qty, line.lineTotal, line.note);
+    for (const a of line.addons) {
+      db.prepare('INSERT INTO order_item_addons (order_item_id, addon_name, price_cents, qty) VALUES (?, ?, ?, ?)')
+        .run(Number(oi.lastInsertRowid), a.name, a.priceCents, a.qty);
+    }
+  }
+}
+function deliveryFeeFor(store, fulfillment, subtotal) {
+  return fulfillment === 'retirada' ? 0 : (store.free_above_cents > 0 && subtotal >= store.free_above_cents ? 0 : store.delivery_fee_cents);
+}
+function newTrackingCode(db) {
+  let code = auth.randomTrackingCode();
+  while (db.prepare('SELECT id FROM orders WHERE tracking_code = ?').get(code)) code = auth.randomTrackingCode();
+  return code;
 }
 
 function requireOwner(db, req, res, storeId) {
@@ -404,7 +602,7 @@ async function handleApi(db, req, res, url) {
     if (!name) { fail(res, 400, 'Nome da loja é obrigatório.'); return true; }
     if (!STORE_KINDS.includes(kind)) { fail(res, 400, 'Tipo de loja inválido. Escolha hamburgueria, pizzaria, restaurante ou outro.', 'kind_invalid'); return true; }
     if (whatsappNumber.replace(/\D/g, '').length < 10) { fail(res, 400, 'Informe o WhatsApp da loja com DDD.', 'whatsapp_invalid'); return true; }
-    if (password.length < 6) { fail(res, 400, 'A senha do dono precisa ter pelo menos 6 caracteres.'); return true; }
+    if (password.length < 8) { fail(res, 400, 'A senha do dono precisa ter pelo menos 8 caracteres.'); return true; }
     const slug = slugify(body.slug || name);
     if (!slug || slug.length < 3 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) || RESERVED_SLUGS.has(slug)) {
       fail(res, 400, 'Endereço da loja inválido. Use letras, números e hífens (mínimo 3 caracteres).', 'slug_invalid');
@@ -421,6 +619,7 @@ async function handleApi(db, req, res, url) {
     (INITIAL_CATEGORIES[kind] || INITIAL_CATEGORIES.outro).forEach((catName, i) => {
       db.prepare('INSERT INTO categories (establishment_id, name, sort) VALUES (?, ?, ?)').run(store.id, catName, i);
     });
+    createDefaultTables(db, store.id); // salão pronto: Mesa 1 a 8
     auth.audit(db, store.id, 'store_registered', store.slug);
     const s = auth.createSession(db, store.id);
     json(res, 201, {
@@ -446,6 +645,7 @@ async function handleApi(db, req, res, url) {
         intIn(body.deliveryFeeCents, 0, 100000, 0), intIn(body.etaMin, 0, 600, 30), intIn(body.etaMax, 0, 900, 50),
         intIn(body.freeAboveCents, 0, 10000000, 0), auth.hashPassword(password), nowIso());
     const store = getStoreById(db, Number(info.lastInsertRowid));
+    createDefaultTables(db, store.id);
     auth.audit(db, store.id, 'store_created', store.slug);
     json(res, 201, { store: publicStore(store) });
     return true;
@@ -515,43 +715,20 @@ async function handleApi(db, req, res, url) {
     const itemsIn = Array.isArray(body.items) ? body.items : [];
     if (!itemsIn.length) { fail(res, 400, 'O pedido precisa de pelo menos um item.'); return true; }
 
-    const lines = [];
-    let subtotal = 0;
-    for (const it of itemsIn) {
-      const product = db.prepare('SELECT * FROM products WHERE id = ? AND establishment_id = ?').get(Number(it.productId), store.id);
-      if (!product || !product.available) { fail(res, 400, 'Um dos produtos não está disponível nesta loja.', 'product_unavailable'); return true; }
-      const qty = intIn(it.qty, 1, 50, 1);
-      const addons = [];
-      let addonsTotal = 0;
-      for (const ad of Array.isArray(it.addons) ? it.addons : []) {
-        const addon = db.prepare('SELECT * FROM addons WHERE id = ? AND product_id = ?').get(Number(ad.addonId), product.id);
-        if (!addon) { fail(res, 400, 'Adicional inválido para este produto.', 'addon_invalid'); return true; }
-        const aq = intIn(ad.qty, 1, addon.max_qty, 1);
-        if (Number(ad.qty) > addon.max_qty) { fail(res, 400, `Quantidade do adicional "${addon.name}" acima do máximo (${addon.max_qty}).`, 'addon_qty'); return true; }
-        addons.push({ name: addon.name, priceCents: addon.price_cents, qty: aq });
-        addonsTotal += addon.price_cents * aq;
-      }
-      const lineTotal = (product.price_cents + addonsTotal) * qty;
-      subtotal += lineTotal;
-      lines.push({ product, qty, addons, lineTotal, note: str(it.note, 200) });
-    }
-    const fee = fulfillment === 'retirada' ? 0 : (store.free_above_cents > 0 && subtotal >= store.free_above_cents ? 0 : store.delivery_fee_cents);
-    const total = subtotal + fee;
-    let trackingCode = auth.randomTrackingCode();
-    while (db.prepare('SELECT id FROM orders WHERE tracking_code = ?').get(trackingCode)) trackingCode = auth.randomTrackingCode();
+    const priced = priceOrderItems(db, store, itemsIn);
+    if (priced.error) { fail(res, 400, priced.error, priced.code); return true; }
+    const { lines, subtotal } = priced;
+    const fee = deliveryFeeFor(store, fulfillment, subtotal);
+    // Taxa de serviço fixa de R$ 0,99 (entrega e retirada), do servidor.
+    const serviceFee = SERVICE_FEE_CENTS;
+    const total = subtotal + fee + serviceFee;
+    const trackingCode = newTrackingCode(db);
 
-    const info = db.prepare(`INSERT INTO orders (establishment_id, tracking_code, customer_name, customer_whatsapp, fulfillment, address, payment_method, payment_status, status, subtotal_cents, delivery_fee_cents, total_cents, note, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'aguardando_pagamento', 'novo', ?, ?, ?, ?, ?)`)
-      .run(store.id, trackingCode, customerName, customerWhatsapp, fulfillment, str(body.address, 300), paymentMethod, subtotal, fee, total, str(body.note, 300), nowIso());
+    const info = db.prepare(`INSERT INTO orders (establishment_id, tracking_code, customer_name, customer_whatsapp, fulfillment, address, payment_method, payment_status, status, subtotal_cents, delivery_fee_cents, service_fee_cents, source, channel, total_cents, note, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'aguardando_pagamento', 'novo', ?, ?, ?, 'cliente', 'cardapio', ?, ?, ?)`)
+      .run(store.id, trackingCode, customerName, customerWhatsapp, fulfillment, str(body.address, 300), paymentMethod, subtotal, fee, serviceFee, total, str(body.note, 300), nowIso());
     const orderId = Number(info.lastInsertRowid);
-    for (const line of lines) {
-      const oi = db.prepare('INSERT INTO order_items (order_id, product_id, product_name, unit_price_cents, qty, line_total_cents, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(orderId, line.product.id, line.product.name, line.product.price_cents, line.qty, line.lineTotal, line.note);
-      for (const a of line.addons) {
-        db.prepare('INSERT INTO order_item_addons (order_item_id, addon_name, price_cents, qty) VALUES (?, ?, ?, ?)')
-          .run(Number(oi.lastInsertRowid), a.name, a.priceCents, a.qty);
-      }
-    }
+    insertOrderItems(db, orderId, lines);
     let order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
     try {
       const charge = await payments.createCharge({ db, order, store, customerCpfCnpj });
@@ -821,6 +998,7 @@ async function handleApi(db, req, res, url) {
         if (!cat) { fail(res, 400, 'Categoria inválida para esta loja.'); return true; }
         const image = validProductImage(db, store.id, body.image);
         if (!image.ok) { fail(res, 400, 'Foto inválida para esta loja. Envie a foto pelo painel antes de salvar o produto.', 'photo_invalid'); return true; }
+        if (!str(body.name, 80)) { fail(res, 400, 'Nome do produto é obrigatório.'); return true; }
         const info = db.prepare('INSERT INTO products (establishment_id, category_id, name, description, price_cents, image, model_kind, available) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .run(store.id, cat.id, str(body.name, 80), str(body.description, 300), intIn(body.priceCents, 0, 10000000, 0), image.value, str(body.modelKind, 20) || 'plate', body.available === false ? 0 : 1);
         saveAddons(Number(info.lastInsertRowid));
@@ -834,8 +1012,14 @@ async function handleApi(db, req, res, url) {
         const newPrice = intIn(body.priceCents, 0, 10000000, product.price_cents);
         const image = validProductImage(db, store.id, body.image === undefined ? product.image : body.image);
         if (!image.ok) { fail(res, 400, 'Foto inválida para esta loja. Envie a foto pelo painel antes de salvar o produto.', 'photo_invalid'); return true; }
-        db.prepare('UPDATE products SET name = ?, description = ?, price_cents = ?, image = ?, model_kind = ?, available = ? WHERE id = ?')
-          .run(str(body.name, 80) || product.name, str(body.description, 300), newPrice, image.value || product.image, str(body.modelKind, 20) || product.model_kind, body.available === false ? 0 : 1, product.id);
+        let categoryId = product.category_id;
+        if (body.categoryId !== undefined && body.categoryId !== null && body.categoryId !== '') {
+          const cat = db.prepare('SELECT * FROM categories WHERE id = ? AND establishment_id = ?').get(Number(body.categoryId), store.id);
+          if (!cat) { fail(res, 400, 'Categoria inválida para esta loja.'); return true; }
+          categoryId = cat.id;
+        }
+        db.prepare('UPDATE products SET category_id = ?, name = ?, description = ?, price_cents = ?, image = ?, model_kind = ?, available = ? WHERE id = ?')
+          .run(categoryId, str(body.name, 80) || product.name, body.description === undefined ? product.description : str(body.description, 300), newPrice, image.value || product.image, str(body.modelKind, 20) || product.model_kind, body.available === undefined ? product.available : (body.available === false ? 0 : 1), product.id);
         saveAddons(product.id);
         if (image.value && image.value !== product.image) deleteUploadIfOwned(db, store.id, product.image);
         if (newPrice !== product.price_cents) auth.audit(db, store.id, 'price_changed', `${product.name}: ${product.price_cents} -> ${newPrice}`);
@@ -850,6 +1034,39 @@ async function handleApi(db, req, res, url) {
         const limit = intIn(url.searchParams.get('limit'), 1, 100, 60);
         const rows = db.prepare('SELECT * FROM orders WHERE establishment_id = ? ORDER BY id DESC LIMIT ?').all(store.id, limit);
         json(res, 200, { orders: rows.map((o) => orderView(db, o)) });
+        return true;
+      }
+      // Lançamento manual (telefone/balcão/WhatsApp recebido fora do
+      // cardápio): preço recalculado no servidor, nasce 'novo' no quadro.
+      // Taxa de serviço de R$ 0,99 entra por padrão; o dono pode desmarcar
+      // (includeServiceFee=false) quando combinou o pedido sem a taxa.
+      // Sem cobrança automática (Pix real é Asaas) e sem WhatsApp automático.
+      if (method === 'POST' && rest[1] === 'manual' && rest.length === 2) {
+        const customerName = str(body.customerName, 80);
+        const customerWhatsapp = str(body.customerWhatsapp, 30);
+        const fulfillment = body.fulfillment === 'retirada' ? 'retirada' : 'entrega';
+        const channel = str(body.channel, 20).toLowerCase() || 'telefone';
+        const paymentMethod = ['pix', 'cartao', 'dinheiro'].includes(body.paymentMethod) ? body.paymentMethod : 'dinheiro';
+        if (!customerName) { fail(res, 400, 'Informe o nome do cliente.'); return true; }
+        if (customerWhatsapp && customerWhatsapp.replace(/\D/g, '').length < 8) { fail(res, 400, 'WhatsApp do cliente inválido.'); return true; }
+        if (!['telefone', 'balcao', 'whatsapp'].includes(channel)) { fail(res, 400, 'Canal inválido. Escolha telefone, balcão ou WhatsApp.', 'channel_invalid'); return true; }
+        if (fulfillment === 'entrega' && !str(body.address, 300)) { fail(res, 400, 'Informe o endereço de entrega.'); return true; }
+        const itemsIn = Array.isArray(body.items) ? body.items : [];
+        if (!itemsIn.length) { fail(res, 400, 'O pedido precisa de pelo menos um item.'); return true; }
+        const priced = priceOrderItems(db, store, itemsIn);
+        if (priced.error) { fail(res, 400, priced.error, priced.code); return true; }
+        const fee = deliveryFeeFor(store, fulfillment, priced.subtotal);
+        const serviceFee = body.includeServiceFee === false ? 0 : SERVICE_FEE_CENTS;
+        const total = priced.subtotal + fee + serviceFee;
+        const paymentStatus = paymentMethod === 'dinheiro' ? 'pagar_na_entrega' : 'aguardando_pagamento';
+        const info = db.prepare(`INSERT INTO orders (establishment_id, tracking_code, customer_name, customer_whatsapp, fulfillment, address, payment_method, payment_status, status, subtotal_cents, delivery_fee_cents, service_fee_cents, source, channel, total_cents, note, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'novo', ?, ?, ?, 'manual', ?, ?, ?, ?)`)
+          .run(store.id, newTrackingCode(db), customerName, customerWhatsapp, fulfillment, str(body.address, 300),
+            paymentMethod, paymentStatus, priced.subtotal, fee, serviceFee, channel, total, str(body.note, 300), nowIso());
+        const orderId = Number(info.lastInsertRowid);
+        insertOrderItems(db, orderId, priced.lines);
+        auth.audit(db, store.id, 'manual_order_created', `#${orderId} ${channel} ${total}`);
+        json(res, 201, { order: orderView(db, db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId)) });
         return true;
       }
       const order = db.prepare('SELECT * FROM orders WHERE id = ? AND establishment_id = ?').get(Number(rest[1]), store.id);
@@ -876,42 +1093,141 @@ async function handleApi(db, req, res, url) {
       }
     }
 
-    if (method === 'GET' && rest[0] === 'finance') {
+    if (method === 'GET' && rest[0] === 'finance' && rest.length === 1) {
       const rows = db.prepare("SELECT * FROM orders WHERE establishment_id = ? AND status != 'cancelado'").all(store.id);
+      // Comandas fechadas do salão entram como venda na data do fechamento
+      // (sem dupla contagem: pedido de delivery e comanda são registros
+      // distintos). Contagens/ticket somam pedidos + comandas fechadas.
+      const closedTabs = db.prepare("SELECT * FROM tabs WHERE establishment_id = ? AND status = 'fechada'").all(store.id);
+      const sales = [
+        ...rows.map((o) => ({ at: o.created_at, totalCents: o.total_cents })),
+        ...closedTabs.map((t) => ({ at: t.closed_at, totalCents: t.total_cents })),
+      ];
       const today = dayKey(nowIso());
-      const sum = (pred) => rows.filter(pred).reduce((s, o) => s + o.total_cents, 0);
-      const count = (pred) => rows.filter(pred).length;
-      const inLast = (o, days) => dayKey(o.created_at) >= shiftDay(today, -(days - 1));
-      const last30 = rows.filter((o) => inLast(o, 30));
+      const sum = (pred) => sales.filter(pred).reduce((s, o) => s + o.totalCents, 0);
+      const count = (pred) => sales.filter(pred).length;
+      const inLast = (o, days) => dayKey(o.at) >= shiftDay(today, -(days - 1));
+      const last30 = sales.filter((o) => inLast(o, 30));
       const daily = [];
       for (let i = 6; i >= 0; i--) {
         const key = shiftDay(today, -i);
-        daily.push({ day: dayLabel(key), totalCents: sum((o) => dayKey(o.created_at) === key) });
+        daily.push({ day: dayLabel(key), totalCents: sum((o) => dayKey(o.at) === key) });
       }
       const topMap = new Map();
-      for (const o of last30) {
-        for (const it of db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(o.id)) {
-          const cur = topMap.get(it.product_name) || { name: it.product_name, qty: 0, totalCents: 0 };
-          cur.qty += it.qty; cur.totalCents += it.line_total_cents; topMap.set(it.product_name, cur);
-        }
+      const addTop = (name, qty, totalCents) => {
+        const cur = topMap.get(name) || { name, qty: 0, totalCents: 0 };
+        cur.qty += qty; cur.totalCents += totalCents; topMap.set(name, cur);
+      };
+      for (const o of rows.filter((x) => dayKey(x.created_at) >= shiftDay(today, -29))) {
+        for (const it of db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(o.id)) addTop(it.product_name, it.qty, it.line_total_cents);
       }
+      for (const it of db.prepare(`SELECT ti.* FROM tab_items ti JOIN tabs t ON t.id = ti.tab_id
+        WHERE t.establishment_id = ? AND t.status = 'fechada'`).all(store.id)) {
+        const tab = closedTabs.find((t) => t.id === it.tab_id);
+        if (tab && dayKey(tab.closed_at) >= shiftDay(today, -29)) addTop(it.product_name, it.qty, it.line_total_cents);
+      }
+      const salonToday = closedTabs.filter((t) => dayKey(t.closed_at) === today);
+      // Resumo mensal + comparativo (campos legados acima são mantidos).
+      const monthParam = url.searchParams.get('month');
+      const compareParam = url.searchParams.get('compare');
+      if (monthParam && !validMonth(monthParam)) { fail(res, 400, 'Mês inválido. Use o formato AAAA-MM.', 'month_invalid'); return true; }
+      if (compareParam && !validMonth(compareParam)) { fail(res, 400, 'Mês de comparação inválido. Use o formato AAAA-MM.', 'month_invalid'); return true; }
+      const month = monthParam || currentMonth();
+      const compareMonth = compareParam || shiftMonth(month, -1);
+      const summary = financeSummary(db, store.id, month);
+      const previous = financeSummary(db, store.id, compareMonth);
       json(res, 200, {
-        todayCents: sum((o) => dayKey(o.created_at) === today), todayOrders: count((o) => dayKey(o.created_at) === today),
+        month, compareMonth, summary, previous, comparison: financeComparison(summary, previous),
+        categories: FINANCE_CATEGORIES,
+        todayCents: sum((o) => dayKey(o.at) === today), todayOrders: count((o) => dayKey(o.at) === today),
         weekCents: sum((o) => inLast(o, 7)), weekOrders: count((o) => inLast(o, 7)),
         monthCents: sum((o) => inLast(o, 30)), monthOrders: count((o) => inLast(o, 30)),
-        avgTicketCents: last30.length ? Math.round(last30.reduce((s, o) => s + o.total_cents, 0) / last30.length) : 0,
-        pendingCount: count((o) => o.status === 'novo'),
+        avgTicketCents: last30.length ? Math.round(last30.reduce((s, o) => s + o.totalCents, 0) / last30.length) : 0,
+        pendingCount: rows.filter((o) => o.status === 'novo').length,
+        salonTodayCents: salonToday.reduce((s, t) => s + t.total_cents, 0),
+        salonTodayCount: salonToday.length,
         daily, topProducts: [...topMap.values()].sort((a, b) => b.qty - a.qty).slice(0, 5),
       });
       return true;
     }
 
+
+    // Lançamentos do financeiro (despesas/receitas) — só o dono, isolado.
+    if (rest[0] === 'finance' && rest[1] === 'entries') {
+      const parseEntry = (base) => {
+        const kind = str(body.kind ?? base?.kind, 20).toLowerCase();
+        const category = str(body.category ?? base?.category, 60) || 'Outros';
+        const description = str(body.description ?? base?.description, 200);
+        const amountCents = body.amountCents === undefined ? base?.amount_cents : Number(body.amountCents);
+        const entryDate = str(body.entryDate ?? base?.entry_date, 10);
+        if (!['despesa', 'receita'].includes(kind)) return { error: 'Tipo inválido. Escolha despesa ou receita.', code: 'kind_invalid' };
+        if (!Number.isInteger(amountCents) || amountCents <= 0 || amountCents > 100000000) return { error: 'Valor precisa ser maior que zero (em centavos).', code: 'amount_invalid' };
+        if (!validEntryDate(entryDate)) return { error: 'Data inválida. Use o formato AAAA-MM-DD.', code: 'date_invalid' };
+        return { kind, category, description, amountCents, entryDate };
+      };
+      if (method === 'GET' && rest.length === 2) {
+        const monthParam = url.searchParams.get('month');
+        if (monthParam && !validMonth(monthParam)) { fail(res, 400, 'Mês inválido. Use o formato AAAA-MM.', 'month_invalid'); return true; }
+        const rows = monthParam
+          ? db.prepare('SELECT * FROM finance_entries WHERE establishment_id = ? AND substr(entry_date, 1, 7) = ? ORDER BY entry_date DESC, id DESC').all(store.id, monthParam)
+          : db.prepare('SELECT * FROM finance_entries WHERE establishment_id = ? ORDER BY entry_date DESC, id DESC LIMIT 200').all(store.id);
+        json(res, 200, { month: monthParam || null, entries: rows.map(financeEntryView), categories: FINANCE_CATEGORIES });
+        return true;
+      }
+      if (method === 'POST' && rest.length === 2) {
+        const parsed = parseEntry(null);
+        if (parsed.error) { fail(res, 400, parsed.error, parsed.code); return true; }
+        const info = db.prepare(`INSERT INTO finance_entries (establishment_id, kind, category, description, amount_cents, entry_date, source, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, 'manual', ?)`)
+          .run(store.id, parsed.kind, parsed.category, parsed.description, parsed.amountCents, parsed.entryDate, nowIso());
+        auth.audit(db, store.id, 'finance_entry_created', `${parsed.kind} ${parsed.category} ${parsed.amountCents}`);
+        json(res, 201, { entry: financeEntryView(db.prepare('SELECT * FROM finance_entries WHERE id = ?').get(Number(info.lastInsertRowid))) });
+        return true;
+      }
+      const entry = db.prepare('SELECT * FROM finance_entries WHERE id = ? AND establishment_id = ?').get(Number(rest[2]), store.id);
+      if (!entry) { fail(res, 404, 'Lançamento não encontrado nesta loja.', 'not_found'); return true; }
+      if (method === 'PUT' && rest.length === 3) {
+        const parsed = parseEntry(entry);
+        if (parsed.error) { fail(res, 400, parsed.error, parsed.code); return true; }
+        db.prepare('UPDATE finance_entries SET kind = ?, category = ?, description = ?, amount_cents = ?, entry_date = ? WHERE id = ?')
+          .run(parsed.kind, parsed.category, parsed.description, parsed.amountCents, parsed.entryDate, entry.id);
+        auth.audit(db, store.id, 'finance_entry_updated', `#${entry.id}`);
+        json(res, 200, { entry: financeEntryView(db.prepare('SELECT * FROM finance_entries WHERE id = ?').get(entry.id)) });
+        return true;
+      }
+      if (method === 'DELETE' && rest.length === 3) {
+        db.prepare('DELETE FROM finance_entries WHERE id = ?').run(entry.id);
+        auth.audit(db, store.id, 'finance_entry_deleted', `#${entry.id}`);
+        json(res, 200, { ok: true });
+        return true;
+      }
+      fail(res, 404, 'Rota do financeiro não encontrada.', 'not_found');
+      return true;
+    }
+    // "Pergunte ao financeiro": análise automática determinística dos dados
+    // da loja (sem chave externa, sem fingir modelo de linguagem).
+    if (method === 'POST' && rest[0] === 'finance' && rest[1] === 'ask' && rest.length === 2) {
+      const question = str(body.question, 300);
+      if (!question) { fail(res, 400, 'Escreva uma pergunta sobre o financeiro da loja.'); return true; }
+      const cur = currentMonth();
+      const summaries = {};
+      for (let i = 0; i <= 14; i++) {
+        const m = shiftMonth(cur, -i);
+        summaries[m] = financeSummary(db, store.id, m);
+      }
+      const lowStock = db.prepare('SELECT * FROM inventory_items WHERE establishment_id = ? AND qty <= min_qty ORDER BY name').all(store.id)
+        .map((r) => ({ name: r.name, qty: r.qty, unit: r.unit, minQty: r.min_qty }));
+      json(res, 200, answerFinanceQuestion({ question, currentMonth: cur, summaries, lowStock }));
+      return true;
+    }
+
     if (rest[0] === 'inventory') {
-      const view = (r) => ({ id: r.id, name: r.name, qty: r.qty, unit: r.unit, minQty: r.min_qty, low: r.qty <= r.min_qty });
+      const view = (r) => ({ id: r.id, name: r.name, qty: r.qty, unit: r.unit, minQty: r.min_qty, costCents: r.cost_cents || 0, low: r.qty <= r.min_qty });
       if (method === 'GET') { json(res, 200, { items: db.prepare('SELECT * FROM inventory_items WHERE establishment_id = ? ORDER BY name').all(store.id).map(view) }); return true; }
       if (method === 'POST' && rest.length === 1) {
-        const info = db.prepare('INSERT INTO inventory_items (establishment_id, name, qty, unit, min_qty) VALUES (?, ?, ?, ?, ?)')
-          .run(store.id, str(body.name, 80), Number(body.qty) || 0, str(body.unit, 10) || 'un', Number(body.minQty) || 0);
+        if (!str(body.name, 80)) { fail(res, 400, 'Nome do item é obrigatório.'); return true; }
+        const info = db.prepare('INSERT INTO inventory_items (establishment_id, name, qty, unit, min_qty, cost_cents) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(store.id, str(body.name, 80), Number(body.qty) || 0, str(body.unit, 10) || 'un', Number(body.minQty) || 0, intIn(body.costCents, 0, 100000000, 0));
         json(res, 201, { id: Number(info.lastInsertRowid) });
         return true;
       }
@@ -924,8 +1240,9 @@ async function handleApi(db, req, res, url) {
         return true;
       }
       if (method === 'PUT') {
-        db.prepare('UPDATE inventory_items SET name = ?, qty = ?, unit = ?, min_qty = ? WHERE id = ?')
-          .run(str(body.name, 80) || item.name, Number(body.qty ?? item.qty), str(body.unit, 10) || item.unit, Number(body.minQty ?? item.min_qty), item.id);
+        db.prepare('UPDATE inventory_items SET name = ?, qty = ?, unit = ?, min_qty = ?, cost_cents = ? WHERE id = ?')
+          .run(str(body.name, 80) || item.name, Number(body.qty ?? item.qty), str(body.unit, 10) || item.unit, Number(body.minQty ?? item.min_qty),
+            body.costCents === undefined ? (item.cost_cents || 0) : intIn(body.costCents, 0, 100000000, 0), item.id);
         json(res, 200, { ok: true });
         return true;
       }
@@ -933,33 +1250,229 @@ async function handleApi(db, req, res, url) {
     }
 
     if (rest[0] === 'shopping') {
-      const view = (r) => ({ id: r.id, name: r.name, qty: r.qty, unit: r.unit, bought: !!r.bought, createdAt: r.created_at });
+      const view = (r) => ({
+        id: r.id, name: r.name, qty: r.qty, unit: r.unit, bought: !!r.bought, createdAt: r.created_at,
+        estimatedPriceCents: r.estimated_price_cents || 0, paidPriceCents: r.paid_price_cents || 0, boughtAt: r.bought_at || '',
+      });
       if (method === 'GET') { json(res, 200, { items: db.prepare('SELECT * FROM shopping_items WHERE establishment_id = ? ORDER BY bought, id DESC').all(store.id).map(view) }); return true; }
       if (method === 'POST' && rest[1] === 'from-low-stock') {
         const low = db.prepare('SELECT * FROM inventory_items WHERE establishment_id = ? AND qty <= min_qty').all(store.id);
         let added = 0;
         for (const item of low) {
           const exists = db.prepare('SELECT id FROM shopping_items WHERE establishment_id = ? AND name = ? AND bought = 0').get(store.id, item.name);
-          if (!exists) { db.prepare('INSERT INTO shopping_items (establishment_id, name, qty, unit, bought, created_at) VALUES (?, ?, ?, ?, 0, ?)').run(store.id, item.name, Math.max(1, item.min_qty - item.qty + 1), item.unit, nowIso()); added++; }
+          if (!exists) {
+            const needQty = Math.max(1, item.min_qty - item.qty + 1);
+            const estimated = Math.round((item.cost_cents || 0) * needQty);
+            db.prepare('INSERT INTO shopping_items (establishment_id, name, qty, unit, bought, estimated_price_cents, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)')
+              .run(store.id, item.name, needQty, item.unit, estimated, nowIso());
+            added++;
+          }
         }
         json(res, 200, { added });
         return true;
       }
-      if (method === 'POST') {
-        const info = db.prepare('INSERT INTO shopping_items (establishment_id, name, qty, unit, bought, created_at) VALUES (?, ?, ?, ?, 0, ?)')
-          .run(store.id, str(body.name, 80), Number(body.qty) || 1, str(body.unit, 10) || 'un', nowIso());
+      if (method === 'POST' && rest.length === 1) {
+        if (!str(body.name, 80)) { fail(res, 400, 'Nome do item é obrigatório.'); return true; }
+        const info = db.prepare('INSERT INTO shopping_items (establishment_id, name, qty, unit, bought, estimated_price_cents, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)')
+          .run(store.id, str(body.name, 80), Number(body.qty) || 1, str(body.unit, 10) || 'un', intIn(body.estimatedPriceCents, 0, 100000000, 0), nowIso());
         json(res, 201, { id: Number(info.lastInsertRowid) });
         return true;
       }
       const item = db.prepare('SELECT * FROM shopping_items WHERE id = ? AND establishment_id = ?').get(Number(rest[1]), store.id);
       if (!item) { fail(res, 404, 'Item da lista não encontrado nesta loja.', 'not_found'); return true; }
+      // Marcar comprado gerando despesa e/ou entrada no estoque.
+      // Repetir a compra do mesmo item responde 409 (não duplica despesa
+      // nem estoque); para comprar de novo, desmarque ou crie outro item.
+      if (method === 'POST' && rest[2] === 'buy' && rest.length === 3) {
+        if (item.bought) { fail(res, 409, 'Este item já foi marcado como comprado. Desmarque antes de registrar outra compra.', 'already_bought'); return true; }
+        const paidPriceCents = intIn(body.paidPriceCents, 0, 100000000, 0);
+        const generateExpense = body.generateExpense === true;
+        const addToStock = body.addToStock === true;
+        db.prepare('UPDATE shopping_items SET bought = 1, paid_price_cents = ?, bought_at = ? WHERE id = ?')
+          .run(paidPriceCents, nowIso(), item.id);
+        let expense = null;
+        if (generateExpense && paidPriceCents > 0) {
+          const info = db.prepare(`INSERT INTO finance_entries (establishment_id, kind, category, description, amount_cents, entry_date, source, shopping_item_id, created_at)
+            VALUES (?, 'despesa', 'Ingredientes/Mercado', ?, ?, ?, 'lista_mercado', ?, ?)`)
+            .run(store.id, `Compra na lista de mercado: ${item.name}`, paidPriceCents, dayKey(nowIso()), item.id, nowIso());
+          expense = financeEntryView(db.prepare('SELECT * FROM finance_entries WHERE id = ?').get(Number(info.lastInsertRowid)));
+        }
+        let inventoryItem = null;
+        if (addToStock) {
+          const unitCost = paidPriceCents > 0 && item.qty > 0 ? Math.round(paidPriceCents / item.qty) : 0;
+          const existing = db.prepare('SELECT * FROM inventory_items WHERE establishment_id = ? AND lower(name) = lower(?)').get(store.id, item.name);
+          if (existing) {
+            db.prepare('UPDATE inventory_items SET qty = ?, cost_cents = ? WHERE id = ?')
+              .run(existing.qty + item.qty, unitCost || existing.cost_cents || 0, existing.id);
+            inventoryItem = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(existing.id);
+          } else {
+            const info = db.prepare('INSERT INTO inventory_items (establishment_id, name, qty, unit, min_qty, cost_cents) VALUES (?, ?, ?, ?, 0, ?)')
+              .run(store.id, item.name, item.qty, item.unit, unitCost);
+            inventoryItem = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(Number(info.lastInsertRowid));
+          }
+          inventoryItem = {
+            id: inventoryItem.id, name: inventoryItem.name, qty: inventoryItem.qty, unit: inventoryItem.unit,
+            minQty: inventoryItem.min_qty, costCents: inventoryItem.cost_cents || 0, low: inventoryItem.qty <= inventoryItem.min_qty,
+          };
+        }
+        auth.audit(db, store.id, 'shopping_item_bought', `${item.name} ${paidPriceCents}`);
+        json(res, 200, { item: view(db.prepare('SELECT * FROM shopping_items WHERE id = ?').get(item.id)), expense, inventoryItem });
+        return true;
+      }
       if (method === 'PUT') {
-        db.prepare('UPDATE shopping_items SET name = ?, qty = ?, unit = ?, bought = ? WHERE id = ?')
-          .run(str(body.name, 80) || item.name, Number(body.qty ?? item.qty), str(body.unit, 10) || item.unit, body.bought ? 1 : 0, item.id);
+        const bought = body.bought === undefined ? item.bought : (body.bought ? 1 : 0);
+        db.prepare('UPDATE shopping_items SET name = ?, qty = ?, unit = ?, bought = ?, estimated_price_cents = ?, paid_price_cents = ?, bought_at = ? WHERE id = ?')
+          .run(str(body.name, 80) || item.name, Number(body.qty ?? item.qty), str(body.unit, 10) || item.unit, bought,
+            body.estimatedPriceCents === undefined ? (item.estimated_price_cents || 0) : intIn(body.estimatedPriceCents, 0, 100000000, 0),
+            body.paidPriceCents === undefined ? (item.paid_price_cents || 0) : intIn(body.paidPriceCents, 0, 100000000, 0),
+            bought ? (item.bought_at || nowIso()) : '', item.id);
         json(res, 200, { ok: true });
         return true;
       }
       if (method === 'DELETE') { db.prepare('DELETE FROM shopping_items WHERE id = ?').run(item.id); json(res, 200, { ok: true }); return true; }
+    }
+
+    // --- salão: mesas e comandas (só dono, isolamento por loja) ---
+    if (rest[0] === 'salon' || rest[0] === 'tables' || rest[0] === 'tabs') {
+      if (method === 'GET' && rest[0] === 'salon' && rest.length === 1) {
+        json(res, 200, salonView(db, store));
+        return true;
+      }
+      if (rest[0] === 'tables') {
+        if (method === 'POST' && rest[1] === 'setup') {
+          const count = intIn(body.count, 1, 50, 8);
+          const before = db.prepare('SELECT COUNT(*) AS n FROM dining_tables WHERE establishment_id = ?').get(store.id).n;
+          for (let i = 1; i <= count; i++) {
+            db.prepare('INSERT OR IGNORE INTO dining_tables (establishment_id, name, seats, sort, created_at) VALUES (?, ?, 0, ?, ?)')
+              .run(store.id, `Mesa ${i}`, i, nowIso());
+          }
+          const after = db.prepare('SELECT COUNT(*) AS n FROM dining_tables WHERE establishment_id = ?').get(store.id).n;
+          auth.audit(db, store.id, 'tables_setup', `${after - before} mesa(s) criada(s)`);
+          json(res, 201, { created: after - before, ...salonView(db, store) });
+          return true;
+        }
+        if (method === 'POST' && rest.length === 1) {
+          const name = str(body.name, 40);
+          if (!name) { fail(res, 400, 'Nome/número da mesa é obrigatório.'); return true; }
+          const total = db.prepare('SELECT COUNT(*) AS n FROM dining_tables WHERE establishment_id = ?').get(store.id).n;
+          if (total >= 200) { fail(res, 409, 'Limite de mesas da loja atingido.', 'table_limit'); return true; }
+          const dup = db.prepare('SELECT id FROM dining_tables WHERE establishment_id = ? AND lower(name) = lower(?)').get(store.id, name);
+          if (dup) { fail(res, 409, 'Já existe uma mesa com esse nome nesta loja.', 'table_exists'); return true; }
+          const info = db.prepare('INSERT INTO dining_tables (establishment_id, name, seats, sort, created_at) VALUES (?, ?, ?, ?, ?)')
+            .run(store.id, name, intIn(body.seats, 0, 50, 0), intIn(body.sort, 0, 999, total + 1), nowIso());
+          auth.audit(db, store.id, 'table_created', name);
+          json(res, 201, { id: Number(info.lastInsertRowid), name, seats: intIn(body.seats, 0, 50, 0) });
+          return true;
+        }
+        const table = db.prepare('SELECT * FROM dining_tables WHERE id = ? AND establishment_id = ?').get(Number(rest[1]), store.id);
+        if (!table) { fail(res, 404, 'Mesa não encontrada nesta loja.', 'not_found'); return true; }
+        if (method === 'DELETE' && rest.length === 2) {
+          const open = db.prepare("SELECT COUNT(*) AS n FROM tabs WHERE table_id = ? AND status = 'aberta'").get(table.id).n;
+          if (open > 0) { fail(res, 409, 'Esta mesa tem comanda aberta. Feche ou transfira a comanda antes de excluir a mesa.', 'table_busy'); return true; }
+          db.prepare('DELETE FROM dining_tables WHERE id = ?').run(table.id);
+          auth.audit(db, store.id, 'table_deleted', table.name);
+          json(res, 200, { ok: true });
+          return true;
+        }
+      }
+      if (rest[0] === 'tabs') {
+        if (method === 'POST' && rest.length === 1) {
+          let table = null;
+          if (body.tableId !== null && body.tableId !== undefined && body.tableId !== '') {
+            table = db.prepare('SELECT * FROM dining_tables WHERE id = ? AND establishment_id = ?').get(Number(body.tableId), store.id);
+            if (!table) { fail(res, 404, 'Mesa não encontrada nesta loja.', 'not_found'); return true; }
+          }
+          const info = db.prepare(`INSERT INTO tabs (establishment_id, table_id, table_name, customer_name, status, opened_at)
+            VALUES (?, ?, ?, ?, 'aberta', ?)`)
+            .run(store.id, table ? table.id : null, table ? table.name : '', str(body.customerName, 80), nowIso());
+          const tab = db.prepare('SELECT * FROM tabs WHERE id = ?').get(Number(info.lastInsertRowid));
+          auth.audit(db, store.id, 'tab_opened', `#${tab.id} ${table ? table.name : 'balcão'}`);
+          json(res, 201, { tab: tabView(db, tab) });
+          return true;
+        }
+        const tab = db.prepare('SELECT * FROM tabs WHERE id = ? AND establishment_id = ?').get(Number(rest[1]), store.id);
+        if (!tab) { fail(res, 404, 'Comanda não encontrada nesta loja.', 'not_found'); return true; }
+        if (method === 'GET' && rest.length === 2) { json(res, 200, { tab: tabView(db, tab) }); return true; }
+        const requireOpen = () => {
+          if (tab.status !== 'aberta') { fail(res, 409, 'Esta comanda já foi encerrada e não aceita alterações.', 'tab_closed'); return false; }
+          return true;
+        };
+        if (method === 'POST' && rest[2] === 'items' && rest.length === 3) {
+          if (!requireOpen()) return true;
+          // Preço SEMPRE do cardápio da loja; qualquer preço enviado é ignorado.
+          const product = db.prepare('SELECT * FROM products WHERE id = ? AND establishment_id = ?').get(Number(body.productId), store.id);
+          if (!product || !product.available) { fail(res, 400, 'Produto não disponível nesta loja.', 'product_unavailable'); return true; }
+          const qty = intIn(body.qty, 1, 50, 1);
+          const addons = [];
+          let addonsTotal = 0;
+          for (const ad of Array.isArray(body.addons) ? body.addons : []) {
+            const addon = db.prepare('SELECT * FROM addons WHERE id = ? AND product_id = ?').get(Number(ad.addonId), product.id);
+            if (!addon) { fail(res, 400, 'Adicional inválido para este produto.', 'addon_invalid'); return true; }
+            if (Number(ad.qty) > addon.max_qty) { fail(res, 400, `Quantidade do adicional "${addon.name}" acima do máximo (${addon.max_qty}).`, 'addon_qty'); return true; }
+            const aq = intIn(ad.qty, 1, addon.max_qty, 1);
+            addons.push({ name: addon.name, priceCents: addon.price_cents, qty: aq });
+            addonsTotal += addon.price_cents * aq;
+          }
+          const lineTotal = (product.price_cents + addonsTotal) * qty;
+          const info = db.prepare(`INSERT INTO tab_items (tab_id, product_id, product_name, unit_price_cents, qty, line_total_cents, note, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(tab.id, product.id, product.name, product.price_cents, qty, lineTotal, str(body.note, 200), nowIso());
+          for (const a of addons) {
+            db.prepare('INSERT INTO tab_item_addons (tab_item_id, addon_name, price_cents, qty) VALUES (?, ?, ?, ?)')
+              .run(Number(info.lastInsertRowid), a.name, a.priceCents, a.qty);
+          }
+          recalcTabTotal(db, tab.id);
+          auth.audit(db, store.id, 'tab_item_added', `#${tab.id} ${qty}x ${product.name}`);
+          json(res, 201, { tab: tabView(db, db.prepare('SELECT * FROM tabs WHERE id = ?').get(tab.id)) });
+          return true;
+        }
+        if (method === 'DELETE' && rest[2] === 'items' && rest.length === 4) {
+          if (!requireOpen()) return true;
+          const item = db.prepare('SELECT * FROM tab_items WHERE id = ? AND tab_id = ?').get(Number(rest[3]), tab.id);
+          if (!item) { fail(res, 404, 'Item não encontrado nesta comanda.', 'not_found'); return true; }
+          db.prepare('DELETE FROM tab_items WHERE id = ?').run(item.id);
+          recalcTabTotal(db, tab.id);
+          auth.audit(db, store.id, 'tab_item_removed', `#${tab.id} ${item.product_name}`);
+          json(res, 200, { tab: tabView(db, db.prepare('SELECT * FROM tabs WHERE id = ?').get(tab.id)) });
+          return true;
+        }
+        if (method === 'POST' && rest[2] === 'transfer') {
+          if (!requireOpen()) return true;
+          let table = null;
+          if (body.tableId !== null && body.tableId !== undefined && body.tableId !== '') {
+            table = db.prepare('SELECT * FROM dining_tables WHERE id = ? AND establishment_id = ?').get(Number(body.tableId), store.id);
+            if (!table) { fail(res, 404, 'Mesa não encontrada nesta loja.', 'not_found'); return true; }
+          }
+          db.prepare('UPDATE tabs SET table_id = ?, table_name = ? WHERE id = ?').run(table ? table.id : null, table ? table.name : '', tab.id);
+          auth.audit(db, store.id, 'tab_transferred', `#${tab.id} -> ${table ? table.name : 'balcão'}`);
+          json(res, 200, { tab: tabView(db, db.prepare('SELECT * FROM tabs WHERE id = ?').get(tab.id)) });
+          return true;
+        }
+        if (method === 'POST' && rest[2] === 'close') {
+          if (!requireOpen()) return true;
+          const paymentMethod = str(body.paymentMethod, 20).toLowerCase();
+          if (!TAB_PAYMENT_METHODS.includes(paymentMethod)) { fail(res, 400, 'Forma de pagamento inválida. Escolha Pix, dinheiro ou cartão.', 'payment_invalid'); return true; }
+          const itemsCount = db.prepare('SELECT COUNT(*) AS n FROM tab_items WHERE tab_id = ?').get(tab.id).n;
+          if (!itemsCount) { fail(res, 409, 'Comanda sem itens: adicione itens ou cancele a comanda.', 'tab_empty'); return true; }
+          const total = recalcTabTotal(db, tab.id);
+          // Pix/cartão aqui é registro do pagamento recebido no balcão,
+          // não cobrança automática pelo gateway.
+          db.prepare("UPDATE tabs SET status = 'fechada', payment_method = ?, total_cents = ?, closed_at = ? WHERE id = ?")
+            .run(paymentMethod, total, nowIso(), tab.id);
+          auth.audit(db, store.id, 'tab_closed', `#${tab.id} ${paymentMethod} ${total}`);
+          json(res, 200, { tab: tabView(db, db.prepare('SELECT * FROM tabs WHERE id = ?').get(tab.id)) });
+          return true;
+        }
+        if (method === 'POST' && rest[2] === 'cancel') {
+          if (!requireOpen()) return true;
+          db.prepare("UPDATE tabs SET status = 'cancelada', closed_at = ? WHERE id = ?").run(nowIso(), tab.id);
+          auth.audit(db, store.id, 'tab_cancelled', `#${tab.id}`);
+          json(res, 200, { tab: tabView(db, db.prepare('SELECT * FROM tabs WHERE id = ?').get(tab.id)) });
+          return true;
+        }
+      }
+      fail(res, 404, 'Rota do salão não encontrada.', 'not_found');
+      return true;
     }
 
     if (method === 'GET' && rest[0] === 'audit') {
@@ -973,4 +1486,4 @@ async function handleApi(db, req, res, url) {
   return true;
 }
 
-module.exports = { handleApi };
+module.exports = { handleApi, SERVICE_FEE_CENTS };

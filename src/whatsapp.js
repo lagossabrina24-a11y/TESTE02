@@ -114,7 +114,8 @@ function buildOrderForm(db, order, store) {
   }
   lines.push('');
   lines.push(`Subtotal: ${money(order.subtotal_cents)}`);
-  lines.push(order.fulfillment === 'retirada' ? 'Retirada no balcão (sem taxa)' : `Taxa de entrega: ${money(order.delivery_fee_cents)}`);
+  lines.push(order.fulfillment === 'retirada' ? 'Retirada no balcão (sem taxa de entrega)' : `Taxa de entrega: ${money(order.delivery_fee_cents)}`);
+  if (order.service_fee_cents) lines.push(`Taxa de serviço: ${money(order.service_fee_cents)}`);
   lines.push(`Total: ${money(order.total_cents)}`);
   lines.push(`Pagamento: ${PAYMENT_LABELS[order.payment_method] || order.payment_method}`);
   lines.push('');

@@ -1,0 +1,49 @@
+name: "Correção (algo não funcionou)"
+description: "Relatar um problema encontrado testando o Cardápio Digital"
+title: "[Correção] "
+labels: ["correção", "teste dos sócios"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por testar! Conte o que aconteceu para a gente corrigir.
+        Não coloque senhas reais nem dados de clientes aqui.
+  - type: dropdown
+    id: onde
+    attributes:
+      label: Onde aconteceu?
+      options:
+        - "Página inicial / criar conta / entrar"
+        - "Cardápio do cliente (pedir)"
+        - "Painel — Pedidos / delivery"
+        - "Painel — Salão (mesas e comandas)"
+        - "Painel — Financeiro / IA financeira"
+        - "Painel — Cardápio (produtos)"
+        - "Painel — Estoque / lista de mercado"
+        - "Outro"
+    validations:
+      required: true
+  - type: textarea
+    id: passos
+    attributes:
+      label: O que você fez, passo a passo?
+      placeholder: "Ex.: entrei na loja de teste, abri o Financeiro e perguntei..."
+    validations:
+      required: true
+  - type: textarea
+    id: esperado
+    attributes:
+      label: O que você esperava que acontecesse?
+    validations:
+      required: true
+  - type: textarea
+    id: aconteceu
+    attributes:
+      label: O que aconteceu de verdade? (mensagem de erro, tela em branco, valor errado...)
+    validations:
+      required: true
+  - type: input
+    id: aparelho
+    attributes:
+      label: Aparelho e navegador
+      placeholder: "Ex.: celular Android, Chrome / computador, Edge"

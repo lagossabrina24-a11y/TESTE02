@@ -4,8 +4,11 @@
  *   painel.<BASE_DOMAIN>    -> só o painel do dono (noindex)
  *   admin.<BASE_DOMAIN>     -> só o super-admin (noindex)
  *   api.<BASE_DOMAIN>       -> só a API
- * Sem BASE_DOMAIN (workers.dev): / e /loja/<slug> = cliente,
+ * Sem BASE_DOMAIN (workers.dev): / e /portal/ = portal da plataforma
+ * (criar conta / entrar / demonstração), /loja/<slug> = cliente,
  * /painel/ = painel, /admin/ = super-admin, /api = API.
+ * No host do cliente (cardapio.*), / continua sendo o cliente e
+ * /portal responde 404 — o cardápio nunca aponta para fora dele.
  * O app do cliente nunca recebe arquivos do painel/admin: em host de
  * cliente, /painel e /admin respondem 404.
  *
@@ -140,13 +143,17 @@ export default {
       }
       if (area === 'cliente') {
         if (url.pathname === '/painel' || url.pathname.startsWith('/painel/')
-          || url.pathname === '/admin' || url.pathname.startsWith('/admin/')) {
+          || url.pathname === '/admin' || url.pathname.startsWith('/admin/')
+          || url.pathname === '/portal' || url.pathname.startsWith('/portal/')) {
           return new Response('Não encontrado', { status: 404, headers: securityHeaders('cliente') });
         }
         return serveAsset(env, request, url, 'cliente');
       }
 
       // Serviço único / fallback por rotas (workers.dev, sem domínio)
+      if (url.pathname === '/') return serveAsset(env, request, url, 'portal');
+      if (url.pathname === '/portal') return Response.redirect(new URL('/portal/', url).toString(), 302);
+      if (url.pathname.startsWith('/portal/')) return serveAsset(env, request, url, 'portal');
       if (url.pathname === '/admin') return Response.redirect(new URL('/admin/', url).toString(), 302);
       if (url.pathname.startsWith('/admin/')) return serveAsset(env, request, url, 'admin');
       if (url.pathname === '/painel') return Response.redirect(new URL('/painel/', url).toString(), 302);

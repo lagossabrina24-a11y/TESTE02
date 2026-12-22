@@ -181,6 +181,11 @@ function migrate(db) {
   addCol('pix_qr_image', "pix_qr_image TEXT NOT NULL DEFAULT ''");
   addCol('pix_expires_at', "pix_expires_at TEXT NOT NULL DEFAULT ''");
   addCol('asaas_customer_id', "asaas_customer_id TEXT NOT NULL DEFAULT ''");
+  // Taxa de serviço fixa de R$ 0,99 por pedido do cardápio (22/12/2026) +
+  // origem/canal do pedido (cliente pelo cardápio x lançamento manual).
+  addCol('service_fee_cents', 'service_fee_cents INTEGER NOT NULL DEFAULT 0');
+  addCol('source', "source TEXT NOT NULL DEFAULT 'cliente'");
+  addCol('channel', "channel TEXT NOT NULL DEFAULT 'cardapio'");
 
   // Modelo de 3 links (09/12/2026): suspensão de loja pelo super-admin,
   // destinatário das mensagens de WhatsApp (cliente ou loja), avaliações
@@ -204,6 +209,75 @@ function migrate(db) {
       token_hash TEXT PRIMARY KEY,
       expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL
+    );
+  `);
+  // Financeiro completo (22/12/2026): lançamentos manuais de despesa/receita,
+  // preço estimado/pago na lista de mercado e custo unitário no estoque.
+  // Migração compatível: bancos antigos ganham as colunas com padrão 0/''.
+  const shopCols = new Set(db.prepare('PRAGMA table_info(shopping_items)').all().map((c) => c.name));
+  if (!shopCols.has('estimated_price_cents')) db.exec('ALTER TABLE shopping_items ADD COLUMN estimated_price_cents INTEGER NOT NULL DEFAULT 0');
+  if (!shopCols.has('paid_price_cents')) db.exec('ALTER TABLE shopping_items ADD COLUMN paid_price_cents INTEGER NOT NULL DEFAULT 0');
+  if (!shopCols.has('bought_at')) db.exec("ALTER TABLE shopping_items ADD COLUMN bought_at TEXT NOT NULL DEFAULT ''");
+  const invCols = new Set(db.prepare('PRAGMA table_info(inventory_items)').all().map((c) => c.name));
+  if (!invCols.has('cost_cents')) db.exec('ALTER TABLE inventory_items ADD COLUMN cost_cents INTEGER NOT NULL DEFAULT 0');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS finance_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      establishment_id INTEGER NOT NULL REFERENCES establishments(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('despesa', 'receita')),
+      category TEXT NOT NULL DEFAULT 'Outros',
+      description TEXT NOT NULL DEFAULT '',
+      amount_cents INTEGER NOT NULL,
+      entry_date TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'manual',
+      shopping_item_id INTEGER REFERENCES shopping_items(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_finance_est ON finance_entries(establishment_id, entry_date DESC, id DESC);
+  `);
+  // Módulo Salão (22/12/2026): mesas e comandas do atendimento presencial.
+  // Comanda fechada entra no financeiro; total sempre recalculado no
+  // servidor a partir dos itens (snapshot de nome/preço, como nos pedidos).
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS dining_tables (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      establishment_id INTEGER NOT NULL REFERENCES establishments(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      seats INTEGER NOT NULL DEFAULT 0,
+      sort INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      UNIQUE(establishment_id, name)
+    );
+    CREATE TABLE IF NOT EXISTS tabs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      establishment_id INTEGER NOT NULL REFERENCES establishments(id) ON DELETE CASCADE,
+      table_id INTEGER REFERENCES dining_tables(id) ON DELETE SET NULL,
+      table_name TEXT NOT NULL DEFAULT '',
+      customer_name TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'aberta',
+      payment_method TEXT NOT NULL DEFAULT '',
+      total_cents INTEGER NOT NULL DEFAULT 0,
+      opened_at TEXT NOT NULL,
+      closed_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_tabs_est ON tabs(establishment_id, status, opened_at DESC);
+    CREATE TABLE IF NOT EXISTS tab_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tab_id INTEGER NOT NULL REFERENCES tabs(id) ON DELETE CASCADE,
+      product_id INTEGER,
+      product_name TEXT NOT NULL,
+      unit_price_cents INTEGER NOT NULL,
+      qty INTEGER NOT NULL,
+      line_total_cents INTEGER NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS tab_item_addons (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tab_item_id INTEGER NOT NULL REFERENCES tab_items(id) ON DELETE CASCADE,
+      addon_name TEXT NOT NULL,
+      price_cents INTEGER NOT NULL,
+      qty INTEGER NOT NULL
     );
   `);
 }

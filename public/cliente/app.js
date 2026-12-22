@@ -6,6 +6,9 @@ const money = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', curr
 const STATUS_LABEL = { novo: 'Recebido', confirmado: 'Confirmado', preparando: 'Preparando', pronto_retirada: 'Pronto para retirada', saiu_para_entrega: 'Saiu para entrega', entregue: 'Entregue', cancelado: 'Cancelado' };
 const PAY_LABEL = { pago: 'Pagamento confirmado', aguardando_pagamento: 'Aguardando pagamento', pagar_na_entrega: 'Pagar na entrega/retirada', vencido: 'Pix vencido', pagamento_cancelado: 'Pagamento cancelado', estornado: 'Pagamento estornado', erro_gateway: 'Erro ao gerar o pagamento' };
 let gatewayActive = false;
+/* Taxa de serviço fixa por pedido (entrega e retirada). O valor final é
+   sempre recalculado pela loja ao confirmar; aqui é só a prévia. */
+const SERVICE_FEE_CENTS = 99;
 
 const reviewRoute = (() => {
   const m = location.pathname.match(/\/loja\/([^/]+)\/avaliar\/([^/]+)/);
@@ -341,7 +344,7 @@ function cartTotals() {
   const fulfillment = document.querySelector('[name=fulfillment]')?.value || 'entrega';
   const s = menu.store;
   const fee = fulfillment === 'retirada' ? 0 : (s.freeAboveCents > 0 && subtotal >= s.freeAboveCents ? 0 : s.deliveryFeeCents);
-  return { subtotal, fee, total: subtotal + fee };
+  return { subtotal, fee, serviceFee: SERVICE_FEE_CENTS, total: subtotal + fee + SERVICE_FEE_CENTS };
 }
 function renderCart() {
   const byId = new Map(menu.categories.flatMap((c) => c.products).map((p) => [p.id, p]));
@@ -355,9 +358,17 @@ function renderCart() {
   const t = cartTotals();
   $('#cart-totals').innerHTML = `<div class="row"><span>Subtotal</span><span>${money(t.subtotal)}</span></div>
     <div class="row"><span>Entrega</span><span>${money(t.fee)}</span></div>
+    <div class="row"><span>Taxa de serviço</span><span>${money(t.serviceFee)}</span></div>
     <div class="row grand"><span>Total estimado</span><span>${money(t.total)}</span></div>`;
 }
 
+function breakdownHtml(o) {
+  return `<div class="totals">
+    <div class="row"><span>Subtotal</span><span>${money(o.subtotalCents)}</span></div>
+    <div class="row"><span>${o.fulfillment === 'retirada' ? 'Retirada' : 'Entrega'}</span><span>${money(o.deliveryFeeCents)}</span></div>
+    <div class="row"><span>Taxa de serviço</span><span>${money(o.serviceFeeCents || 0)}</span></div>
+    <div class="row grand"><span>Total</span><span>${money(o.totalCents)}</span></div></div>`;
+}
 function payStatusHtml(o) {
   const label = PAY_LABEL[o.paymentStatus] || o.paymentStatus;
   const cls = o.paymentStatus === 'pago' ? 'ok' : (['vencido', 'pagamento_cancelado', 'estornado', 'erro_gateway'].includes(o.paymentStatus) ? 'bad' : '');
@@ -404,6 +415,7 @@ async function track(code) {
       : '');
   $('#track-result').innerHTML = `<p>Pedido <strong>#${o.id}</strong> · ${data.store.name} · <span class="status-pill">${STATUS_LABEL[o.status] || o.status}</span></p>
     <p class="muted">Total ${money(o.totalCents)} · ${o.paymentMethod} · ${o.fulfillment}</p>
+    ${breakdownHtml(o)}
     ${pixBoxHtml(o)}
     ${reviewBox}
     <ul class="timeline">${data.notifications.map((n) => `<li>${n.message}</li>`).join('')}</ul>`;
@@ -478,6 +490,7 @@ document.addEventListener('DOMContentLoaded', () => {
         : `<p><strong>Último passo:</strong> envie seu pedido para o WhatsApp da loja — ele já vai preenchido com itens, total, pagamento e seu endereço.</p>
            <a class="wa-btn" href="${data.whatsapp.storeWaLink}" target="_blank" rel="noopener">Enviar pedido para o WhatsApp da loja</a>`;
       done.innerHTML = `<h3>Pedido recebido!</h3><p>Pedido <strong>#${data.order.id}</strong> · Total <strong>${money(data.order.totalCents)}</strong></p>
+        ${breakdownHtml(data.order)}
         <div id="done-pay">${pixBoxHtml(data.order)}</div>
         ${waBox}
         <p class="muted">Guarde seu código de acompanhamento:</p><div class="code-big">${data.order.trackingCode}</div>

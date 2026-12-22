@@ -25,3 +25,25 @@ table{width:100%;border-collapse:collapse;background:#fff}th,td{padding:9px;bord
 .order{border:1px solid var(--line);border-radius:var(--radius);background:#fff;padding:14px;margin-bottom:12px}
 details{margin-top:8px}summary{cursor:pointer;font-weight:600}
 textarea{min-height:90px}
+.table-card.occupied{border-color:var(--accent);box-shadow:0 4px 18px rgba(234,88,12,.18)}
+.table-card .big-name{font-size:20px;font-weight:800}
+.tab-card{margin-bottom:12px}
+.tab-card select,.tab-card input{width:auto}
+.tab-add{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:10px 0}
+.tab-add label{font-size:13px;font-weight:600}
+.addon-qty{display:inline-flex;gap:6px;align-items:center;margin:4px 8px 4px 0;font-size:13px}
+.addon-qty input{width:58px}
+
+.board{display:grid;grid-template-columns:repeat(4,minmax(270px,1fr));gap:12px;align-items:start;overflow-x:auto;padding-bottom:8px}
+.board-col h3{margin:4px 0 10px}
+.check{display:flex;gap:8px;align-items:center;margin:10px 0;font-size:14px;font-weight:600}
+.check input{width:auto;margin:0}
+.chat{margin-top:12px;max-height:320px;overflow:auto}
+.chat p{margin:8px 0;padding:10px 12px;border-radius:12px;background:#faf7f2;border:1px solid var(--line)}
+.chat p.me{background:#ffedd5}
+.catbar{display:grid;grid-template-columns:200px 1fr 110px;gap:10px;align-items:center;margin:8px 0}
+.catbar-track{background:#f5f0ea;border-radius:999px;height:14px;overflow:hidden}
+.catbar-fill{display:block;height:100%;background:var(--accent);border-radius:999px}
+.buy-form{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.buy-form .check{margin:0;font-weight:400}
+details{margin-top:8px}summary{cursor:pointer;font-weight:600}

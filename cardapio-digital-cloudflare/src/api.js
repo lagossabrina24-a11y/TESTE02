@@ -16,6 +16,13 @@ import {
 import * as auth from './auth.js';
 import * as payments from './payments.js';
 import * as whatsapp from './whatsapp.js';
+import { parseFinanceQuestion, answerFinanceQuestion, neededMonths, shiftMonth } from './finance-ai.js';
+
+/* Taxa de serviço fixa de R$ 0,99 em toda finalização de pedido pelo
+   cardápio (entrega e retirada), recalculada no servidor. Pedido manual
+   do dono nasce com a taxa, mas ele pode desmarcar no lançamento.
+   Comanda do salão NÃO recebe taxa de serviço. */
+export const SERVICE_FEE_CENTS = 99;
 
 const ORDER_STATUSES = ['novo', 'confirmado', 'preparando', 'pronto_retirada', 'saiu_para_entrega', 'entregue', 'cancelado'];
 const TERMINAL = ['entregue', 'cancelado'];
@@ -35,7 +42,7 @@ const INITIAL_CATEGORIES = {
   restaurante: ['Pratos principais', 'Acompanhamentos', 'Bebidas', 'Sobremesas'],
   outro: ['Cardápio', 'Bebidas'],
 };
-const RESERVED_SLUGS = new Set(['admin', 'painel', 'api', 'loja', 'login', 'www', 'cardapio', 'avaliar', 'health', 'config', 'stores', 'orders', 'owner', 'auth', 'uploads', 'whatsapp', 'payments', 'robots']);
+const RESERVED_SLUGS = new Set(['admin', 'painel', 'api', 'loja', 'login', 'www', 'cardapio', 'avaliar', 'health', 'config', 'stores', 'orders', 'owner', 'auth', 'uploads', 'whatsapp', 'payments', 'robots', 'portal']);
 
 /* Fotos do dono: D1 gratuito aceita linha/BLOB de até 2 MB; limitamos a
    1,5 MB para caber com folga (o painel reduz para no máximo 1200 px). */
@@ -174,6 +181,7 @@ function assembleOrder(o, itemRows, review) {
     pixPayload: o.pix_payload || '',
     pixExpiresAt: o.pix_expires_at || '',
     status: o.status, subtotalCents: o.subtotal_cents, deliveryFeeCents: o.delivery_fee_cents,
+    serviceFeeCents: o.service_fee_cents || 0, source: o.source || 'cliente', channel: o.channel || 'cardapio',
     totalCents: o.total_cents, note: o.note, createdAt: o.created_at, items,
     review: review ? { stars: review.stars, comment: review.comment, createdAt: review.created_at } : null,
   };
@@ -210,6 +218,241 @@ async function orderViews(db, orders) {
     view.pixQrImage = '';
     return view;
   });
+}
+
+/* --- módulo Salão: mesas e comandas (só painel do dono) --- */
+const TAB_PAYMENT_METHODS = ['pix', 'dinheiro', 'cartao'];
+async function tabViews(db, tabs) {
+  if (!tabs.length) return [];
+  const ids = tabs.map((t) => t.id);
+  const marks = ids.map(() => '?').join(',');
+  const itemRows = await all(db, `
+    SELECT i.tab_id, i.id AS item_id, i.product_id, i.product_name, i.unit_price_cents, i.qty, i.line_total_cents, i.note, i.created_at AS item_created_at,
+           a.addon_name, a.price_cents AS addon_price, a.qty AS addon_qty
+    FROM tab_items i LEFT JOIN tab_item_addons a ON a.tab_item_id = i.id
+    WHERE i.tab_id IN (${marks}) ORDER BY i.tab_id, i.id, a.id`, ...ids);
+  const itemsByTab = new Map();
+  const lastItemByTab = new Map();
+  for (const r of itemRows) {
+    if (r.item_created_at && r.item_created_at > (lastItemByTab.get(r.tab_id) || '')) {
+      lastItemByTab.set(r.tab_id, r.item_created_at);
+    }
+    if (!itemsByTab.has(r.tab_id)) itemsByTab.set(r.tab_id, new Map());
+    const byItem = itemsByTab.get(r.tab_id);
+    let item = byItem.get(r.item_id);
+    if (!item) {
+      item = {
+        id: r.item_id, productId: r.product_id, productName: r.product_name,
+        unitPriceCents: r.unit_price_cents, qty: r.qty, lineTotalCents: r.line_total_cents,
+        note: r.note, addons: [],
+      };
+      byItem.set(r.item_id, item);
+    }
+    if (r.addon_name) item.addons.push({ name: r.addon_name, priceCents: r.addon_price, qty: r.addon_qty });
+  }
+  return tabs.map((t) => {
+    const items = [...(itemsByTab.get(t.id)?.values() || [])];
+    return {
+      id: t.id, establishmentId: t.establishment_id, tableId: t.table_id, tableName: t.table_name,
+      customerName: t.customer_name, status: t.status, paymentMethod: t.payment_method,
+      totalCents: t.total_cents, openedAt: t.opened_at, closedAt: t.closed_at,
+      items,
+      itemsCount: items.reduce((sum, i) => sum + i.qty, 0),
+      lastItemAt: lastItemByTab.get(t.id) || null,
+      hasOrdered: items.length > 0,
+    };
+  });
+}
+async function tabView(db, tab) { return (await tabViews(db, [tab]))[0]; }
+async function recalcTabTotal(db, tabId) {
+  const row = await one(db, 'SELECT COALESCE(SUM(line_total_cents), 0) AS total FROM tab_items WHERE tab_id = ?', tabId);
+  await run(db, 'UPDATE tabs SET total_cents = ? WHERE id = ?', row.total, tabId);
+  return row.total;
+}
+async function salonView(db, store, tz) {
+  const tableRows = await all(db, `
+    SELECT * FROM dining_tables WHERE establishment_id = ? ORDER BY sort, id`, store.id);
+  const openRows = await all(db, "SELECT * FROM tabs WHERE establishment_id = ? AND status = 'aberta' ORDER BY opened_at, id", store.id);
+  const openTabs = await tabViews(db, openRows);
+  // Tempos da mesa: desde quando está no local (comanda aberta mais antiga),
+  // último pedido lançado e se já pediu alguma coisa.
+  const tables = tableRows.map((r) => {
+    const tabsHere = openTabs.filter((t) => t.tableId === r.id);
+    const openedAt = tabsHere.length ? tabsHere.map((t) => t.openedAt).sort()[0] : null;
+    const itemTimes = tabsHere.map((t) => t.lastItemAt).filter(Boolean).sort();
+    return {
+      id: r.id, name: r.name, seats: r.seats, occupied: tabsHere.length > 0, openTabs: tabsHere.length,
+      openTotalCents: tabsHere.reduce((sum, t) => sum + t.totalCents, 0),
+      oldestOpenedAt: openedAt, openedAt,
+      lastOrderAt: itemTimes.length ? itemTimes[itemTimes.length - 1] : null,
+      hasOrdered: tabsHere.some((t) => t.hasOrdered),
+    };
+  });
+  const today = dayKey(nowIso(), tz);
+  const historyRows = await all(db, `
+    SELECT * FROM tabs WHERE establishment_id = ? AND status != 'aberta' AND date(closed_at, '-3 hours') = ?
+    ORDER BY closed_at DESC, id DESC LIMIT 100`, store.id, today);
+  return { tables, openTabs, historyToday: await tabViews(db, historyRows) };
+}
+function defaultTableStatements(storeId) {
+  return Array.from({ length: 8 }, (_, i) => [
+    'INSERT OR IGNORE INTO dining_tables (establishment_id, name, seats, sort, created_at) VALUES (?, ?, 0, ?, ?)',
+    storeId, `Mesa ${i + 1}`, i + 1, nowIso(),
+  ]);
+}
+
+/**
+ * Preço SEMPRE recalculado no servidor a partir dos ids/quantidades:
+ * qualquer preço vindo do navegador é ignorado. Usado pelo pedido do
+ * cliente e pelo lançamento manual do dono.
+ */
+async function priceOrderLines(db, store, itemsIn) {
+  const productIds = [...new Set(itemsIn.map((it) => Number(it.productId)).filter((n) => Number.isInteger(n) && n > 0))];
+  if (!productIds.length) return { error: fail(400, 'Um dos produtos não está disponível nesta loja.', 'product_unavailable') };
+  const marks = productIds.map(() => '?').join(',');
+  const productRows = await all(db, `SELECT * FROM products WHERE establishment_id = ? AND id IN (${marks})`, store.id, ...productIds);
+  const addonRows = await all(db, `SELECT * FROM addons WHERE product_id IN (${marks})`, ...productIds);
+  const productById = new Map(productRows.map((p) => [p.id, p]));
+  const addonById = new Map(addonRows.map((a) => [a.id, a]));
+  const lines = [];
+  let subtotal = 0;
+  for (const it of itemsIn) {
+    const product = productById.get(Number(it.productId));
+    if (!product || !product.available) return { error: fail(400, 'Um dos produtos não está disponível nesta loja.', 'product_unavailable') };
+    const qty = intIn(it.qty, 1, 50, 1);
+    const addons = [];
+    let addonsTotal = 0;
+    for (const ad of Array.isArray(it.addons) ? it.addons : []) {
+      const addon = addonById.get(Number(ad.addonId));
+      if (!addon || addon.product_id !== product.id) return { error: fail(400, 'Adicional inválido para este produto.', 'addon_invalid') };
+      const aq = intIn(ad.qty, 1, addon.max_qty, 1);
+      if (Number(ad.qty) > addon.max_qty) return { error: fail(400, `Quantidade do adicional "${addon.name}" acima do máximo (${addon.max_qty}).`, 'addon_qty') };
+      addons.push({ name: addon.name, priceCents: addon.price_cents, qty: aq });
+      addonsTotal += addon.price_cents * aq;
+    }
+    const lineTotal = (product.price_cents + addonsTotal) * qty;
+    subtotal += lineTotal;
+    lines.push({ product, qty, addons, lineTotal, note: str(it.note, 200) });
+  }
+  return { lines, subtotal };
+}
+
+function deliveryFeeFor(store, fulfillment, subtotal) {
+  if (fulfillment === 'retirada') return 0;
+  return store.free_above_cents > 0 && subtotal >= store.free_above_cents ? 0 : store.delivery_fee_cents;
+}
+
+/** Insere pedido + itens + adicionais já precificados; devolve a linha. */
+async function insertOrder(db, store, fields) {
+  let trackingCode = auth.randomTrackingCode();
+  while (await one(db, 'SELECT id FROM orders WHERE tracking_code = ?', trackingCode)) trackingCode = auth.randomTrackingCode();
+  const info = await run(db, `INSERT INTO orders (establishment_id, tracking_code, customer_name, customer_whatsapp, fulfillment, address, payment_method, payment_status, status, subtotal_cents, delivery_fee_cents, service_fee_cents, source, channel, total_cents, note, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'novo', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    store.id, trackingCode, fields.customerName, fields.customerWhatsapp, fields.fulfillment,
+    fields.address || '', fields.paymentMethod, fields.paymentStatus,
+    fields.subtotal, fields.deliveryFee, fields.serviceFee, fields.source, fields.channel,
+    fields.subtotal + fields.deliveryFee + fields.serviceFee, fields.note || '', nowIso());
+  const orderId = lastId(info);
+  const itemResults = await batch(db, fields.lines.map((line) => [
+    'INSERT INTO order_items (order_id, product_id, product_name, unit_price_cents, qty, line_total_cents, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    orderId, line.product.id, line.product.name, line.product.price_cents, line.qty, line.lineTotal, line.note,
+  ]));
+  const addonStmts = [];
+  fields.lines.forEach((line, i) => {
+    const itemId = lastId(itemResults[i]);
+    for (const a of line.addons) {
+      addonStmts.push(['INSERT INTO order_item_addons (order_item_id, addon_name, price_cents, qty) VALUES (?, ?, ?, ?)', itemId, a.name, a.priceCents, a.qty]);
+    }
+  });
+  await batch(db, addonStmts);
+  return one(db, 'SELECT * FROM orders WHERE id = ?', orderId);
+}
+
+/* --- financeiro mensal --- */
+function validMonth(value) {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(value || '')) ? String(value) : null;
+}
+function currentMonthKey(tz) { return dayKey(nowIso(), tz).slice(0, 7); }
+/** Intervalo UTC do mês no fuso da loja (America/Sao_Paulo = UTC-3 fixo). */
+function monthUtcRange(month) {
+  const [y, m] = month.split('-').map(Number);
+  const start = new Date(Date.UTC(y, m - 1, 1, 3, 0, 0));
+  const end = new Date(Date.UTC(y, m, 1, 3, 0, 0));
+  return [start.toISOString(), end.toISOString()];
+}
+
+/**
+ * Resumo financeiro de um mês: pedidos (sem cancelados, pela data do
+ * pedido), comandas fechadas (pela data do fechamento) e lançamentos
+ * manuais. A taxa de serviço já está dentro do total do pedido — entra
+ * no faturamento uma vez só e aparece separada em serviceFeesCents.
+ */
+async function financeSummary(db, storeId, month) {
+  const [start, end] = monthUtcRange(month);
+  const orders = await one(db, `
+    SELECT COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS revenue,
+           COALESCE(SUM(service_fee_cents), 0) AS service_fees,
+           COALESCE(SUM(delivery_fee_cents), 0) AS delivery_fees
+    FROM orders WHERE establishment_id = ? AND status != 'cancelado' AND created_at >= ? AND created_at < ?`,
+    storeId, start, end);
+  const tabs = await one(db, `
+    SELECT COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS revenue
+    FROM tabs WHERE establishment_id = ? AND status = 'fechada' AND closed_at >= ? AND closed_at < ?`,
+    storeId, start, end);
+  const entries = await all(db, `
+    SELECT kind, category, COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS total
+    FROM finance_entries WHERE establishment_id = ? AND entry_date LIKE ?
+    GROUP BY kind, category`, storeId, `${month}-%`);
+  let manualIncomeCents = 0;
+  let expensesCents = 0;
+  const expensesByCategory = [];
+  for (const row of entries) {
+    if (row.kind === 'receita') manualIncomeCents += row.total;
+    else {
+      expensesCents += row.total;
+      expensesByCategory.push({ category: row.category, totalCents: row.total, count: row.n });
+    }
+  }
+  expensesByCategory.sort((a, b) => b.totalCents - a.totalCents);
+  const topRows = await all(db, `
+    SELECT name, SUM(qty) AS qty, SUM(total_cents) AS total_cents FROM (
+      SELECT i.product_name AS name, i.qty AS qty, i.line_total_cents AS total_cents
+      FROM order_items i JOIN orders o ON o.id = i.order_id
+      WHERE o.establishment_id = ? AND o.status != 'cancelado' AND o.created_at >= ? AND o.created_at < ?
+      UNION ALL
+      SELECT ti.product_name AS name, ti.qty AS qty, ti.line_total_cents AS total_cents
+      FROM tab_items ti JOIN tabs t ON t.id = ti.tab_id
+      WHERE t.establishment_id = ? AND t.status = 'fechada' AND t.closed_at >= ? AND t.closed_at < ?
+    ) GROUP BY name ORDER BY qty DESC, total_cents DESC LIMIT 5`,
+    storeId, start, end, storeId, start, end);
+  const ordersRevenueCents = orders.revenue;
+  const tabsRevenueCents = tabs.revenue;
+  const revenueCents = ordersRevenueCents + tabsRevenueCents + manualIncomeCents;
+  const salesCount = orders.n + tabs.n;
+  return {
+    month,
+    ordersRevenueCents, tabsRevenueCents, manualIncomeCents, revenueCents,
+    serviceFeesCents: orders.service_fees, deliveryFeesCents: orders.delivery_fees,
+    expensesCents, expensesByCategory,
+    resultCents: revenueCents - expensesCents,
+    ordersCount: orders.n, tabsCount: tabs.n, salesCount,
+    avgTicketCents: salesCount ? Math.round((ordersRevenueCents + tabsRevenueCents) / salesCount) : 0,
+    topProducts: topRows.map((t) => ({ name: t.name, qty: t.qty, totalCents: t.total_cents })),
+  };
+}
+
+function financeEntryView(r) {
+  return {
+    id: r.id, establishmentId: r.establishment_id, kind: r.kind, category: r.category,
+    description: r.description, amountCents: r.amount_cents, entryDate: r.entry_date,
+    source: r.source, shoppingItemId: r.shopping_item_id, createdAt: r.created_at,
+  };
+}
+function validEntryDate(value) {
+  const v = String(value || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(`${v}T12:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v ? v : null;
 }
 
 async function requireOwner(env, db, request, storeId) {
@@ -382,7 +625,7 @@ export async function handleApi(env, request, url) {
     if (!name) return fail(400, 'Nome da loja é obrigatório.');
     if (!STORE_KINDS.includes(kind)) return fail(400, 'Tipo de loja inválido. Escolha hamburgueria, pizzaria, restaurante ou outro.', 'kind_invalid');
     if (whatsappNumber.replace(/\D/g, '').length < 10) return fail(400, 'Informe o WhatsApp da loja com DDD.', 'whatsapp_invalid');
-    if (password.length < 6) return fail(400, 'A senha do dono precisa ter pelo menos 6 caracteres.');
+    if (password.length < 8) return fail(400, 'A senha do dono precisa ter pelo menos 8 caracteres.', 'password_too_short');
     const slug = slugify(body.slug || name);
     if (!slug || slug.length < 3 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) || RESERVED_SLUGS.has(slug)) {
       return fail(400, 'Endereço da loja inválido. Use letras, números e hífens (mínimo 3 caracteres).', 'slug_invalid');
@@ -396,9 +639,12 @@ export async function handleApi(env, request, url) {
       intIn(body.deliveryFeeCents, 0, 100000, 0), intIn(body.etaMin, 0, 600, 30), intIn(body.etaMax, 0, 900, 50),
       intIn(body.freeAboveCents, 0, 10000000, 0), passwordHash, nowIso());
     const store = await getStoreById(db, lastId(info));
-    await batch(db, (INITIAL_CATEGORIES[kind] || INITIAL_CATEGORIES.outro).map((catName, i) => [
-      'INSERT INTO categories (establishment_id, name, sort) VALUES (?, ?, ?)', store.id, catName, i,
-    ]));
+    await batch(db, [
+      ...(INITIAL_CATEGORIES[kind] || INITIAL_CATEGORIES.outro).map((catName, i) => [
+        'INSERT INTO categories (establishment_id, name, sort) VALUES (?, ?, ?)', store.id, catName, i,
+      ]),
+      ...defaultTableStatements(store.id), // salão pronto: Mesa 1 a 8
+    ]);
     await auth.audit(db, store.id, 'store_registered', store.slug);
     const s = await auth.createSession(env, db, store.id);
     return json(201, {
@@ -425,6 +671,7 @@ export async function handleApi(env, request, url) {
       intIn(body.deliveryFeeCents, 0, 100000, 0), intIn(body.etaMin, 0, 600, 30), intIn(body.etaMax, 0, 900, 50),
       intIn(body.freeAboveCents, 0, 10000000, 0), passwordHash, nowIso());
     const store = await getStoreById(db, lastId(info));
+    await batch(db, defaultTableStatements(store.id));
     await auth.audit(db, store.id, 'store_created', store.slug);
     return json(201, { store: publicStore(store) });
   }
@@ -487,57 +734,18 @@ export async function handleApi(env, request, url) {
     }
     const itemsIn = Array.isArray(body.items) ? body.items : [];
     if (!itemsIn.length) return fail(400, 'O pedido precisa de pelo menos um item.');
-
-    const productIds = [...new Set(itemsIn.map((it) => Number(it.productId)).filter((n) => Number.isInteger(n) && n > 0))];
-    if (!productIds.length) return fail(400, 'Um dos produtos não está disponível nesta loja.', 'product_unavailable');
-    const marks = productIds.map(() => '?').join(',');
-    const productRows = await all(db, `SELECT * FROM products WHERE establishment_id = ? AND id IN (${marks})`, store.id, ...productIds);
-    const addonRows = await all(db, `SELECT * FROM addons WHERE product_id IN (${marks})`, ...productIds);
-    const productById = new Map(productRows.map((p) => [p.id, p]));
-    const addonById = new Map(addonRows.map((a) => [a.id, a]));
-
-    const lines = [];
-    let subtotal = 0;
-    for (const it of itemsIn) {
-      const product = productById.get(Number(it.productId));
-      if (!product || !product.available) return fail(400, 'Um dos produtos não está disponível nesta loja.', 'product_unavailable');
-      const qty = intIn(it.qty, 1, 50, 1);
-      const addons = [];
-      let addonsTotal = 0;
-      for (const ad of Array.isArray(it.addons) ? it.addons : []) {
-        const addon = addonById.get(Number(ad.addonId));
-        if (!addon || addon.product_id !== product.id) return fail(400, 'Adicional inválido para este produto.', 'addon_invalid');
-        const aq = intIn(ad.qty, 1, addon.max_qty, 1);
-        if (Number(ad.qty) > addon.max_qty) return fail(400, `Quantidade do adicional "${addon.name}" acima do máximo (${addon.max_qty}).`, 'addon_qty');
-        addons.push({ name: addon.name, priceCents: addon.price_cents, qty: aq });
-        addonsTotal += addon.price_cents * aq;
-      }
-      const lineTotal = (product.price_cents + addonsTotal) * qty;
-      subtotal += lineTotal;
-      lines.push({ product, qty, addons, lineTotal, note: str(it.note, 200) });
-    }
-    const fee = fulfillment === 'retirada' ? 0 : (store.free_above_cents > 0 && subtotal >= store.free_above_cents ? 0 : store.delivery_fee_cents);
-    const total = subtotal + fee;
-    let trackingCode = auth.randomTrackingCode();
-    while (await one(db, 'SELECT id FROM orders WHERE tracking_code = ?', trackingCode)) trackingCode = auth.randomTrackingCode();
-
-    const info = await run(db, `INSERT INTO orders (establishment_id, tracking_code, customer_name, customer_whatsapp, fulfillment, address, payment_method, payment_status, status, subtotal_cents, delivery_fee_cents, total_cents, note, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'aguardando_pagamento', 'novo', ?, ?, ?, ?, ?)`,
-      store.id, trackingCode, customerName, customerWhatsapp, fulfillment, str(body.address, 300), paymentMethod, subtotal, fee, total, str(body.note, 300), nowIso());
-    const orderId = lastId(info);
-    const itemResults = await batch(db, lines.map((line) => [
-      'INSERT INTO order_items (order_id, product_id, product_name, unit_price_cents, qty, line_total_cents, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      orderId, line.product.id, line.product.name, line.product.price_cents, line.qty, line.lineTotal, line.note,
-    ]));
-    const addonStmts = [];
-    lines.forEach((line, i) => {
-      const itemId = lastId(itemResults[i]);
-      for (const a of line.addons) {
-        addonStmts.push(['INSERT INTO order_item_addons (order_item_id, addon_name, price_cents, qty) VALUES (?, ?, ?, ?)', itemId, a.name, a.priceCents, a.qty]);
-      }
+    const priced = await priceOrderLines(db, store, itemsIn);
+    if (priced.error) return priced.error;
+    const { lines, subtotal } = priced;
+    const fee = deliveryFeeFor(store, fulfillment, subtotal);
+    // Taxa de serviço fixa de R$ 0,99 (entrega e retirada), no servidor.
+    const inserted = await insertOrder(db, store, {
+      customerName, customerWhatsapp, fulfillment, address: str(body.address, 300),
+      paymentMethod, paymentStatus: 'aguardando_pagamento',
+      subtotal, deliveryFee: fee, serviceFee: SERVICE_FEE_CENTS,
+      source: 'cliente', channel: 'cardapio', note: str(body.note, 300), lines,
     });
-    await batch(db, addonStmts);
-
+    const orderId = inserted.id;
     let order = await one(db, 'SELECT * FROM orders WHERE id = ?', orderId);
     try {
       const charge = await payments.createCharge(env, db, { order, store, customerCpfCnpj });
@@ -825,6 +1033,34 @@ export async function handleApi(env, request, url) {
         const rows = await all(db, 'SELECT * FROM orders WHERE establishment_id = ? ORDER BY id DESC LIMIT ?', store.id, limit);
         return json(200, { orders: await orderViews(db, rows) });
       }
+      if (method === 'POST' && rest[1] === 'manual' && rest.length === 2) {
+        const customerName = str(body.customerName, 80);
+        const customerWhatsapp = str(body.customerWhatsapp, 30);
+        const fulfillment = body.fulfillment === 'retirada' ? 'retirada' : 'entrega';
+        const paymentMethod = ['pix', 'cartao', 'dinheiro'].includes(body.paymentMethod) ? body.paymentMethod : 'dinheiro';
+        const channel = ['telefone', 'balcao', 'whatsapp'].includes(body.channel) ? body.channel : null;
+        if (!customerName) return fail(400, 'Informe o nome do cliente.');
+        if (!channel) return fail(400, 'Canal inválido. Use telefone, balcao ou whatsapp.', 'channel_invalid');
+        if (fulfillment === 'entrega' && !str(body.address, 300)) return fail(400, 'Informe o endereço de entrega.');
+        const itemsIn = Array.isArray(body.items) ? body.items : [];
+        if (!itemsIn.length) return fail(400, 'O pedido precisa de pelo menos um item.');
+        const priced = await priceOrderLines(db, store, itemsIn);
+        if (priced.error) return priced.error;
+        // Taxa de R$ 0,99 padrão também no manual; o dono pode desmarcar
+        // (includeServiceFee: false) quando não quiser cobrar do cliente.
+        const serviceFee = body.includeServiceFee === false ? 0 : SERVICE_FEE_CENTS;
+        const order = await insertOrder(db, store, {
+          customerName, customerWhatsapp, fulfillment, address: str(body.address, 300),
+          paymentMethod,
+          // Sem cobrança Asaas no manual: dinheiro paga na entrega/retirada;
+          // Pix/cartão ficam aguardando o dono confirmar o recebimento.
+          paymentStatus: paymentMethod === 'dinheiro' ? 'pagar_na_entrega' : 'aguardando_pagamento',
+          subtotal: priced.subtotal, deliveryFee: deliveryFeeFor(store, fulfillment, priced.subtotal),
+          serviceFee, source: 'manual', channel, note: str(body.note, 300), lines: priced.lines,
+        });
+        await auth.audit(db, store.id, 'manual_order_created', `#${order.id} ${channel} total ${order.total_cents}`);
+        return json(201, { order: await orderView(db, order) });
+      }
       const order = await one(db, 'SELECT * FROM orders WHERE id = ? AND establishment_id = ?', Number(rest[1]), store.id);
       if (!order) return fail(404, 'Pedido não encontrado nesta loja.', 'not_found');
       if (method === 'GET' && rest[2] === 'notifications') {
@@ -846,8 +1082,75 @@ export async function handleApi(env, request, url) {
       }
     }
 
-    if (method === 'GET' && rest[0] === 'finance') {
+    if (rest[0] === 'finance') {
       const tz = env.TZ_NAME || 'America/Sao_Paulo';
+
+      /* lançamentos manuais (despesas e receitas) */
+      if (rest[1] === 'entries') {
+        if (method === 'GET' && rest.length === 2) {
+          const month = validMonth(url.searchParams.get('month')) || currentMonthKey(tz);
+          const rows = await all(db, `SELECT * FROM finance_entries
+            WHERE establishment_id = ? AND entry_date LIKE ? ORDER BY entry_date DESC, id DESC`,
+            store.id, `${month}-%`);
+          return json(200, { month, entries: rows.map(financeEntryView) });
+        }
+        const parseEntry = (base = {}) => {
+          const kind = str(body.kind ?? base.kind, 20).toLowerCase();
+          if (!['despesa', 'receita'].includes(kind)) return { error: fail(400, 'Tipo de lançamento inválido. Use despesa ou receita.', 'kind_invalid') };
+          const amountCents = Number(body.amountCents ?? base.amount_cents);
+          if (!Number.isInteger(amountCents) || amountCents <= 0 || amountCents > 100000000) {
+            return { error: fail(400, 'Valor do lançamento precisa ser maior que zero.', 'amount_invalid') };
+          }
+          const entryDate = validEntryDate(body.entryDate ?? base.entry_date);
+          if (!entryDate) return { error: fail(400, 'Data do lançamento inválida. Use AAAA-MM-DD.', 'date_invalid') };
+          return {
+            kind, amountCents, entryDate,
+            category: str(body.category ?? base.category, 60) || 'Outros',
+            description: str(body.description ?? base.description, 200),
+          };
+        };
+        if (method === 'POST' && rest.length === 2) {
+          const entry = parseEntry();
+          if (entry.error) return entry.error;
+          const info = await run(db, `INSERT INTO finance_entries (establishment_id, kind, category, description, amount_cents, entry_date, source, shopping_item_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'manual', NULL, ?)`,
+            store.id, entry.kind, entry.category, entry.description, entry.amountCents, entry.entryDate, nowIso());
+          await auth.audit(db, store.id, 'finance_entry_created', `${entry.kind} ${entry.category} ${entry.amountCents}`);
+          const row = await one(db, 'SELECT * FROM finance_entries WHERE id = ?', lastId(info));
+          return json(201, { entry: financeEntryView(row) });
+        }
+        const existing = await one(db, 'SELECT * FROM finance_entries WHERE id = ? AND establishment_id = ?', Number(rest[2]), store.id);
+        if (!existing) return fail(404, 'Lançamento não encontrado nesta loja.', 'not_found');
+        if (method === 'PUT' && rest.length === 3) {
+          const entry = parseEntry(existing);
+          if (entry.error) return entry.error;
+          await run(db, `UPDATE finance_entries SET kind = ?, category = ?, description = ?, amount_cents = ?, entry_date = ? WHERE id = ?`,
+            entry.kind, entry.category, entry.description, entry.amountCents, entry.entryDate, existing.id);
+          await auth.audit(db, store.id, 'finance_entry_updated', `#${existing.id}`);
+          const row = await one(db, 'SELECT * FROM finance_entries WHERE id = ?', existing.id);
+          return json(200, { entry: financeEntryView(row) });
+        }
+        if (method === 'DELETE' && rest.length === 3) {
+          await run(db, 'DELETE FROM finance_entries WHERE id = ?', existing.id);
+          await auth.audit(db, store.id, 'finance_entry_deleted', `#${existing.id}`);
+          return json(200, { ok: true });
+        }
+        return fail(404, 'Rota do financeiro não encontrada.', 'not_found');
+      }
+
+      /* IA financeira determinística: responde com os dados da loja */
+      if (method === 'POST' && rest[1] === 'ask' && rest.length === 2) {
+        const question = str(body.question, 500);
+        if (!question) return fail(400, 'Faça uma pergunta sobre o financeiro da loja.', 'question_required');
+        const parsed = parseFinanceQuestion(question, currentMonthKey(tz));
+        const summaries = {};
+        for (const month of neededMonths(parsed)) summaries[month] = await financeSummary(db, store.id, month);
+        const lowRows = await all(db, 'SELECT * FROM inventory_items WHERE establishment_id = ? AND qty <= min_qty ORDER BY name', store.id);
+        const lowStock = lowRows.map((r) => ({ id: r.id, name: r.name, qty: r.qty, unit: r.unit, minQty: r.min_qty }));
+        return json(200, answerFinanceQuestion(parsed, { summaries, lowStock }));
+      }
+
+      if (method === 'GET' && rest.length === 1) {
       const today = dayKey(nowIso(), tz);
       // created_at é UTC; America/Sao_Paulo é UTC-3 sem horário de verão desde 2019.
       const agg = await one(db, `
@@ -862,40 +1165,95 @@ export async function handleApi(env, request, url) {
         FROM orders WHERE establishment_id = ? AND status != 'cancelado'`,
         today, today, shiftDay(today, -6), shiftDay(today, -6), shiftDay(today, -29), shiftDay(today, -29), store.id);
       const dailyRows = await all(db, `
-        SELECT date(created_at, '-3 hours') AS day, COALESCE(SUM(total_cents), 0) AS total
-        FROM orders WHERE establishment_id = ? AND status != 'cancelado' AND date(created_at, '-3 hours') >= ?
-        GROUP BY day`, store.id, shiftDay(today, -6));
+        SELECT day, COALESCE(SUM(total), 0) AS total FROM (
+          SELECT date(created_at, '-3 hours') AS day, total_cents AS total
+          FROM orders WHERE establishment_id = ? AND status != 'cancelado' AND date(created_at, '-3 hours') >= ?
+          UNION ALL
+          SELECT date(closed_at, '-3 hours') AS day, total_cents AS total
+          FROM tabs WHERE establishment_id = ? AND status = 'fechada' AND date(closed_at, '-3 hours') >= ?
+        ) GROUP BY day`, store.id, shiftDay(today, -6), store.id, shiftDay(today, -6));
       const dailyByKey = new Map(dailyRows.map((r) => [r.day, r.total]));
       const daily = [];
       for (let i = 6; i >= 0; i--) {
         const key = shiftDay(today, -i);
         daily.push({ day: dayLabel(key), totalCents: dailyByKey.get(key) || 0 });
       }
+      // Comandas fechadas do salão entram como venda na data do fechamento
+      // (sem dupla contagem: pedido e comanda são registros distintos).
+      const tabAgg = await one(db, `
+        SELECT
+          COALESCE(SUM(CASE WHEN date(closed_at, '-3 hours') = ? THEN total_cents ELSE 0 END), 0) AS today_cents,
+          SUM(CASE WHEN date(closed_at, '-3 hours') = ? THEN 1 ELSE 0 END) AS today_count,
+          COALESCE(SUM(CASE WHEN date(closed_at, '-3 hours') >= ? THEN total_cents ELSE 0 END), 0) AS week_cents,
+          SUM(CASE WHEN date(closed_at, '-3 hours') >= ? THEN 1 ELSE 0 END) AS week_count,
+          COALESCE(SUM(CASE WHEN date(closed_at, '-3 hours') >= ? THEN total_cents ELSE 0 END), 0) AS month_cents,
+          SUM(CASE WHEN date(closed_at, '-3 hours') >= ? THEN 1 ELSE 0 END) AS month_count
+        FROM tabs WHERE establishment_id = ? AND status = 'fechada'`,
+        today, today, shiftDay(today, -6), shiftDay(today, -6), shiftDay(today, -29), shiftDay(today, -29), store.id);
       const topProducts = await all(db, `
-        SELECT i.product_name AS name, SUM(i.qty) AS qty, SUM(i.line_total_cents) AS total_cents
-        FROM order_items i JOIN orders o ON o.id = i.order_id
-        WHERE o.establishment_id = ? AND o.status != 'cancelado' AND date(o.created_at, '-3 hours') >= ?
-        GROUP BY i.product_name ORDER BY qty DESC LIMIT 5`, store.id, shiftDay(today, -29));
-      return json(200, {
-        todayCents: agg.today_cents, todayOrders: agg.today_orders || 0,
-        weekCents: agg.week_cents, weekOrders: agg.week_orders || 0,
-        monthCents: agg.month_cents, monthOrders: agg.month_orders || 0,
-        avgTicketCents: agg.month_orders ? Math.round(agg.month_cents / agg.month_orders) : 0,
+        SELECT name, SUM(qty) AS qty, SUM(total_cents) AS total_cents FROM (
+          SELECT i.product_name AS name, i.qty AS qty, i.line_total_cents AS total_cents
+          FROM order_items i JOIN orders o ON o.id = i.order_id
+          WHERE o.establishment_id = ? AND o.status != 'cancelado' AND date(o.created_at, '-3 hours') >= ?
+          UNION ALL
+          SELECT ti.product_name AS name, ti.qty AS qty, ti.line_total_cents AS total_cents
+          FROM tab_items ti JOIN tabs t ON t.id = ti.tab_id
+          WHERE t.establishment_id = ? AND t.status = 'fechada' AND date(t.closed_at, '-3 hours') >= ?
+        ) GROUP BY name ORDER BY qty DESC LIMIT 5`, store.id, shiftDay(today, -29), store.id, shiftDay(today, -29));
+      const todayCents = agg.today_cents + tabAgg.today_cents;
+      const todayOrders = (agg.today_orders || 0) + (tabAgg.today_count || 0);
+      const weekCents = agg.week_cents + tabAgg.week_cents;
+      const weekOrders = (agg.week_orders || 0) + (tabAgg.week_count || 0);
+      const monthCents = agg.month_cents + tabAgg.month_cents;
+      const monthOrders = (agg.month_orders || 0) + (tabAgg.month_count || 0);
+      const legacy = {
+        todayCents, todayOrders,
+        weekCents, weekOrders,
+        monthCents, monthOrders,
+        avgTicketCents: monthOrders ? Math.round(monthCents / monthOrders) : 0,
         pendingCount: agg.pending || 0,
+        salonTodayCents: tabAgg.today_cents,
+        salonTodayCount: tabAgg.today_count || 0,
         daily,
         topProducts: topProducts.map((t) => ({ name: t.name, qty: t.qty, totalCents: t.total_cents })),
-      });
+      };
+        const month = validMonth(url.searchParams.get('month')) || currentMonthKey(tz);
+        const compareMonth = validMonth(url.searchParams.get('compare')) || shiftMonth(month, -1);
+        const summary = await financeSummary(db, store.id, month);
+        const previous = await financeSummary(db, store.id, shiftMonth(month, -1));
+        const compareSummary = compareMonth === previous.month ? previous : await financeSummary(db, store.id, compareMonth);
+        const catMap = new Map();
+        for (const c of summary.expensesByCategory) catMap.set(c.category, { category: c.category, currentCents: c.totalCents, compareCents: 0 });
+        for (const c of compareSummary.expensesByCategory) {
+          const row = catMap.get(c.category) || { category: c.category, currentCents: 0, compareCents: 0 };
+          row.compareCents = c.totalCents;
+          catMap.set(c.category, row);
+        }
+        const comparison = {
+          month: compareMonth,
+          summary: compareSummary,
+          expensesDiffCents: summary.expensesCents - compareSummary.expensesCents,
+          revenueDiffCents: summary.revenueCents - compareSummary.revenueCents,
+          resultDiffCents: summary.resultCents - compareSummary.resultCents,
+          categories: [...catMap.values()]
+            .map((c) => ({ ...c, diffCents: c.currentCents - c.compareCents }))
+            .sort((a, b) => Math.abs(b.diffCents) - Math.abs(a.diffCents)),
+        };
+        return json(200, { ...legacy, month, summary, previous, comparison });
+      }
+      return fail(404, 'Rota do financeiro não encontrada.', 'not_found');
     }
 
     if (rest[0] === 'inventory') {
-      const view = (r) => ({ id: r.id, name: r.name, qty: r.qty, unit: r.unit, minQty: r.min_qty, low: r.qty <= r.min_qty });
+      const view = (r) => ({ id: r.id, name: r.name, qty: r.qty, unit: r.unit, minQty: r.min_qty, costCents: r.cost_cents || 0, low: r.qty <= r.min_qty });
       if (method === 'GET') {
         const rows = await all(db, 'SELECT * FROM inventory_items WHERE establishment_id = ? ORDER BY name', store.id);
         return json(200, { items: rows.map(view) });
       }
       if (method === 'POST' && rest.length === 1) {
-        const info = await run(db, 'INSERT INTO inventory_items (establishment_id, name, qty, unit, min_qty) VALUES (?, ?, ?, ?, ?)',
-          store.id, str(body.name, 80), Number(body.qty) || 0, str(body.unit, 10) || 'un', Number(body.minQty) || 0);
+        const info = await run(db, 'INSERT INTO inventory_items (establishment_id, name, qty, unit, min_qty, cost_cents) VALUES (?, ?, ?, ?, ?, ?)',
+          store.id, str(body.name, 80), Number(body.qty) || 0, str(body.unit, 10) || 'un', Number(body.minQty) || 0,
+          intIn(body.costCents, 0, 100000000, 0));
         return json(201, { id: lastId(info) });
       }
       const item = await one(db, 'SELECT * FROM inventory_items WHERE id = ? AND establishment_id = ?', Number(rest[1]), store.id);
@@ -906,15 +1264,20 @@ export async function handleApi(env, request, url) {
         return json(200, { item: view({ ...item, qty: next }) });
       }
       if (method === 'PUT') {
-        await run(db, 'UPDATE inventory_items SET name = ?, qty = ?, unit = ?, min_qty = ? WHERE id = ?',
-          str(body.name, 80) || item.name, Number(body.qty ?? item.qty), str(body.unit, 10) || item.unit, Number(body.minQty ?? item.min_qty), item.id);
+        await run(db, 'UPDATE inventory_items SET name = ?, qty = ?, unit = ?, min_qty = ?, cost_cents = ? WHERE id = ?',
+          str(body.name, 80) || item.name, Number(body.qty ?? item.qty), str(body.unit, 10) || item.unit, Number(body.minQty ?? item.min_qty),
+          intIn(body.costCents, 0, 100000000, item.cost_cents || 0), item.id);
         return json(200, { ok: true });
       }
       if (method === 'DELETE') { await run(db, 'DELETE FROM inventory_items WHERE id = ?', item.id); return json(200, { ok: true }); }
     }
 
     if (rest[0] === 'shopping') {
-      const view = (r) => ({ id: r.id, name: r.name, qty: r.qty, unit: r.unit, bought: !!r.bought, createdAt: r.created_at });
+      const view = (r) => ({
+        id: r.id, name: r.name, qty: r.qty, unit: r.unit, bought: !!r.bought, createdAt: r.created_at,
+        estimatedPriceCents: r.estimated_price_cents || 0, paidPriceCents: r.paid_price_cents || 0,
+        boughtAt: r.bought_at || '',
+      });
       if (method === 'GET') {
         const rows = await all(db, 'SELECT * FROM shopping_items WHERE establishment_id = ? ORDER BY bought, id DESC', store.id);
         return json(200, { items: rows.map(view) });
@@ -923,26 +1286,207 @@ export async function handleApi(env, request, url) {
         const low = await all(db, 'SELECT * FROM inventory_items WHERE establishment_id = ? AND qty <= min_qty', store.id);
         const existing = await all(db, 'SELECT name FROM shopping_items WHERE establishment_id = ? AND bought = 0', store.id);
         const existingNames = new Set(existing.map((r) => r.name));
-        const stmts = low.filter((item) => !existingNames.has(item.name)).map((item) => [
-          'INSERT INTO shopping_items (establishment_id, name, qty, unit, bought, created_at) VALUES (?, ?, ?, ?, 0, ?)',
-          store.id, item.name, Math.max(1, item.min_qty - item.qty + 1), item.unit, nowIso(),
-        ]);
+        const stmts = low.filter((item) => !existingNames.has(item.name)).map((item) => {
+          const qty = Math.max(1, item.min_qty - item.qty + 1);
+          return [
+            'INSERT INTO shopping_items (establishment_id, name, qty, unit, bought, estimated_price_cents, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)',
+            store.id, item.name, qty, item.unit, Math.round((item.cost_cents || 0) * qty), nowIso(),
+          ];
+        });
         await batch(db, stmts);
         return json(200, { added: stmts.length });
       }
-      if (method === 'POST') {
-        const info = await run(db, 'INSERT INTO shopping_items (establishment_id, name, qty, unit, bought, created_at) VALUES (?, ?, ?, ?, 0, ?)',
-          store.id, str(body.name, 80), Number(body.qty) || 1, str(body.unit, 10) || 'un', nowIso());
+      if (method === 'POST' && rest.length === 1) {
+        const info = await run(db, 'INSERT INTO shopping_items (establishment_id, name, qty, unit, bought, estimated_price_cents, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)',
+          store.id, str(body.name, 80), Number(body.qty) || 1, str(body.unit, 10) || 'un',
+          intIn(body.estimatedPriceCents, 0, 100000000, 0), nowIso());
         return json(201, { id: lastId(info) });
       }
       const item = await one(db, 'SELECT * FROM shopping_items WHERE id = ? AND establishment_id = ?', Number(rest[1]), store.id);
       if (!item) return fail(404, 'Item da lista não encontrado nesta loja.', 'not_found');
+      if (method === 'POST' && rest[2] === 'buy') {
+        // Recompra não duplica despesa nem entrada de estoque: 409.
+        if (item.bought) return fail(409, 'Este item já foi marcado como comprado.', 'already_bought');
+        const paidPriceCents = intIn(body.paidPriceCents, 0, 100000000, 0);
+        const generateExpense = body.generateExpense !== false;
+        const addToStock = body.addToStock !== false;
+        const boughtAt = nowIso();
+        await run(db, 'UPDATE shopping_items SET bought = 1, paid_price_cents = ?, bought_at = ? WHERE id = ?',
+          paidPriceCents, boughtAt, item.id);
+        let expenseId = null;
+        if (generateExpense && paidPriceCents > 0) {
+          const tz = env.TZ_NAME || 'America/Sao_Paulo';
+          const info = await run(db, `INSERT INTO finance_entries (establishment_id, kind, category, description, amount_cents, entry_date, source, shopping_item_id, created_at)
+            VALUES (?, 'despesa', 'Ingredientes/Mercado', ?, ?, ?, 'lista_mercado', ?, ?)`,
+            store.id, `Compra na lista de mercado: ${item.name}`, paidPriceCents,
+            dayKey(boughtAt, tz), item.id, boughtAt);
+          expenseId = lastId(info);
+        }
+        let inventoryItem = null;
+        if (addToStock) {
+          const unitCost = paidPriceCents > 0 && item.qty > 0 ? Math.round(paidPriceCents / item.qty) : 0;
+          const existingInv = await one(db, 'SELECT * FROM inventory_items WHERE establishment_id = ? AND lower(name) = lower(?)', store.id, item.name);
+          if (existingInv) {
+            await run(db, 'UPDATE inventory_items SET qty = ?, cost_cents = ? WHERE id = ?',
+              existingInv.qty + item.qty, unitCost || existingInv.cost_cents || 0, existingInv.id);
+            inventoryItem = { id: existingInv.id, name: existingInv.name, qty: existingInv.qty + item.qty, unit: existingInv.unit, costCents: unitCost || existingInv.cost_cents || 0 };
+          } else {
+            const info = await run(db, 'INSERT INTO inventory_items (establishment_id, name, qty, unit, min_qty, cost_cents) VALUES (?, ?, ?, ?, 0, ?)',
+              store.id, item.name, item.qty, item.unit, unitCost);
+            inventoryItem = { id: lastId(info), name: item.name, qty: item.qty, unit: item.unit, costCents: unitCost };
+          }
+        }
+        await auth.audit(db, store.id, 'shopping_item_bought', `${item.name} ${paidPriceCents}`);
+        const fresh = await one(db, 'SELECT * FROM shopping_items WHERE id = ?', item.id);
+        return json(200, { item: view(fresh), expenseId, inventoryItem });
+      }
       if (method === 'PUT') {
-        await run(db, 'UPDATE shopping_items SET name = ?, qty = ?, unit = ?, bought = ? WHERE id = ?',
-          str(body.name, 80) || item.name, Number(body.qty ?? item.qty), str(body.unit, 10) || item.unit, body.bought ? 1 : 0, item.id);
+        const bought = body.bought === undefined ? !!item.bought : !!body.bought;
+        await run(db, `UPDATE shopping_items SET name = ?, qty = ?, unit = ?, bought = ?,
+          estimated_price_cents = ?, paid_price_cents = ?, bought_at = ? WHERE id = ?`,
+          str(body.name, 80) || item.name, Number(body.qty ?? item.qty), str(body.unit, 10) || item.unit,
+          bought ? 1 : 0,
+          intIn(body.estimatedPriceCents, 0, 100000000, item.estimated_price_cents || 0),
+          intIn(body.paidPriceCents, 0, 100000000, item.paid_price_cents || 0),
+          bought ? (item.bought_at || nowIso()) : '', item.id);
         return json(200, { ok: true });
       }
       if (method === 'DELETE') { await run(db, 'DELETE FROM shopping_items WHERE id = ?', item.id); return json(200, { ok: true }); }
+    }
+
+    // --- salão: mesas e comandas (só dono, isolamento por loja) ---
+    if (rest[0] === 'salon' || rest[0] === 'tables' || rest[0] === 'tabs') {
+      const tz = env.TZ_NAME || 'America/Sao_Paulo';
+      if (method === 'GET' && rest[0] === 'salon' && rest.length === 1) {
+        return json(200, await salonView(db, store, tz));
+      }
+      if (rest[0] === 'tables') {
+        if (method === 'POST' && rest[1] === 'setup') {
+          const count = intIn(body.count, 1, 50, 8);
+          const before = await one(db, 'SELECT COUNT(*) AS n FROM dining_tables WHERE establishment_id = ?', store.id);
+          await batch(db, Array.from({ length: count }, (_, i) => [
+            'INSERT OR IGNORE INTO dining_tables (establishment_id, name, seats, sort, created_at) VALUES (?, ?, 0, ?, ?)',
+            store.id, `Mesa ${i + 1}`, i + 1, nowIso(),
+          ]));
+          const after = await one(db, 'SELECT COUNT(*) AS n FROM dining_tables WHERE establishment_id = ?', store.id);
+          await auth.audit(db, store.id, 'tables_setup', `${after.n - before.n} mesa(s) criada(s)`);
+          return json(201, { created: after.n - before.n, ...(await salonView(db, store, tz)) });
+        }
+        if (method === 'POST' && rest.length === 1) {
+          const name = str(body.name, 40);
+          if (!name) return fail(400, 'Nome/número da mesa é obrigatório.');
+          const total = await one(db, 'SELECT COUNT(*) AS n FROM dining_tables WHERE establishment_id = ?', store.id);
+          if (total.n >= 200) return fail(409, 'Limite de mesas da loja atingido.', 'table_limit');
+          const dup = await one(db, 'SELECT id FROM dining_tables WHERE establishment_id = ? AND lower(name) = lower(?)', store.id, name);
+          if (dup) return fail(409, 'Já existe uma mesa com esse nome nesta loja.', 'table_exists');
+          const seats = intIn(body.seats, 0, 50, 0);
+          const info = await run(db, 'INSERT INTO dining_tables (establishment_id, name, seats, sort, created_at) VALUES (?, ?, ?, ?, ?)',
+            store.id, name, seats, intIn(body.sort, 0, 999, total.n + 1), nowIso());
+          await auth.audit(db, store.id, 'table_created', name);
+          return json(201, { id: lastId(info), name, seats });
+        }
+        const table = await one(db, 'SELECT * FROM dining_tables WHERE id = ? AND establishment_id = ?', Number(rest[1]), store.id);
+        if (!table) return fail(404, 'Mesa não encontrada nesta loja.', 'not_found');
+        if (method === 'DELETE' && rest.length === 2) {
+          const open = await one(db, "SELECT COUNT(*) AS n FROM tabs WHERE table_id = ? AND status = 'aberta'", table.id);
+          if (open.n > 0) return fail(409, 'Esta mesa tem comanda aberta. Feche ou transfira a comanda antes de excluir a mesa.', 'table_busy');
+          await run(db, 'DELETE FROM dining_tables WHERE id = ?', table.id);
+          await auth.audit(db, store.id, 'table_deleted', table.name);
+          return json(200, { ok: true });
+        }
+      }
+      if (rest[0] === 'tabs') {
+        const ownTable = async (tableId) => {
+          if (tableId === null || tableId === undefined || tableId === '') return { table: null };
+          const table = await one(db, 'SELECT * FROM dining_tables WHERE id = ? AND establishment_id = ?', Number(tableId), store.id);
+          return table ? { table } : { error: fail(404, 'Mesa não encontrada nesta loja.', 'not_found') };
+        };
+        if (method === 'POST' && rest.length === 1) {
+          const { table, error } = await ownTable(body.tableId);
+          if (error) return error;
+          const info = await run(db, `INSERT INTO tabs (establishment_id, table_id, table_name, customer_name, status, opened_at)
+            VALUES (?, ?, ?, ?, 'aberta', ?)`,
+            store.id, table ? table.id : null, table ? table.name : '', str(body.customerName, 80), nowIso());
+          const tab = await one(db, 'SELECT * FROM tabs WHERE id = ?', lastId(info));
+          await auth.audit(db, store.id, 'tab_opened', `#${tab.id} ${table ? table.name : 'balcão'}`);
+          return json(201, { tab: await tabView(db, tab) });
+        }
+        const tab = await one(db, 'SELECT * FROM tabs WHERE id = ? AND establishment_id = ?', Number(rest[1]), store.id);
+        if (!tab) return fail(404, 'Comanda não encontrada nesta loja.', 'not_found');
+        if (method === 'GET' && rest.length === 2) return json(200, { tab: await tabView(db, tab) });
+        const closedError = tab.status !== 'aberta'
+          ? fail(409, 'Esta comanda já foi encerrada e não aceita alterações.', 'tab_closed') : null;
+        const freshTab = async () => tabView(db, await one(db, 'SELECT * FROM tabs WHERE id = ?', tab.id));
+        if (method === 'POST' && rest[2] === 'items' && rest.length === 3) {
+          if (closedError) return closedError;
+          // Preço SEMPRE do cardápio da loja; qualquer preço enviado é ignorado.
+          const product = await one(db, 'SELECT * FROM products WHERE id = ? AND establishment_id = ?', Number(body.productId), store.id);
+          if (!product || !product.available) return fail(400, 'Produto não disponível nesta loja.', 'product_unavailable');
+          const qty = intIn(body.qty, 1, 50, 1);
+          const addons = [];
+          let addonsTotal = 0;
+          for (const ad of Array.isArray(body.addons) ? body.addons : []) {
+            const addon = await one(db, 'SELECT * FROM addons WHERE id = ? AND product_id = ?', Number(ad.addonId), product.id);
+            if (!addon) return fail(400, 'Adicional inválido para este produto.', 'addon_invalid');
+            if (Number(ad.qty) > addon.max_qty) return fail(400, `Quantidade do adicional "${addon.name}" acima do máximo (${addon.max_qty}).`, 'addon_qty');
+            const aq = intIn(ad.qty, 1, addon.max_qty, 1);
+            addons.push({ name: addon.name, priceCents: addon.price_cents, qty: aq });
+            addonsTotal += addon.price_cents * aq;
+          }
+          const lineTotal = (product.price_cents + addonsTotal) * qty;
+          const info = await run(db, `INSERT INTO tab_items (tab_id, product_id, product_name, unit_price_cents, qty, line_total_cents, note, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            tab.id, product.id, product.name, product.price_cents, qty, lineTotal, str(body.note, 200), nowIso());
+          const itemId = lastId(info);
+          if (addons.length) {
+            await batch(db, addons.map((a) => [
+              'INSERT INTO tab_item_addons (tab_item_id, addon_name, price_cents, qty) VALUES (?, ?, ?, ?)',
+              itemId, a.name, a.priceCents, a.qty,
+            ]));
+          }
+          await recalcTabTotal(db, tab.id);
+          await auth.audit(db, store.id, 'tab_item_added', `#${tab.id} ${qty}x ${product.name}`);
+          return json(201, { tab: await freshTab() });
+        }
+        if (method === 'DELETE' && rest[2] === 'items' && rest.length === 4) {
+          if (closedError) return closedError;
+          const item = await one(db, 'SELECT * FROM tab_items WHERE id = ? AND tab_id = ?', Number(rest[3]), tab.id);
+          if (!item) return fail(404, 'Item não encontrado nesta comanda.', 'not_found');
+          await run(db, 'DELETE FROM tab_items WHERE id = ?', item.id);
+          await recalcTabTotal(db, tab.id);
+          await auth.audit(db, store.id, 'tab_item_removed', `#${tab.id} ${item.product_name}`);
+          return json(200, { tab: await freshTab() });
+        }
+        if (method === 'POST' && rest[2] === 'transfer') {
+          if (closedError) return closedError;
+          const { table, error } = await ownTable(body.tableId);
+          if (error) return error;
+          await run(db, 'UPDATE tabs SET table_id = ?, table_name = ? WHERE id = ?', table ? table.id : null, table ? table.name : '', tab.id);
+          await auth.audit(db, store.id, 'tab_transferred', `#${tab.id} -> ${table ? table.name : 'balcão'}`);
+          return json(200, { tab: await freshTab() });
+        }
+        if (method === 'POST' && rest[2] === 'close') {
+          if (closedError) return closedError;
+          const paymentMethod = str(body.paymentMethod, 20).toLowerCase();
+          if (!TAB_PAYMENT_METHODS.includes(paymentMethod)) return fail(400, 'Forma de pagamento inválida. Escolha Pix, dinheiro ou cartão.', 'payment_invalid');
+          const itemsCount = await one(db, 'SELECT COUNT(*) AS n FROM tab_items WHERE tab_id = ?', tab.id);
+          if (!itemsCount.n) return fail(409, 'Comanda sem itens: adicione itens ou cancele a comanda.', 'tab_empty');
+          const total = await recalcTabTotal(db, tab.id);
+          // Pix/cartão aqui é registro do pagamento recebido no balcão,
+          // não cobrança automática pelo gateway.
+          await run(db, "UPDATE tabs SET status = 'fechada', payment_method = ?, total_cents = ?, closed_at = ? WHERE id = ?",
+            paymentMethod, total, nowIso(), tab.id);
+          await auth.audit(db, store.id, 'tab_closed', `#${tab.id} ${paymentMethod} ${total}`);
+          return json(200, { tab: await freshTab() });
+        }
+        if (method === 'POST' && rest[2] === 'cancel') {
+          if (closedError) return closedError;
+          await run(db, "UPDATE tabs SET status = 'cancelada', closed_at = ? WHERE id = ?", nowIso(), tab.id);
+          await auth.audit(db, store.id, 'tab_cancelled', `#${tab.id}`);
+          return json(200, { tab: await freshTab() });
+        }
+      }
+      return fail(404, 'Rota do salão não encontrada.', 'not_found');
     }
 
     if (method === 'GET' && rest[0] === 'audit') {

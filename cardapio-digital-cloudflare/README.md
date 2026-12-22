@@ -4,8 +4,44 @@ Porte da versão externa (Node) para **Cloudflare Workers + D1**, plano
 gratuito e **sem cartão**. Mesmo comportamento da versão Node: modelo de
 3 links (cliente, painel do dono, controle da plataforma), pedido com
 formulário completo para o WhatsApp da loja, Pix real via Asaas (quando
-configurado), avaliação pós-entrega, upload de fotos pelo painel e 3D
-do lanche com adicionais empilhando em tempo real.
+configurado), avaliação pós-entrega, salão (mesas e comandas no painel),
+upload de fotos pelo painel e 3D do lanche com adicionais empilhando em
+tempo real.
+
+Nova versão (22/12/2026):
+
+- **Portal** na raiz (`/` e `/portal/` no endereço workers.dev): criar
+  conta (senha mínima de 8 caracteres), entrar, demonstração e recursos.
+  É uma superfície separada — o cardápio do cliente nunca aponta para
+  portal, painel ou admin. Com domínio próprio, `cardapio.*` continua
+  sendo só o cliente (e `/portal` responde 404 nesse host).
+- **Taxa de serviço fixa de R$ 0,99** em todo pedido finalizado pelo
+  cardápio (entrega e retirada), recalculada no servidor e mostrada no
+  fechamento, no acompanhamento, no WhatsApp da loja e no painel.
+  Pedido manual do dono nasce com a taxa, mas ele pode desmarcar.
+  Comanda do salão **não** recebe taxa de serviço.
+- **Pedidos estilo delivery**: quadro por status (Novos / Confirmados e
+  preparando / Prontos e saiu / Entregues e cancelados), tempo de espera
+  ao vivo, destaque de atraso e lançamento manual (telefone, balcão ou
+  WhatsApp) com preço calculado no servidor, sem cobrança automática.
+- **Financeiro mensal**: lançamentos de despesas/receitas com categoria,
+  resumo do mês, comparativo com outro mês e despesas por categoria.
+- **Pergunte ao financeiro**: análise automática e determinística dos
+  dados da própria loja (sem chave externa e sem fingir um LLM):
+  comparativo de gastos entre meses, maior gasto, faturamento, lucro,
+  ticket médio, pedidos, taxas de serviço, produto mais vendido, resumo
+  do mês e estoque baixo.
+- **Lista de mercado com preços**: estimado e pago; ao comprar, gera a
+  despesa no financeiro e a entrada no estoque (com custo unitário),
+  sem duplicar em recompra. Estoque com custo unitário e alerta de falta.
+- **Salão com tempos**: tempo da mesa no local, último pedido, alerta de
+  mesa sem pedido há mais de 15 min e comanda aberta há mais de 2h.
+- **Conta de demonstração para sócios**: a loja `teste.01` nasce com a
+  senha de teste **`teste00`** (só ela; hash PBKDF2 no seed) e dados
+  `[demo]` de financeiro/pedidos dos últimos 3 meses, para abrir o
+  painel e testar tudo. A Brasa Burger continua **sem senha** (primeiro
+  acesso com `SETUP_TOKEN`). Antes de uso real, troque a senha da
+  teste.01 ou suspenda a loja pelo `/admin`.
 
 A versão Node continua em `../cardapio-digital-externo/` e não foi alterada.
 
@@ -26,10 +62,20 @@ Resumo técnico:
 4. Definir os segredos (Settings → Variables and Secrets):
    `SETUP_TOKEN` e `PLATFORM_ADMIN_TOKEN` (obrigatórios para o primeiro
    acesso e para o `/admin`).
-5. Abrir o endereço `*.workers.dev`: na primeira chamada à API o Worker
-   cria as tabelas e as lojas de exemplo sozinho (Brasa Burger e
-   teste.01, sem senha — defina as senhas no primeiro acesso com o
-   `SETUP_TOKEN`).
+5. Abrir o endereço `*.workers.dev`: a raiz mostra o **portal** (criar
+   conta / entrar / demonstração). Na primeira chamada à API o Worker
+   cria as tabelas e as lojas de exemplo sozinho (Brasa Burger sem
+   senha — primeiro acesso com o `SETUP_TOKEN` — e teste.01 de
+   demonstração, senha `teste00`, com dados `[demo]`).
+
+Banco D1 já existente (publicado antes desta versão): o Worker aplica o
+upgrade sozinho na primeira chamada à API (colunas novas, tabela
+`finance_entries`, senha e dados de demonstração, tudo idempotente).
+Quem usa o wrangler pode aplicar `npm run db:migrate:remote`, que roda
+as migrations `0001`–`0004` em ordem (a `0004` é o upgrade desta
+versão, com as datas dos dados `[demo]` relativas ao dia da migration).
+Nenhum passo pede cartão: conta, Workers Free, D1 Free e workers.dev
+são gratuitos sem cartão.
 
 Com domínio próprio depois: defina `SERVICE_MODE=auto` e
 `BASE_DOMAIN=seudominio.com.br` nas variáveis e crie as rotas/domínios
@@ -50,10 +96,14 @@ responde 404 para `/painel` e `/admin`).
 - `src/payments.js` — Asaas Pix (stub honesto sem chave).
 - `src/whatsapp.js` — formulário do pedido, botões de status e modelos
   da Meta (wa.me manual sem credenciais).
-- `src/seed.js` + `src/schema.js` — bootstrap: cria tabelas e lojas de
-  exemplo na primeira abertura.
-- `public/cliente|painel|admin` — frontends separados por pasta. Os
-  arquivos do cliente não contêm nenhuma referência a painel/admin.
+- `src/finance-ai.js` — IA financeira determinística (função pura, sem
+  serviço externo) por trás do "Pergunte ao financeiro".
+- `src/seed.js` + `src/schema.js` — bootstrap: cria tabelas, aplica o
+  upgrade de colunas em banco antigo, popula as lojas de exemplo e
+  garante a demonstração (senha + dados `[demo]`) na primeira abertura.
+- `public/portal|cliente|painel|admin` — frontends separados por pasta.
+  Os arquivos do cliente não contêm nenhuma referência a
+  portal/painel/admin.
 - `migrations/` — schema + seed para quem prefere aplicar pelo wrangler
   (`npm run db:migrate:remote`).
 - `scripts/build-assets.mjs` — extrai as fotos de `assets-data.js`
@@ -71,7 +121,7 @@ Segredos (painel da Cloudflare ou `wrangler secret put`; nunca no Git):
 
 | Segredo | Para quê |
 |---|---|
-| `SETUP_TOKEN` | Definir a primeira senha de lojas sem senha (Brasa, teste.01) |
+| `SETUP_TOKEN` | Definir a primeira senha de lojas sem senha (Brasa) |
 | `PLATFORM_ADMIN_TOKEN` | Entrar no `/admin` (controle da plataforma) |
 | `PASSWORD_PEPPER` | Opcional: mistura extra nas senhas |
 | `ASAAS_API_KEY` | Liga o Pix real (sandbox primeiro) |
@@ -107,20 +157,26 @@ servidores comuns, compensado pelo bloqueio de tentativas. No plano
 pago (US$ 5/mês, CPU de 30 s), suba `PBKDF2_ITERATIONS` para 600000 —
 senhas novas já nascem com o valor novo.
 
-Diferença para a versão Node: a loja teste.01 nasce **sem senha**
-(o hash scrypt antigo não roda no Workers gratuito). A Sabrina define
-a senha dela no primeiro acesso com o `SETUP_TOKEN`, igual à Brasa —
-ou redefine pelo `/admin`.
+A loja teste.01 é a demonstração pública: nasce com a senha de teste
+`teste00` (hash PBKDF2 de 20.000 iterações no seed, só dela) para os
+sócios abrirem o painel. Se `PASSWORD_PEPPER` for definido, o Worker
+regrava o hash da demonstração com o pepper na primeira abertura.
+Troque a senha ou suspenda a loja antes de uso real.
 
 ## Testes
 
 `npm test` sobe o Worker localmente (`wrangler dev --local`, D1 local),
-um Asaas falso e uma Meta falsa, e roda 65 verificações: preço
-recalculado mesmo com adulteração, Pix com QR e webhook, botões de
-status do WhatsApp, lockout, isolamento entre lojas, cadastro de loja,
-super-admin (suspender/reativar/redefinir senha), avaliação por código,
-upload de foto, separação das superfícies, modo por subdomínios e o
-bootstrap completo a partir de um banco zerado.
+um Asaas falso e uma Meta falsa, e roda 95 verificações: taxa de
+serviço de R$ 0,99 (entrega, retirada, WhatsApp e manual com/sem taxa),
+preço recalculado mesmo com adulteração, portal na raiz, login de
+demonstração, financeiro mensal e lançamentos com isolamento, IA
+financeira conferindo os números do seed `[demo]`, compra na lista
+gerando despesa e estoque sem duplicar, tempos do salão, Pix com QR e
+webhook, botões de status do WhatsApp, lockout, cadastro de loja
+(senha mínima de 8), super-admin (suspender/reativar/redefinir senha),
+avaliação por código, upload de foto, foto estática servida, separação
+das superfícies e o bootstrap completo a partir de um banco zerado
+(incluindo demonstração e financeiro `[demo]` sem migrations).
 
 O que os testes locais **não** provam: o limite real de CPU de 10 ms
 em produção (o ambiente local não o aplica), o comportamento visual

@@ -12,6 +12,102 @@ function seedIfEmpty(db) {
   return true;
 }
 
+
+/**
+ * Demonstração financeira só da loja teste.01 (descrições com '[demo]'):
+ * lançamentos de 3 meses relativos à data atual (atual parcial, -1 e -2,
+ * com Ingredientes/Mercado subindo) e pedidos históricos entregues com a
+ * taxa de serviço de R$ 0,99 — para o dono testar o financeiro e o
+ * "Pergunte ao financeiro" com números de verdade. Determinístico.
+ */
+function seedDemoFinance(db, est, estId, productIdByName) {
+  const tz = process.env.TZ_NAME || 'America/Sao_Paulo';
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(new Date()).split('-').map(Number);
+  const [ty, tm, td] = parts;
+  const monthOf = (offset) => {
+    const d = new Date(Date.UTC(ty, tm - 1 + offset, 1));
+    return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1 };
+  };
+  const dateOf = (offset, day) => {
+    const { y, m } = monthOf(offset);
+    const d = offset === 0 ? Math.min(day, td) : Math.min(day, 28);
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  };
+  // [offset, [[categoria, descrição, valorCentavos, dia], ...]]
+  const entriesByMonth = [
+    [-2, [
+      ['Ingredientes/Mercado', '[demo] Mercado da semana 1', 100000, 4],
+      ['Ingredientes/Mercado', '[demo] Mercado da semana 3', 80000, 18],
+      ['Aluguel', '[demo] Aluguel do ponto', 150000, 5],
+      ['Equipe', '[demo] Folha da equipe', 220000, 5],
+      ['Energia/Água', '[demo] Energia e água', 45000, 12],
+      ['Embalagens', '[demo] Embalagens e descartáveis', 30000, 9],
+    ]],
+    [-1, [
+      ['Ingredientes/Mercado', '[demo] Mercado da semana 1', 120000, 4],
+      ['Ingredientes/Mercado', '[demo] Mercado da semana 3', 90000, 18],
+      ['Aluguel', '[demo] Aluguel do ponto', 150000, 5],
+      ['Equipe', '[demo] Folha da equipe', 220000, 5],
+      ['Energia/Água', '[demo] Energia e água', 48000, 12],
+      ['Embalagens', '[demo] Embalagens e descartáveis', 34000, 9],
+    ]],
+    [0, [
+      ['Ingredientes/Mercado', '[demo] Mercado da semana 1', 135000, 4],
+      ['Ingredientes/Mercado', '[demo] Mercado da semana 3', 100000, 18],
+      ['Aluguel', '[demo] Aluguel do ponto', 150000, 5],
+      ['Equipe', '[demo] Folha da equipe', 220000, 5],
+      ['Energia/Água', '[demo] Energia e água', 52000, 12],
+      ['Embalagens', '[demo] Embalagens e descartáveis', 38000, 9],
+    ]],
+  ];
+  for (const [offset, entries] of entriesByMonth) {
+    for (const [category, description, amount, day] of entries) {
+      db.prepare(`INSERT INTO finance_entries (establishment_id, kind, category, description, amount_cents, entry_date, source, created_at)
+        VALUES (?, 'despesa', ?, ?, ?, ?, 'demo', ?)`)
+        .run(estId, category, description, amount, dateOf(offset, day), nowIso());
+    }
+  }
+  // Pedidos históricos entregues (preços do cardápio de teste + taxa 0,99).
+  const catalog = new Map();
+  for (const cat of est.categories || []) for (const prod of cat.products || []) catalog.set(prod.name, prod.priceCents);
+  const combos = [
+    [['Burger de Teste', 1], ['Refrigerante Lata (teste)', 1]],
+    [['Burger de Teste', 2], ['Batata Frita de Teste', 1]],
+    [['Batata Frita de Teste', 1], ['Refrigerante Lata (teste)', 2]],
+    [['Burger de Teste', 1], ['Batata Frita de Teste', 1], ['Refrigerante Lata (teste)', 1]],
+  ];
+  const counts = [[-2, 12], [-1, 16], [0, 10]];
+  for (const [offset, count] of counts) {
+    for (let i = 0; i < count; i++) {
+      const combo = combos[i % combos.length];
+      const fulfillment = i % 3 === 2 ? 'retirada' : 'entrega';
+      let subtotal = 0;
+      const lines = combo.map(([name, qty]) => {
+        const unit = catalog.get(name) || 0;
+        subtotal += unit * qty;
+        return { name, qty, unit, line: unit * qty };
+      });
+      const fee = fulfillment === 'retirada' ? 0
+        : (est.freeAboveCents > 0 && subtotal >= est.freeAboveCents ? 0 : (est.deliveryFeeCents || 0));
+      const serviceFee = 99;
+      const createdAt = `${dateOf(offset, 1 + (i % 27))}T15:00:00.000Z`;
+      const ord = db.prepare(`INSERT INTO orders
+        (establishment_id, tracking_code, customer_name, customer_whatsapp, fulfillment, address, payment_method, payment_status, status, subtotal_cents, delivery_fee_cents, service_fee_cents, source, channel, total_cents, note, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'entregue', ?, ?, ?, 'cliente', 'cardapio', ?, ?, ?)`)
+        .run(estId, `DEMO-${offset + 2}-${String(i + 1).padStart(2, '0')}`, '[demo] Cliente', '(11) 98888-0000',
+          fulfillment, fulfillment === 'entrega' ? 'Rua de Teste, 100' : '',
+          i % 2 ? 'dinheiro' : 'pix', i % 2 ? 'pagar_na_entrega' : 'pago',
+          subtotal, fee, serviceFee, subtotal + fee + serviceFee, '[demo] pedido histórico', createdAt);
+      const orderId = Number(ord.lastInsertRowid);
+      for (const line of lines) {
+        db.prepare('INSERT INTO order_items (order_id, product_id, product_name, unit_price_cents, qty, line_total_cents, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(orderId, productIdByName.get(line.name) || null, line.name, line.unit, line.qty, line.line, '');
+      }
+    }
+  }
+}
+
 function seed(db) {
   const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seed.json'), 'utf8'));
   db.exec('BEGIN');
@@ -74,6 +170,7 @@ function seed(db) {
         db.prepare('INSERT INTO notifications (order_id, message, channel, wa_link, created_at) VALUES (?, ?, ?, ?, ?)')
           .run(orderId, msg, 'manual_wa_me', waLink(o.customerWhatsapp, msg), o.createdAt || nowIso());
       }
+      if (est.slug === 'teste-01') seedDemoFinance(db, est, estId, productIdByName);
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -85,9 +182,12 @@ function seed(db) {
 if (require.main === module) {
   const db = openDb();
   if (process.argv.includes('--reset')) {
-    db.exec(`DELETE FROM sessions; DELETE FROM login_attempts; DELETE FROM audit_log;
+    db.exec(`DELETE FROM finance_entries; DELETE FROM reviews;
+      DELETE FROM tab_item_addons; DELETE FROM tab_items; DELETE FROM tabs; DELETE FROM dining_tables;
+      DELETE FROM sessions; DELETE FROM admin_sessions; DELETE FROM login_attempts; DELETE FROM audit_log;
       DELETE FROM notifications; DELETE FROM order_item_addons; DELETE FROM order_items; DELETE FROM orders;
       DELETE FROM shopping_items; DELETE FROM inventory_items; DELETE FROM addons; DELETE FROM products;
+      DELETE FROM uploads; DELETE FROM asaas_customers;
       DELETE FROM categories; DELETE FROM establishments;`);
     seed(db);
     console.log('Seed aplicado (reset).');

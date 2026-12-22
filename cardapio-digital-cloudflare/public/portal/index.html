@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cardápio Digital — sua loja recebendo pedidos online</title>
+<meta name="description" content="Cardápio digital para hamburguerias, pizzarias e restaurantes: pedido cai no WhatsApp da loja, painel do dono com financeiro, estoque, mesas e comandas.">
+<link rel="stylesheet" href="/portal/style.css">
+</head>
+<body>
+<div class="bg" aria-hidden="true"></div>
+<header class="topbar">
+  <span class="brand">Cardápio Digital</span>
+  <nav>
+    <a href="#demonstracao">Demonstração</a>
+    <a href="#recursos">Recursos</a>
+    <button class="ghost-btn" id="topLogin" type="button">Entrar</button>
+  </nav>
+</header>
+
+<main class="app">
+  <section class="hero">
+    <div class="hero-text">
+      <h1>Sua loja recebendo pedidos pelo cardápio digital</h1>
+      <p>O cliente monta o pedido com adicionais e quantidade, vê o total com a
+      taxa de serviço de R$ 0,99 e o pedido chega completo no WhatsApp da loja.
+      Você acompanha tudo no painel: pedidos, salão, financeiro e estoque.</p>
+      <div class="hero-actions">
+        <button class="btn" id="heroRegister" type="button">Criar conta</button>
+        <button class="btn-ghost" id="heroLogin" type="button">Entrar</button>
+      </div>
+      <div id="sessionBanner"></div>
+    </div>
+    <div class="hero-photos" aria-hidden="true">
+      <img src="/cliente/assets/smash.jpg" alt="">
+      <img src="/cliente/assets/fritas.jpg" alt="">
+      <img src="/cliente/assets/brownie.jpg" alt="">
+    </div>
+  </section>
+
+  <section class="card" id="authCard">
+    <div class="auth-tabs" role="tablist">
+      <button type="button" id="tabRegister" class="auth-tab active">Criar conta</button>
+      <button type="button" id="tabLogin" class="auth-tab">Entrar</button>
+    </div>
+    <div id="authError"></div>
+
+    <form id="registerForm" novalidate>
+      <div class="field"><label for="regName">Nome da loja</label>
+        <input id="regName" type="text" maxlength="80" placeholder="Ex.: Burger da Esquina" autocomplete="organization"></div>
+      <div class="field"><label for="regSlug">Endereço da loja (link do cardápio)</label>
+        <input id="regSlug" type="text" maxlength="60" placeholder="burger-da-esquina">
+        <small class="dim" id="slugPreview"></small></div>
+      <div class="field"><label for="regKind">Tipo de estabelecimento</label>
+        <select id="regKind">
+          <option value="hamburgueria">Hamburgueria</option>
+          <option value="pizzaria">Pizzaria</option>
+          <option value="restaurante">Restaurante</option>
+          <option value="outro">Outro</option>
+        </select></div>
+      <div class="field"><label for="regWhats">WhatsApp da loja (com DDD)</label>
+        <input id="regWhats" type="tel" maxlength="30" placeholder="(11) 99999-9999" autocomplete="tel"></div>
+      <div class="grid-2">
+        <div class="field"><label for="regPassword">Crie a senha do dono (mínimo 8 caracteres)</label>
+          <input id="regPassword" type="password" autocomplete="new-password"></div>
+        <div class="field"><label for="regPassword2">Confirme a senha</label>
+          <input id="regPassword2" type="password" autocomplete="new-password"></div>
+      </div>
+      <button class="btn" type="submit" style="width:100%">Criar conta e abrir o painel</button>
+      <p><small class="dim">Ao criar a conta, sua loja nasce com categorias e mesas de exemplo
+      para você ajustar. O link do cliente é separado do painel e nunca mostra a área do dono.</small></p>
+    </form>
+
+    <form id="loginForm" novalidate hidden>
+      <div class="field"><label for="loginStore">Sua loja</label>
+        <select id="loginStore"></select></div>
+      <div class="field" id="loginSlugField" hidden><label for="loginSlug">Endereço da loja</label>
+        <input id="loginSlug" type="text" maxlength="60" placeholder="minha-loja"></div>
+      <div class="field"><label for="loginPassword">Senha do dono</label>
+        <input id="loginPassword" type="password" autocomplete="current-password"></div>
+      <button class="btn" type="submit" style="width:100%">Entrar no painel</button>
+      <p><small class="dim">Loja de demonstração: <strong>teste.01</strong> com a senha de teste
+      <strong>teste00</strong> — é só escolher na lista e entrar para ver o painel por dentro.</small></p>
+    </form>
+  </section>
+
+  <section class="card" id="demonstracao">
+    <h2>Demonstração</h2>
+    <p>Veja como o cliente pede e como o dono acompanha, sem criar conta:</p>
+    <ul class="demo-list">
+      <li><a href="/loja/brasa-burger">Cardápio da Brasa Burger (exemplo)</a> — monte um pedido com adicionais e 3D.</li>
+      <li><a href="/loja/teste-01">Cardápio da teste.01</a> — loja de teste dos sócios.</li>
+      <li>Painel de teste: toque em <strong>Entrar</strong>, escolha <strong>teste.01</strong> e use a senha
+      <strong>teste00</strong>. Lá dentro tem pedidos, salão, financeiro com dados de demonstração e a
+      pergunta ao financeiro.</li>
+    </ul>
+  </section>
+
+  <section class="card" id="recursos">
+    <h2>O que a plataforma faz</h2>
+    <ul class="features">
+      <li>Cardápio do cliente com fotos, adicionais com quantidade e 3D do lanche.</li>
+      <li>Pedido com formulário completo no WhatsApp da loja; status e avaliação após a entrega.</li>
+      <li>Taxa de serviço fixa de R$ 0,99 por pedido, mostrada no fechamento — sem comissão percentual.</li>
+      <li>Painel do dono separado e com senha: pedidos em quadro estilo delivery e lançamento manual.</li>
+      <li>Salão com mesas e comandas, tempo da mesa e alerta de mesa sem pedido.</li>
+      <li>Financeiro com despesas, comparativo entre meses e perguntas respondidas com os dados da loja.</li>
+      <li>Estoque com custo e alerta de falta; lista de mercado que gera despesa e entrada no estoque.</li>
+      <li>Cada loja isolada: um dono nunca vê os dados de outra.</li>
+    </ul>
+    <p><small class="dim">Pagamento Pix automático e mensagens automáticas de WhatsApp dependem das
+    contas oficiais (Asaas e WhatsApp Business). Sem elas, o pedido vai pelo botão que abre o
+    WhatsApp com tudo preenchido e o pagamento é combinado com a loja.</small></p>
+  </section>
+</main>
+
+<footer class="footer">Cardápio Digital — feito para hamburguerias, pizzarias e restaurantes.</footer>
+<script src="/portal/app.js"></script>
+</body>
+</html>

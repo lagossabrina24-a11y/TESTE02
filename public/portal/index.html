@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cardápio Digital — sua loja vendendo pelo celular</title>
+<meta name="description" content="Plataforma de cardápio digital para hamburguerias, pizzarias e restaurantes: pedidos no WhatsApp da loja, painel do dono, financeiro, estoque e salão.">
+<link rel="stylesheet" href="/portal/style.css">
+</head>
+<body>
+<div class="bg" aria-hidden="true"></div>
+
+<header class="top glass">
+  <div class="brand"><span class="logo" aria-hidden="true">🍔</span>
+    <div><strong>Cardápio Digital</strong><p>Pedidos, salão e financeiro da sua loja</p></div>
+  </div>
+  <nav class="top-actions">
+    <a class="btn ghost" href="#demonstracao">Demonstração</a>
+    <a class="btn ghost" href="#entrar">Entrar</a>
+    <a class="btn primary" href="#criar-conta">Criar conta</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <section class="hero glass card">
+    <div class="hero-text">
+      <h1>Seu cardápio no celular do cliente, o pedido direto no seu WhatsApp.</h1>
+      <p>Monte a loja em minutos: o cliente escolhe os itens com adicionais e quantidade,
+      vê o lanche em 3D, finaliza e o pedido chega preenchido no WhatsApp da loja.
+      Você acompanha pedidos, mesas, estoque e financeiro no painel do dono — sem comissão por pedido.</p>
+      <div class="row">
+        <a class="btn primary big-inline" href="#criar-conta">Criar conta grátis</a>
+        <a class="btn big-inline" href="/loja/brasa-burger">Ver cardápio de exemplo</a>
+      </div>
+      <p class="muted small">Taxa de serviço fixa de R$ 0,99 por pedido finalizado no cardápio, mostrada ao cliente antes de confirmar.</p>
+    </div>
+    <div class="hero-photos" aria-hidden="true">
+      <img src="/assets/smash.jpg" alt="">
+      <img src="/assets/duplo.jpg" alt="">
+      <img src="/assets/fritas.jpg" alt="">
+      <img src="/assets/milkshake.jpg" alt="">
+    </div>
+  </section>
+
+  <section class="glass card">
+    <h2>O que a plataforma faz</h2>
+    <ul class="features">
+      <li><strong>Cardápio do cliente</strong> — fotos reais, adicionais com quantidade (ex.: 3 ovos) e prévia 3D ao abrir o produto.</li>
+      <li><strong>Pedido no WhatsApp da loja</strong> — formulário completo com itens, total, pagamento e endereço.</li>
+      <li><strong>Painel do dono separado</strong> — só você entra, com a sua senha; cada loja enxerga só os próprios dados.</li>
+      <li><strong>Pedidos estilo delivery</strong> — quadro por etapa, tempo de espera e lançamento manual (telefone, balcão, WhatsApp).</li>
+      <li><strong>Salão</strong> — mesas e comandas com tempo no local, tempo desde o último pedido e alerta de mesa sem pedido.</li>
+      <li><strong>Financeiro que responde</strong> — despesas por categoria, comparativo entre meses e perguntas como “gastei a mais neste mês?”.</li>
+      <li><strong>Estoque e lista de mercado</strong> — alerta de item baixo, compra vira despesa e entrada no estoque.</li>
+      <li><strong>Produtos completos</strong> — categorias, foto, preço, adicionais e disponibilidade editáveis no painel.</li>
+    </ul>
+  </section>
+
+  <div class="two">
+    <section id="criar-conta" class="glass card">
+      <h2>Criar conta</h2>
+      <p class="muted">Cadastre sua loja, crie sua senha e caia direto no seu painel.</p>
+      <form id="register-form">
+        <label class="field">Nome da loja<input name="name" id="reg-name" required maxlength="80" placeholder="Ex.: Pizza do Bairro"></label>
+        <label class="field">Endereço da loja (link do cardápio)<input name="slug" id="reg-slug" required maxlength="60" placeholder="pizza-do-bairro">
+          <span class="muted small">Seu cardápio fica em /loja/<span id="reg-slug-preview">pizza-do-bairro</span></span></label>
+        <label class="field">Tipo de loja<select name="kind" required>
+          <option value="hamburgueria">Hamburgueria</option>
+          <option value="pizzaria">Pizzaria</option>
+          <option value="restaurante">Restaurante</option>
+          <option value="outro">Outro</option>
+        </select></label>
+        <label class="field">WhatsApp da loja (com DDD)<input name="whatsapp" required placeholder="(11) 98888-0000"></label>
+        <label class="field">Crie sua senha do dono (mínimo 8 caracteres)<input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+        <label class="field">Repita a senha<input name="password2" type="password" required minlength="8" autocomplete="new-password"></label>
+        <button class="btn primary big" type="submit">Criar conta e entrar no painel</button>
+        <p id="register-error" class="error"></p>
+      </form>
+    </section>
+
+    <section id="entrar" class="glass card">
+      <h2>Entrar</h2>
+      <p class="muted">Já tem loja na plataforma? Escolha a loja (ou digite o endereço dela) e a senha do dono.</p>
+      <form id="login-form">
+        <label class="field">Loja<select id="login-store"></select></label>
+        <label class="field">Ou endereço da loja<input id="login-slug" placeholder="ex.: pizza-do-bairro" autocomplete="off"></label>
+        <label class="field">Senha do dono<input id="login-password" type="password" required autocomplete="current-password"></label>
+        <button class="btn primary big" type="submit">Entrar no painel</button>
+        <p id="login-error" class="error"></p>
+      </form>
+
+      <div id="demonstracao" class="demo">
+        <h3>Demonstração</h3>
+        <p class="muted">Teste como cliente e como dono, sem cadastrar nada:</p>
+        <div class="row">
+          <a class="btn" href="/loja/brasa-burger">Cardápio Brasa Burger (exemplo)</a>
+          <a class="btn" href="/loja/teste-01">Cardápio teste.01</a>
+        </div>
+        <p class="muted small">Painel de demonstração: loja <strong>teste.01</strong>, senha <strong>teste00</strong> — entre pelo formulário acima para ver pedidos, salão e financeiro com dados de exemplo.</p>
+      </div>
+    </section>
+  </div>
+
+  <footer class="foot">Cardápio Digital · cardápio do cliente, painel do dono e financeiro em um só lugar</footer>
+</main>
+<script src="/portal/app.js"></script>
+</body>
+</html>

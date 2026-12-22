@@ -7,6 +7,10 @@ const footer = document.getElementById('footer');
 const sheetBackdrop = document.getElementById('sheetBackdrop');
 const sheetContent = document.getElementById('sheetContent');
 
+/* Taxa de serviço fixa de R$ 0,99 por pedido (o servidor recalcula e
+   confirma no total; aqui é só a exibição no fechamento). */
+const SERVICE_FEE_CENTS = 99;
+
 const state = {
   config: null,
   store: null,
@@ -191,7 +195,7 @@ function updateCartBar() {
   const count = cartCount();
   if (!count) { bar.hidden = true; return; }
   bar.hidden = false;
-  bar.innerHTML = `<span>Ver pedido (${count} ${count === 1 ? 'item' : 'itens'})</span><span>${money(cartSubtotal() + deliveryFee())}</span>`;
+  bar.innerHTML = `<span>Ver pedido (${count} ${count === 1 ? 'item' : 'itens'})</span><span>${money(cartSubtotal() + deliveryFee() + SERVICE_FEE_CENTS)}</span>`;
   bar.onclick = openCheckout;
 }
 
@@ -328,7 +332,8 @@ function openCheckout() {
     return `
       <div class="row"><span>Subtotal</span><span>${money(sub)}</span></div>
       <div class="row"><span>${fulfillment === 'retirada' ? 'Retirada no balcão' : 'Taxa de entrega'}</span><span>${fee ? money(fee) : 'Grátis'}</span></div>
-      <div class="row total"><span>Total</span><span>${money(sub + fee)}</span></div>`;
+      <div class="row"><span>Taxa de serviço</span><span>${money(SERVICE_FEE_CENTS)}</span></div>
+      <div class="row total"><span>Total</span><span>${money(sub + fee + SERVICE_FEE_CENTS)}</span></div>`;
   }
 
   openSheet(`
@@ -456,6 +461,7 @@ function showOrderSuccess(result) {
     <div class="totals">
       <div class="row"><span>Subtotal</span><span>${money(order.subtotalCents)}</span></div>
       <div class="row"><span>Entrega</span><span>${order.deliveryFeeCents ? money(order.deliveryFeeCents) : 'Grátis'}</span></div>
+      ${order.serviceFeeCents ? `<div class="row"><span>Taxa de serviço</span><span>${money(order.serviceFeeCents)}</span></div>` : ''}
       <div class="row total"><span>Total</span><span>${money(order.totalCents)}</span></div>
       <div class="row"><span>Pagamento</span><span>${esc(paymentLabel(order))}</span></div>
     </div>
@@ -542,7 +548,9 @@ function trackHtml(data) {
         ${order.items.map((it) => `
           <div class="row"><span>${it.qty}x ${esc(it.productName)}</span><span>${money(it.lineTotalCents)}</span></div>
           ${it.addons.map((a) => `<div class="row" style="color:var(--ink-dim);font-size:13px"><span>&nbsp;&nbsp;+ ${a.qty}x ${esc(a.name)}</span><span>${money(a.priceCents * a.qty)}</span></div>`).join('')}`).join('')}
+        <div class="row"><span>Subtotal</span><span>${money(order.subtotalCents)}</span></div>
         <div class="row"><span>Entrega</span><span>${order.deliveryFeeCents ? money(order.deliveryFeeCents) : 'Grátis'}</span></div>
+        ${order.serviceFeeCents ? `<div class="row"><span>Taxa de serviço</span><span>${money(order.serviceFeeCents)}</span></div>` : ''}
         <div class="row total"><span>Total</span><span>${money(order.totalCents)}</span></div>
         <div class="row"><span>Pagamento</span><span>${esc(paymentLabel(order))}</span></div>
         <div class="row"><span>Tempo estimado</span><span>${store.etaMin}–${store.etaMax} min</span></div>

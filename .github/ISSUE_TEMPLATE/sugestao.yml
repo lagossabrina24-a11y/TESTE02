@@ -1,0 +1,43 @@
+name: "Sugestão de melhoria"
+description: "Ideia para deixar o Cardápio Digital melhor para a loja ou para o cliente"
+title: "[Sugestão] "
+labels: ["sugestão", "teste dos sócios"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Toda sugestão dos sócios é bem-vinda. Explique a ideia e o problema que ela resolve.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área da sugestão
+      options:
+        - "Cardápio do cliente"
+        - "Pedidos / delivery"
+        - "Mesas e comandas"
+        - "Financeiro / IA financeira"
+        - "Estoque / lista de mercado"
+        - "Visual / facilidade de uso"
+        - "Outro"
+    validations:
+      required: true
+  - type: textarea
+    id: ideia
+    attributes:
+      label: Qual é a ideia?
+    validations:
+      required: true
+  - type: textarea
+    id: problema
+    attributes:
+      label: Que problema ela resolve no dia a dia da loja?
+    validations:
+      required: true
+  - type: dropdown
+    id: prioridade
+    attributes:
+      label: Na sua opinião, a prioridade é...
+      options:
+        - "Alta — faz falta para vender/usar"
+        - "Média — ajudaria bastante"
+        - "Baixa — seria legal ter"

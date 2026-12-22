@@ -20,6 +20,8 @@ const WA_SECRET = 'test-app-secret';
 const VALID_CPF = '52998224725'; // CPF de teste com dígitos verificadores válidos
 const TINY_JPEG = '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwcJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AvwH/2Q==';
 
+import { parseFinanceQuestion } from '../src/finance-ai.js';
+
 let passed = 0;
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -113,6 +115,16 @@ async function stopWorker() {
 }
 
 try {
+  /* IA financeira: interpretação de mês nomeado (unidade, sem servidor) */
+  const parsedCompare = parseFinanceQuestion('Quanto gastei a mais do que em novembro?', '2026-12');
+  const parsedNamed = parseFinanceQuestion('Me dá um resumo de outubro', '2026-12');
+  const parsedMaior = parseFinanceQuestion('Qual foi meu maior gasto neste mês?', '2026-12');
+  check('IA: mês nomeado no comparativo e no resumo',
+    parsedCompare.intent === 'comparativo_despesas' && parsedCompare.compareMonth === '2026-11'
+    && parsedNamed.intent === 'resumo_mes' && parsedNamed.month === '2026-10'
+    && parsedMaior.intent === 'maior_gasto' && parsedMaior.month === '2026-12',
+    JSON.stringify({ parsedCompare, parsedNamed, parsedMaior }));
+
   await startWorker();
 
   /* saúde e configuração */
@@ -144,13 +156,16 @@ try {
   check('Pix sem CPF é recusado', r.status === 400 && r.data.code === 'cpf_required', JSON.stringify(r.data));
   r = await req('POST', '/api/stores/teste-01/orders', { body: { ...orderBody, customerCpfCnpj: VALID_CPF } });
   const order = r.data.order;
-  check('pedido criado com total recalculado R$ 46,90', r.status === 201 && order.totalCents === 4690, JSON.stringify(r.data));
+  check('pedido criado com total recalculado + taxa de serviço R$ 47,89', r.status === 201 && order.totalCents === 4789
+    && order.subtotalCents === 4190 && order.deliveryFeeCents === 500 && order.serviceFeeCents === 99
+    && order.source === 'cliente' && order.channel === 'cardapio', JSON.stringify(r.data));
   check('Pix com QR/copia-e-cola na resposta', order.pixPayload === 'pix-copia-e-cola-teste' && !!order.pixQrImage);
   check('pedido enviado ao WhatsApp da loja com botões', r.data.whatsapp.storeChannel === 'whatsapp_api' && r.data.whatsapp.storeButtonsSent === true);
   const formCall = metaCalls.find((c) => c.body.type === 'text' && String(c.body.text?.body || '').includes('Novo pedido'));
   const buttonsCall = metaCalls.find((c) => c.body.type === 'interactive');
   const formText = String(formCall?.body.text?.body || '').replace(/\s+/g, ' ');
-  check('Meta falsa recebeu formulário completo', !!formCall && formText.includes('3x Ovo frito') && formText.includes('R$ 46,90'), formText.slice(0, 200));
+  check('Meta falsa recebeu formulário completo com taxa de serviço', !!formCall && formText.includes('3x Ovo frito')
+    && formText.includes('Taxa de serviço: R$ 0,99') && formText.includes('R$ 47,89'), formText.slice(0, 300));
   check('Meta falsa recebeu os 3 botões de status', !!buttonsCall && buttonsCall.body.interactive.action.buttons.length === 3);
   const code = order.trackingCode;
 
@@ -207,15 +222,15 @@ try {
   r = await req('POST', `/api/stores/teste-01/reviews/${code}`, { body: { stars: 5 } });
   check('avaliar antes da entrega é recusado', r.status === 409);
 
-  /* dono: primeiro acesso, login, isolamento, status, financeiro */
-  r = await req('POST', '/api/auth/first-access', { body: { slug: 'teste-01', password: 'teste123' } });
+  /* dono: demonstração teste.01/teste00, primeiro acesso da Brasa, isolamento */
+  r = await req('POST', '/api/auth/first-access', { body: { slug: 'brasa-burger', password: 'brasa123' } });
   check('primeiro acesso sem SETUP_TOKEN é recusado', r.status === 403 && r.data.code === 'setup_token_required');
-  r = await req('POST', '/api/auth/first-access', { body: { slug: 'teste-01', password: 'teste123' }, headers: { 'X-Setup-Token': SETUP_TOKEN } });
-  check('primeiro acesso com SETUP_TOKEN define a senha', r.status === 200);
+  r = await req('POST', '/api/auth/login', { body: { slug: 'teste-01', password: 'teste00' } });
+  check('login de demonstração teste.01/teste00 abre o painel', r.status === 200, JSON.stringify(r.data));
   const ownerCookie = cookieOf(r, 'session');
   r = await req('POST', '/api/auth/login', { body: { slug: 'teste-01', password: 'errada123' } });
   check('senha errada é recusada', r.status === 401 && r.data.code === 'bad_password');
-  r = await req('POST', '/api/auth/login', { body: { slug: 'teste-01', password: 'teste123' } });
+  r = await req('POST', '/api/auth/login', { body: { slug: 'teste-01', password: 'teste00' } });
   check('login correto abre o painel', r.status === 200);
   const testeId = r.data.store.id;
   r = await req('GET', '/api/owner/1/orders', { cookie: ownerCookie });
@@ -229,7 +244,137 @@ try {
   r = await req('PATCH', `/api/owner/${testeId}/orders/${order.id}/status`, { cookie: ownerCookie, body: { status: 'entregue' } });
   check('status avança para entregue', r.status === 200 && r.data.order.status === 'entregue');
   r = await req('GET', `/api/owner/${testeId}/finance`, { cookie: ownerCookie });
-  check('financeiro do dia inclui o pedido', r.data.todayCents >= 4690, JSON.stringify(r.data));
+  check('financeiro do dia inclui o pedido com taxa', r.data.todayCents >= 4789, JSON.stringify(r.data));
+
+  /* financeiro mensal + IA determinística (dados [demo] da teste.01) */
+  const moneyText = (cents) => (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }).replace(/\s+/g, ' ');
+  const norm = (t) => String(t || '').replace(/\s+/g, ' ');
+  r = await req('GET', `/api/owner/${testeId}/finance`, { cookie: ownerCookie });
+  const finSummary = r.data.summary;
+  check('resumo mensal: despesas [demo] do mês e do anterior',
+    finSummary.expensesCents === 680000 && r.data.previous.expensesCents === 635000
+    && r.data.comparison.expensesDiffCents === 45000 && finSummary.serviceFeesCents >= 594
+    && finSummary.expensesByCategory[0].category === 'Ingredientes/Mercado'
+    && finSummary.expensesByCategory[0].totalCents === 240000
+    && finSummary.revenueCents === finSummary.ordersRevenueCents + finSummary.tabsRevenueCents + finSummary.manualIncomeCents
+    && finSummary.resultCents === finSummary.revenueCents - finSummary.expensesCents,
+    JSON.stringify({ s: finSummary, prev: r.data.previous.expensesCents }));
+  r = await req('POST', `/api/owner/${testeId}/finance/ask`, {
+    cookie: ownerCookie, body: { question: 'Quanto gastei a mais neste mês do que no mês passado?' },
+  });
+  check('IA: comparativo de gastos confere com o seed [demo]',
+    r.status === 200 && r.data.intent === 'comparativo_despesas' && r.data.data.diffCents === 45000
+    && norm(r.data.answer).includes('R$ 450,00') && norm(r.data.answer).includes('Ingredientes/Mercado')
+    && norm(r.data.answer).includes('R$ 2.100,00') && norm(r.data.answer).includes('R$ 2.400,00')
+    && Array.isArray(r.data.suggestions) && r.data.suggestions.length > 0,
+    JSON.stringify(r.data));
+  r = await req('POST', `/api/owner/${testeId}/finance/ask`, {
+    cookie: ownerCookie, body: { question: 'Qual foi meu maior gasto neste mês?' },
+  });
+  check('IA: maior categoria de gasto', r.data.intent === 'maior_gasto'
+    && norm(r.data.answer).includes('Ingredientes/Mercado') && norm(r.data.answer).includes('R$ 2.400,00'),
+    JSON.stringify(r.data));
+  r = await req('POST', `/api/owner/${testeId}/finance/ask`, {
+    cookie: ownerCookie, body: { question: 'Quanto arrecadei de taxas de serviço?' },
+  });
+  check('IA: taxas de serviço conferem com o resumo', r.data.intent === 'taxas_servico'
+    && r.data.data.serviceFeesCents === finSummary.serviceFeesCents
+    && norm(r.data.answer).includes(moneyText(finSummary.serviceFeesCents)),
+    JSON.stringify(r.data));
+  r = await req('POST', `/api/owner/${testeId}/inventory`, {
+    cookie: ownerCookie, body: { name: 'Queijo teste', qty: 1, unit: 'un', minQty: 5, costCents: 250 },
+  });
+  const queijoInvId = r.data.id;
+  r = await req('GET', `/api/owner/${testeId}/inventory`, { cookie: ownerCookie });
+  const queijoInv = r.data.items.find((i) => i.id === queijoInvId);
+  r = await req('POST', `/api/owner/${testeId}/finance/ask`, {
+    cookie: ownerCookie, body: { question: 'O que está baixo no estoque?' },
+  });
+  check('IA: estoque baixo + custo unitário no estoque',
+    r.data.intent === 'estoque_baixo' && r.data.answer.includes('Queijo teste')
+    && queijoInv.costCents === 250 && queijoInv.low === true,
+    JSON.stringify(r.data));
+  r = await req('POST', `/api/owner/${testeId}/finance/ask`, {
+    cookie: ownerCookie, body: { question: 'Qual a previsão do tempo amanhã?' },
+  });
+  check('IA: pergunta desconhecida lista o que sabe', r.data.intent === 'desconhecida' && r.data.suggestions.length > 0);
+  r = await req('POST', `/api/owner/${testeId}/finance/ask`, { body: { question: 'resumo do mês' } });
+  check('IA: exige dono autenticado', r.status === 401);
+
+  /* lançamentos: CRUD + validação */
+  r = await req('POST', `/api/owner/${testeId}/finance/entries`, {
+    cookie: ownerCookie,
+    body: { kind: 'despesa', category: 'Gás', description: 'Botijão de teste', amountCents: 12345, entryDate: `${finSummary.month}-01` },
+  });
+  const entryId = r.data.entry?.id;
+  const entryCreated = r.status === 201 && r.data.entry.amountCents === 12345 && r.data.entry.source === 'manual';
+  r = await req('PUT', `/api/owner/${testeId}/finance/entries/${entryId}`, {
+    cookie: ownerCookie, body: { amountCents: 15000 },
+  });
+  const entryUpdated = r.status === 200 && r.data.entry.amountCents === 15000 && r.data.entry.category === 'Gás';
+  r = await req('POST', `/api/owner/${testeId}/finance/entries`, {
+    cookie: ownerCookie, body: { kind: 'despesa', category: 'Gás', amountCents: 0, entryDate: `${finSummary.month}-01` },
+  });
+  const entryInvalid = r.status === 400;
+  r = await req('GET', `/api/owner/${testeId}/finance/entries?month=${finSummary.month}`, { cookie: ownerCookie });
+  const entryListed = r.data.entries.some((e) => e.id === entryId && e.amountCents === 15000)
+    && r.data.entries.filter((e) => e.description.startsWith('[demo]')).length === 5;
+  r = await req('DELETE', `/api/owner/${testeId}/finance/entries/${entryId}`, { cookie: ownerCookie });
+  check('lançamentos: criar, editar, validar, listar e excluir',
+    entryCreated && entryUpdated && entryInvalid && entryListed && r.status === 200,
+    `criou=${entryCreated} editou=${entryUpdated} invalido=${entryInvalid} listou=${entryListed}`);
+
+  /* pedido manual com e sem taxa */
+  r = await req('POST', `/api/owner/${testeId}/orders/manual`, {
+    cookie: ownerCookie,
+    body: {
+      customerName: 'Cliente Telefone', customerWhatsapp: '(11) 96666-1111', fulfillment: 'entrega',
+      address: 'Rua Manual, 10', paymentMethod: 'dinheiro', channel: 'telefone',
+      items: [{ productId: burger.id, qty: 1, priceCents: 1, addons: [] }],
+    },
+  });
+  check('pedido manual com taxa padrão e preço do servidor',
+    r.status === 201 && r.data.order.source === 'manual' && r.data.order.channel === 'telefone'
+    && r.data.order.serviceFeeCents === 99 && r.data.order.totalCents === 1990 + 500 + 99
+    && r.data.order.paymentStatus === 'pagar_na_entrega' && !!r.data.order.trackingCode,
+    JSON.stringify(r.data));
+  r = await req('POST', `/api/owner/${testeId}/orders/manual`, {
+    cookie: ownerCookie,
+    body: {
+      customerName: 'Cliente Balcão', customerWhatsapp: '', fulfillment: 'retirada',
+      paymentMethod: 'pix', channel: 'balcao', includeServiceFee: false,
+      items: [{ productId: refri.id, qty: 1, addons: [] }],
+    },
+  });
+  check('pedido manual sem taxa quando o dono desmarca',
+    r.status === 201 && r.data.order.serviceFeeCents === 0 && r.data.order.totalCents === 600
+    && r.data.order.paymentStatus === 'aguardando_pagamento',
+    JSON.stringify(r.data));
+
+  /* lista de mercado: comprar gera despesa + estoque, sem duplicar */
+  r = await req('POST', `/api/owner/${testeId}/shopping`, {
+    cookie: ownerCookie, body: { name: 'Queijo teste', qty: 2, unit: 'un', estimatedPriceCents: 4000 },
+  });
+  const shopItemId = r.data.id;
+  r = await req('POST', `/api/owner/${testeId}/shopping/${shopItemId}/buy`, {
+    cookie: ownerCookie, body: { paidPriceCents: 5000, generateExpense: true, addToStock: true },
+  });
+  const buyOk = r.status === 200 && r.data.item.bought === true && r.data.item.paidPriceCents === 5000
+    && !!r.data.item.boughtAt && !!r.data.expenseId
+    && r.data.inventoryItem.qty === 3 && r.data.inventoryItem.costCents === 2500;
+  r = await req('POST', `/api/owner/${testeId}/shopping/${shopItemId}/buy`, {
+    cookie: ownerCookie, body: { paidPriceCents: 5000, generateExpense: true, addToStock: true },
+  });
+  const rebuyStatus = r.status;
+  r = await req('GET', `/api/owner/${testeId}/finance/entries?month=${finSummary.month}`, { cookie: ownerCookie });
+  const marketExpenses = r.data.entries.filter((e) => e.source === 'lista_mercado');
+  r = await req('GET', `/api/owner/${testeId}/inventory`, { cookie: ownerCookie });
+  const queijoAfter = r.data.items.find((i) => i.id === queijoInvId);
+  check('comprar na lista gera despesa e entrada no estoque sem duplicar',
+    buyOk && rebuyStatus === 409 && marketExpenses.length === 1
+    && marketExpenses[0].amountCents === 5000 && marketExpenses[0].category === 'Ingredientes/Mercado'
+    && queijoAfter.qty === 3 && queijoAfter.costCents === 2500,
+    `buy=${buyOk} recompra=${rebuyStatus} despesas=${marketExpenses.length} estoque=${JSON.stringify(queijoAfter)}`);
 
   /* avaliação depois da entrega */
   r = await req('POST', `/api/stores/teste-01/reviews/${code}`, { body: { stars: 4, comment: 'Muito bom' } });
@@ -243,7 +388,9 @@ try {
   r = await req('POST', '/api/stores/teste-01/orders', {
     body: { customerName: 'Cliente Dinheiro', customerWhatsapp: '(11) 97777-0000', fulfillment: 'retirada', paymentMethod: 'dinheiro', items: [{ productId: refri.id, qty: 1, addons: [] }] },
   });
-  check('pedido em dinheiro sem CPF é aceito', r.status === 201 && r.data.order.paymentStatus === 'pagar_na_entrega' && r.data.order.totalCents === 600);
+  check('pedido em dinheiro sem CPF é aceito e retirada também tem taxa de R$ 0,99',
+    r.status === 201 && r.data.order.paymentStatus === 'pagar_na_entrega' && r.data.order.totalCents === 699
+    && r.data.order.serviceFeeCents === 99 && r.data.order.deliveryFeeCents === 0, JSON.stringify(r.data));
 
   /* upload de foto + isolamento de foto */
   r = await req('POST', `/api/owner/${testeId}/uploads`, { cookie: ownerCookie, body: { dataUrl: `data:image/jpeg;base64,${TINY_JPEG}` } });
@@ -266,6 +413,10 @@ try {
 
   /* cadastro público de loja */
   r = await req('POST', '/api/stores/register', {
+    body: { name: 'Loja Senha Curta', slug: 'loja-senha-curta', kind: 'outro', whatsapp: '(11) 96666-0000', password: 'curta12' },
+  });
+  check('cadastro com senha menor que 8 é recusado', r.status === 400 && r.data.code === 'password_too_short');
+  r = await req('POST', '/api/stores/register', {
     body: { name: 'Pizza da Esquina', slug: 'pizza-da-esquina', kind: 'pizzaria', whatsapp: '(11) 96666-0000', password: 'pizza123' },
   });
   check('cadastro de loja nova (pizzaria)', r.status === 201 && r.data.categories.includes('Pizzas'), JSON.stringify(r.data));
@@ -281,6 +432,119 @@ try {
   check('endereço reservado é recusado', r.status === 400 && r.data.code === 'slug_invalid');
   r = await req('GET', `/api/owner/${testeId}/orders`, { cookie: pizzaCookie });
   check('dono novo isolado das outras lojas', r.status === 403);
+  r = await req('POST', `/api/owner/${testeId}/finance/entries`, {
+    cookie: ownerCookie,
+    body: { kind: 'despesa', category: 'Outros', description: 'Isolamento', amountCents: 100, entryDate: `${finSummary.month}-02` },
+  });
+  const isoEntryId = r.data.entry.id;
+  r = await req('PUT', `/api/owner/${testeId}/finance/entries/${isoEntryId}`, { cookie: pizzaCookie, body: { amountCents: 999 } });
+  const isoPut = r.status;
+  r = await req('DELETE', `/api/owner/${pizzaId}/finance/entries/${isoEntryId}`, { cookie: pizzaCookie });
+  const isoDelete = r.status;
+  await req('DELETE', `/api/owner/${testeId}/finance/entries/${isoEntryId}`, { cookie: ownerCookie });
+  check('lançamento isolado: outro dono não edita nem exclui', isoPut === 403 && isoDelete === 404,
+    `put=${isoPut} delete=${isoDelete}`);
+
+  /* salão: mesas e comandas */
+  r = await req('GET', `/api/owner/${testeId}/finance`, { cookie: ownerCookie });
+  const finBefore = r.data;
+  r = await req('GET', `/api/owner/${testeId}/salon`);
+  const salonNoAuth = r.status;
+  r = await req('GET', `/api/owner/${testeId}/salon`, { cookie: pizzaCookie });
+  const salonCross = r.status;
+  r = await req('POST', `/api/owner/${testeId}/tables/setup`, { cookie: ownerCookie, body: { count: 8 } });
+  const setupCreated = r.data.created;
+  const mesa1 = r.data.tables.find((t) => t.name === 'Mesa 1');
+  const mesa2 = r.data.tables.find((t) => t.name === 'Mesa 2');
+  const mesa8 = r.data.tables.find((t) => t.name === 'Mesa 8');
+  r = await req('POST', `/api/owner/${testeId}/tables/setup`, { cookie: ownerCookie, body: { count: 8 } });
+  const setupAgain = r.data.created;
+  r = await req('GET', `/api/owner/${pizzaId}/salon`, { cookie: pizzaCookie });
+  const pizzaTables = r.data.tables.length;
+  const pizzaTableId = r.data.tables[0].id;
+  check('salão exige dono e setup cria mesas 1 a 8 (loja nova já nasce com mesas)',
+    salonNoAuth === 401 && salonCross === 403 && setupCreated === 8 && setupAgain === 0 && pizzaTables === 8,
+    `semAuth=${salonNoAuth} outraLoja=${salonCross} criadas=${setupCreated} deNovo=${setupAgain} mesasPizza=${pizzaTables}`);
+  r = await req('POST', `/api/owner/${testeId}/tabs`, { cookie: ownerCookie, body: { tableId: mesa1.id, customerName: 'Cliente Mesa' } });
+  const tab1Id = r.data.tab.id;
+  const tabSemPedido = r.data.tab.hasOrdered === false && r.data.tab.itemsCount === 0 && r.data.tab.lastItemAt === null;
+  r = await req('GET', `/api/owner/${testeId}/salon`, { cookie: ownerCookie });
+  const mesaSemPedido = r.data.tables.find((t) => t.id === mesa1.id);
+  check('mesa sem pedido: tempos do salão antes do primeiro item',
+    tabSemPedido && mesaSemPedido.occupied === true && mesaSemPedido.hasOrdered === false
+    && !!mesaSemPedido.openedAt && mesaSemPedido.lastOrderAt === null,
+    JSON.stringify(mesaSemPedido));
+  r = await req('POST', `/api/owner/${testeId}/tabs/${tab1Id}/items`, {
+    cookie: ownerCookie,
+    body: { productId: burger.id, qty: 1, priceCents: 1, totalCents: 1, note: 'ponto da casa', addons: [{ addonId: ovo.id, qty: 3, priceCents: 1 }, { addonId: bacon.id, qty: 1 }] },
+  });
+  const totalBurger = r.data.tab.totalCents;
+  r = await req('POST', `/api/owner/${testeId}/tabs/${tab1Id}/items`, { cookie: ownerCookie, body: { productId: refri.id, qty: 2, priceCents: 1 } });
+  const totalComRefri = r.data.tab.totalCents;
+  const refriItemId = r.data.tab.items.find((i) => i.productId === refri.id).id;
+  r = await req('DELETE', `/api/owner/${testeId}/tabs/${tab1Id}/items/${refriItemId}`, { cookie: ownerCookie });
+  const tabAfterRemove = r.data.tab;
+  r = await req('GET', `/api/owner/${testeId}/salon`, { cookie: ownerCookie });
+  const mesaComPedido = r.data.tables.find((t) => t.id === mesa1.id);
+  const tabComPedido = r.data.openTabs.find((t) => t.id === tab1Id);
+  check('mesa com pedido: último pedido e itens da comanda',
+    mesaComPedido.hasOrdered === true && !!mesaComPedido.lastOrderAt && !!mesaComPedido.openedAt
+    && tabComPedido.hasOrdered === true && tabComPedido.itemsCount === 1 && !!tabComPedido.lastItemAt,
+    JSON.stringify({ mesa: mesaComPedido, tab: tabComPedido && { itemsCount: tabComPedido.itemsCount, lastItemAt: tabComPedido.lastItemAt } }));
+  check('comanda: item com adicionais recalculado no servidor (adulteração ignorada) e remoção',
+    totalBurger === 3590 && totalComRefri === 4790 && tabAfterRemove.totalCents === 3590 && tabAfterRemove.items.length === 1,
+    `burger+adicionais=${totalBurger} comRefri=${totalComRefri} aposRemover=${tabAfterRemove.totalCents}`);
+  r = await req('POST', `/api/owner/${testeId}/tabs`, { cookie: ownerCookie, body: { tableId: mesa1.id, customerName: 'Segundo Cliente' } });
+  const tab2Id = r.data.tab.id;
+  await req('POST', `/api/owner/${testeId}/tabs/${tab2Id}/items`, { cookie: ownerCookie, body: { productId: refri.id, qty: 1 } });
+  r = await req('GET', `/api/owner/${testeId}/salon`, { cookie: ownerCookie });
+  const mesa1Now = r.data.tables.find((t) => t.id === mesa1.id);
+  r = await req('POST', `/api/owner/${testeId}/tabs/${tab2Id}/transfer`, { cookie: ownerCookie, body: { tableId: mesa2.id } });
+  const transferredTo = r.data.tab.tableId;
+  r = await req('DELETE', `/api/owner/${testeId}/tables/${mesa2.id}`, { cookie: ownerCookie });
+  const delBusy = r.status;
+  r = await req('DELETE', `/api/owner/${testeId}/tables/${mesa8.id}`, { cookie: ownerCookie });
+  const delFree = r.status;
+  r = await req('POST', `/api/owner/${testeId}/tables/setup`, { cookie: ownerCookie, body: { count: 8 } });
+  check('mesa ocupada com 2 comandas, transferência e exclusão só de mesa livre',
+    mesa1Now.occupied === true && mesa1Now.openTabs === 2 && mesa1Now.openTotalCents === 4190 && !!mesa1Now.oldestOpenedAt
+    && transferredTo === mesa2.id && delBusy === 409 && delFree === 200 && r.data.created === 1,
+    `ocupada=${mesa1Now.occupied} comandas=${mesa1Now.openTabs} aberto=${mesa1Now.openTotalCents} excluirOcupada=${delBusy} excluirLivre=${delFree}`);
+  r = await req('GET', '/api/stores/brasa-burger/menu');
+  const smash = r.data.categories.flatMap((c) => c.products).find((p) => p.name === 'Smash Clássico');
+  r = await req('POST', `/api/owner/${testeId}/tabs/${tab1Id}/items`, { cookie: ownerCookie, body: { productId: smash.id, qty: 1 } });
+  const crossProduct = r.status;
+  r = await req('POST', `/api/owner/${testeId}/tabs`, { cookie: ownerCookie, body: { tableId: pizzaTableId } });
+  const crossTable = r.status;
+  r = await req('POST', `/api/owner/${testeId}/tabs/${tab1Id}/close`, { cookie: pizzaCookie, body: { paymentMethod: 'pix' } });
+  check('salão isolado: produto/mesa de outra loja e fechamento por outro dono recusados',
+    crossProduct === 400 && crossTable === 404 && r.status === 403,
+    `produtoAlheio=${crossProduct} mesaAlheia=${crossTable} fecharAlheio=${r.status}`);
+  r = await req('POST', `/api/owner/${testeId}/tabs/${tab1Id}/close`, { cookie: ownerCookie, body: { paymentMethod: 'pix' } });
+  const closedTab = r.data.tab;
+  r = await req('POST', `/api/owner/${testeId}/tabs/${tab1Id}/items`, { cookie: ownerCookie, body: { productId: refri.id, qty: 1 } });
+  const addAfterClose = r.status;
+  r = await req('POST', `/api/owner/${testeId}/tabs/${tab1Id}/close`, { cookie: ownerCookie, body: { paymentMethod: 'pix' } });
+  const closeAgain = r.status;
+  r = await req('POST', `/api/owner/${testeId}/tabs/${tab2Id}/cancel`, { cookie: ownerCookie, body: {} });
+  const cancelledTab = r.data.tab;
+  r = await req('POST', `/api/owner/${testeId}/tabs`, { cookie: ownerCookie, body: { customerName: 'Balcão' } });
+  const balcaoTabId = r.data.tab.id;
+  r = await req('POST', `/api/owner/${testeId}/tabs/${balcaoTabId}/close`, { cookie: ownerCookie, body: { paymentMethod: 'dinheiro' } });
+  const closeEmpty = r.status;
+  await req('POST', `/api/owner/${testeId}/tabs/${balcaoTabId}/cancel`, { cookie: ownerCookie, body: {} });
+  r = await req('GET', `/api/owner/${testeId}/finance`, { cookie: ownerCookie });
+  const finAfter = r.data;
+  r = await req('GET', `/api/owner/${testeId}/salon`, { cookie: ownerCookie });
+  check('fechar comanda entra no financeiro; cancelada não; encerrada não aceita item',
+    closedTab.status === 'fechada' && closedTab.totalCents === 3590 && addAfterClose === 409 && closeAgain === 409
+    && cancelledTab.status === 'cancelada' && closeEmpty === 409
+    && finAfter.todayCents === finBefore.todayCents + 3590 && finAfter.todayOrders === finBefore.todayOrders + 1
+    && finAfter.salonTodayCents >= 3590 && finAfter.salonTodayCount >= 1
+    && r.data.historyToday.some((t) => t.id === tab1Id && t.status === 'fechada')
+    && r.data.historyToday.some((t) => t.id === tab2Id && t.status === 'cancelada')
+    && r.data.openTabs.length === 0,
+    `hojeAntes=${finBefore.todayCents} hojeDepois=${finAfter.todayCents} vendas=${finBefore.todayOrders}->${finAfter.todayOrders} salaoHoje=${finAfter.salonTodayCents}`);
 
   /* super-admin */
   r = await req('GET', '/api/admin/stores');
@@ -307,11 +571,28 @@ try {
 
   /* separação das superfícies */
   r = await req('GET', '/cliente/app.js');
-  check('app do cliente sem referência a painel/admin', r.status === 200 && !/painel|\/admin/i.test(r.text));
+  check('app do cliente sem referência a painel/admin/salão', r.status === 200 && !/painel|\/admin|comanda|salão/i.test(r.text));
   r = await req('GET', '/loja/brasa-burger');
   check('página do cliente sem entrada para o painel', r.status === 200 && r.text.includes('Cardápio Digital') && !/Painel do dono/i.test(r.text));
   r = await req('GET', '/painel/');
   check('painel com noindex', r.status === 200 && /noindex/i.test(r.text));
+  r = await req('GET', '/painel/app.js');
+  check('painel com aba Salão (mesas e comandas)', r.status === 200 && r.text.includes('Salão') && r.text.includes('renderSalao'));
+  check('painel com quadro de pedidos, lançamento manual e IA financeira',
+    r.text.includes('Novos') && r.text.includes('Confirmados e preparando') && r.text.includes('Lançar pedido')
+    && r.text.includes('Pergunte ao financeiro') && r.text.includes('Taxa de serviço'));
+  r = await req('GET', '/');
+  check('portal na raiz com Criar conta, Entrar e demonstração',
+    r.status === 200 && r.text.includes('Criar conta') && r.text.includes('Entrar')
+    && r.text.includes('teste00') && r.text.includes('/loja/brasa-burger'), r.text.slice(0, 200));
+  r = await req('GET', '/portal/');
+  check('/portal/ serve o portal', r.status === 200 && r.text.includes('Criar conta'));
+  r = await req('GET', '/portal/app.js');
+  check('portal cadastra e entra pela API', r.status === 200
+    && r.text.includes('/api/stores/register') && r.text.includes('/api/auth/login'));
+  r = await req('GET', '/cliente/app.js');
+  check('cliente mostra taxa de serviço sem referência a painel/admin',
+    r.text.includes('Taxa de serviço') && !/painel|\/admin/i.test(r.text));
   r = await req('GET', '/admin/');
   check('admin com noindex', r.status === 200 && /noindex/i.test(r.text));
   r = await req('GET', '/painel');
@@ -329,6 +610,17 @@ try {
   check('primeira abertura cria tabelas e lojas de exemplo sozinha', r.data.stores.length === 2, JSON.stringify(r.data));
   r = await req('GET', '/api/stores/brasa-burger/menu');
   check('cardápio funciona após o bootstrap', r.status === 200 && r.data.store.slug === 'brasa-burger');
+  r = await req('POST', '/api/auth/login', { body: { slug: 'teste-01', password: 'teste00' } });
+  const bootCookie = cookieOf(r, 'session');
+  const bootTesteId = r.data.store?.id;
+  check('bootstrap: login de demonstração teste.01/teste00', r.status === 200 && !!bootCookie, JSON.stringify(r.data));
+  r = await req('GET', `/api/owner/${bootTesteId}/finance`, { cookie: bootCookie });
+  check('bootstrap: financeiro [demo] presente sem migration',
+    r.data.summary.expensesCents === 680000 && r.data.previous.expensesCents === 635000
+    && r.data.summary.serviceFeesCents >= 594,
+    JSON.stringify(r.data.summary));
+  r = await req('GET', '/');
+  check('bootstrap: portal na raiz', r.status === 200 && r.text.includes('Criar conta'));
 } finally {
   await stopWorker();
   fakeAsaas.close();

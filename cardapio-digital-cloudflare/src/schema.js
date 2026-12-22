@@ -22,5 +22,10 @@ export const SCHEMA_STATEMENTS = [
   "CREATE INDEX IF NOT EXISTS idx_reviews_est ON reviews(establishment_id, id DESC)",
   "CREATE TABLE IF NOT EXISTS admin_sessions (\n  token_hash TEXT PRIMARY KEY,\n  expires_at TEXT NOT NULL,\n  created_at TEXT NOT NULL\n)",
   "CREATE TABLE IF NOT EXISTS rate_limits (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  key TEXT NOT NULL,\n  created_at TEXT NOT NULL\n)",
-  "CREATE INDEX IF NOT EXISTS idx_rate_limits ON rate_limits(key, created_at DESC)"
+  "CREATE INDEX IF NOT EXISTS idx_rate_limits ON rate_limits(key, created_at DESC)",
+  "CREATE TABLE IF NOT EXISTS dining_tables (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  establishment_id INTEGER NOT NULL REFERENCES establishments(id) ON DELETE CASCADE,\n  name TEXT NOT NULL,\n  seats INTEGER NOT NULL DEFAULT 0,\n  sort INTEGER NOT NULL DEFAULT 0,\n  created_at TEXT NOT NULL,\n  UNIQUE(establishment_id, name)\n)",
+  "CREATE TABLE IF NOT EXISTS tabs (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  establishment_id INTEGER NOT NULL REFERENCES establishments(id) ON DELETE CASCADE,\n  table_id INTEGER REFERENCES dining_tables(id) ON DELETE SET NULL,\n  table_name TEXT NOT NULL DEFAULT '',\n  customer_name TEXT NOT NULL DEFAULT '',\n  status TEXT NOT NULL DEFAULT 'aberta',\n  payment_method TEXT NOT NULL DEFAULT '',\n  total_cents INTEGER NOT NULL DEFAULT 0,\n  opened_at TEXT NOT NULL,\n  closed_at TEXT NOT NULL DEFAULT ''\n)",
+  "CREATE INDEX IF NOT EXISTS idx_tabs_est ON tabs(establishment_id, status, opened_at DESC)",
+  "CREATE TABLE IF NOT EXISTS tab_items (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  tab_id INTEGER NOT NULL REFERENCES tabs(id) ON DELETE CASCADE,\n  product_id INTEGER,\n  product_name TEXT NOT NULL,\n  unit_price_cents INTEGER NOT NULL,\n  qty INTEGER NOT NULL,\n  line_total_cents INTEGER NOT NULL,\n  note TEXT NOT NULL DEFAULT '',\n  created_at TEXT NOT NULL\n)",
+  "CREATE TABLE IF NOT EXISTS tab_item_addons (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  tab_item_id INTEGER NOT NULL REFERENCES tab_items(id) ON DELETE CASCADE,\n  addon_name TEXT NOT NULL,\n  price_cents INTEGER NOT NULL,\n  qty INTEGER NOT NULL\n)"
 ];

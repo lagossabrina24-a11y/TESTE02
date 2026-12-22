@@ -2,13 +2,54 @@
 
 Plataforma multi-tenant de cardápio digital para hamburguerias, pizzarias e
 restaurantes: cardápio do cliente com adicionais em quantidade, checkout e
-acompanhamento; painel do dono separado com pedidos, financeiro, estoque e
-lista de mercado; API que recalcula todo preço no servidor.
+acompanhamento; painel do dono separado com pedidos, salão (mesas e comandas),
+financeiro, estoque e lista de mercado; API que recalcula todo preço no servidor.
 
 Esta versão foi construída para publicar **sem depender do Muse**, primeiro
 em endereço temporário de hospedagem (teste público sem domínio) e depois nos
 2 links públicos com domínio próprio. Nada aqui registra domínio, contrata
 hospedagem ou gasta dinheiro por si só.
+
+## Para os sócios testarem (nova versão, 22/12/2026)
+
+Quando o link público estiver publicado (Cloudflare Workers + D1, gratuito
+e sem cartão — roteiro em `cardapio-digital-cloudflare/README.md`), é só
+abrir o link: a **página inicial** da plataforma tem **Criar conta** e
+**Entrar** para donos de estabelecimento, além da demonstração.
+
+- **Criar conta:** cadastra a loja (nome, endereço do cardápio, tipo,
+  WhatsApp e senha de 8+ caracteres) e cai direto no painel da própria
+  loja. É multitenante de verdade: cada dono só vê os dados da sua loja,
+  guardados no banco (D1 na Cloudflare, SQLite na versão Node).
+- **Loja de demonstração:** cardápio em `/loja/brasa-burger` e
+  `/loja/teste-01`; painel de teste em `/painel/` com loja `teste.01` e
+  senha `teste00` (conta pública de teste, com dados financeiros de
+  demonstração marcados `[demo]` — trocar/suspender antes de uso real).
+- **Cliente** pede em `/loja/<endereço-da-loja>` — nessa tela não existe
+  nenhum caminho para painel ou administração.
+- **Taxa de serviço de R$ 0,99** em toda finalização de pedido pelo
+  cliente (entrega e retirada), calculada no servidor e mostrada no
+  checkout, no total, no WhatsApp da loja e separada no financeiro.
+  Comanda de salão não recebe essa taxa. Pedido lançado manualmente pelo
+  dono nasce com a taxa, e ele pode desmarcar (ex.: balcão).
+- **Financeiro completo:** lançamentos de despesas/receitas, resumo por
+  mês, comparativo com o mês anterior ou mês escolhido e o chat
+  **"Pergunte ao financeiro"** — análise automática e determinística dos
+  dados reais da loja (sem custo externo), que responde por exemplo
+  "o que eu gastei a mais neste mês em comparação ao mês passado?".
+- **Operação:** quadro de pedidos estilo iFood com tempo de espera e
+  lançamento manual (telefone/balcão/WhatsApp); mesas e comandas com
+  tempo no local, "sem pedido ainda" e tempo desde o último pedido;
+  estoque com custo e alerta de baixo; lista de mercado com preço
+  estimado/pago que pode gerar despesa e entrada no estoque.
+- **Correções e sugestões:** abrir uma issue neste repositório usando os
+  modelos "Correção" ou "Sugestão de melhoria" (`.github/ISSUE_TEMPLATE/`).
+  Não colocar senhas reais nem dados de clientes nas issues.
+
+Limites honestos: Pix real depende da conta Asaas e WhatsApp automático
+depende da API oficial do WhatsApp Business — nenhum dos dois está ligado
+ainda; hoje o pedido vai pelo botão que abre o WhatsApp da loja com o
+formulário completo preenchido.
 
 ## Arquitetura — dois modos, mesmo código
 
@@ -220,9 +261,13 @@ src/whatsapp.js      Mensagens registradas + wa.me (API Business como stub)
 src/seed.js          Seed idempotente a partir de seed.json
 src/assets-data.js   Fotos dos produtos embutidas em base64 (repo só de texto)
 seed.json            Dados exportados do Muse (Brasa pública + teste.01)
+public/portal/       Página inicial da plataforma (criar conta / entrar / demonstração)
 public/cliente/      App do cliente (sem nenhum código do painel)
+src/finance-ai.js    IA financeira determinística (análise dos dados da loja)
+cardapio-digital-cloudflare/  Versão Cloudflare Workers + D1 (mesmo comportamento)
+.github/ISSUE_TEMPLATE/       Modelos de correção/sugestão para os sócios
 public/painel/       App do painel do dono (noindex)
-tests/smoke.mjs      Testes HTTP automatizados (25 verificações)
+tests/smoke.mjs      Testes HTTP automatizados (73 verificações; Cloudflare: 95)
 render.yaml          Blueprint Render (web + Postgres gratuitos, PUBLIC_TEST)
 railway.json         Deploy Railway via Dockerfile
 Dockerfile           Imagem Node 24

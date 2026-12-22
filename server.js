@@ -4,7 +4,10 @@
  *   cardapio.<BASE_DOMAIN>  -> só o app do cliente (public/cliente)
  *   painel.<BASE_DOMAIN>    -> só o app do painel (public/painel), noindex
  *   api.<BASE_DOMAIN>       -> só a API
- * Sem BASE_DOMAIN (teste local): / e /loja/<slug> = cliente, /painel = painel, /api = API.
+ * Sem BASE_DOMAIN / SERVICE_MODE=single (link público único): / = portal da
+ * plataforma (criar conta/entrar/demonstração), /loja/<slug> = cliente,
+ * /painel = painel, /admin = super-admin, /api = API. No host cardapio.*
+ * o cliente fica em / e o portal responde 404; painel.* não muda.
  * O app do cliente nunca recebe arquivos do painel: são pastas distintas e o
  * Host cardapio.* responde 404 para qualquer caminho do painel.
  */
@@ -22,6 +25,7 @@ const ROOT = __dirname;
 const CLIENT_DIR = path.join(ROOT, 'public', 'cliente');
 const PANEL_DIR = path.join(ROOT, 'public', 'painel');
 const ADMIN_DIR = path.join(ROOT, 'public', 'admin');
+const PORTAL_DIR = path.join(ROOT, 'public', 'portal');
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.ico': 'image/x-icon' };
 
@@ -136,12 +140,25 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (hostArea === 'cliente') {
-      if (url.pathname === '/painel' || url.pathname.startsWith('/painel/') || url.pathname === '/admin' || url.pathname.startsWith('/admin/')) { res.writeHead(404, securityHeaders('cliente')); res.end('Não encontrado'); return; }
+      if (url.pathname === '/painel' || url.pathname.startsWith('/painel/') || url.pathname === '/admin' || url.pathname.startsWith('/admin/')
+        || url.pathname === '/portal' || url.pathname.startsWith('/portal/')) { res.writeHead(404, securityHeaders('cliente')); res.end('Não encontrado'); return; }
       serveStatic(req, res, CLIENT_DIR, url.pathname, 'cliente');
       return;
     }
 
     // Serviço único / fallback por rotas (teste público sem domínio, ex.: onrender.com)
+    // Portal da plataforma na raiz; assets em /portal/* não colidem com os
+    // arquivos do cliente (/app.js, /style.css, /assets/*, /loja/<slug>).
+    if (url.pathname === '/' && !url.searchParams.get('loja')) {
+      serveStatic(req, res, PORTAL_DIR, '/', 'portal');
+      return;
+    }
+    if (url.pathname === '/portal') { res.writeHead(302, { Location: '/portal/' }); res.end(); return; }
+    if (url.pathname.startsWith('/portal/')) {
+      const sub = url.pathname.replace(/^\/portal/, '') || '/';
+      serveStatic(req, res, PORTAL_DIR, sub, 'portal');
+      return;
+    }
     if (url.pathname === '/admin') { res.writeHead(302, { Location: '/admin/' }); res.end(); return; }
     if (url.pathname.startsWith('/admin/')) {
       const sub = url.pathname.replace(/^\/admin/, '') || '/';
