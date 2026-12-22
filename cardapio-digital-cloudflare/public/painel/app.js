@@ -41,6 +41,7 @@ async function api(path, opts = {}) {
     const err = new Error(data.error || 'Algo deu errado. Tente de novo.');
     err.code = data.code;
     err.status = res.status;
+    err.data = data;
     throw err;
   }
   return data;
@@ -1878,9 +1879,12 @@ async function renderImport() {
     document.getElementById('importReview').scrollIntoView({ behavior: 'smooth' });
   }
 
-  async function uploadDraft(progress) {
+  async function uploadDraft(progress, autoPublish = false) {
     if (progress) progress.setStep(2);
-    const result = await ownerApi('/menu/import', { method: 'POST', body: draftPayload() });
+    const result = await ownerApi('/menu/import', {
+      method: 'POST',
+      body: { ...draftPayload(), autoPublish: !!autoPublish },
+    });
     if (progress) progress.setStep(3);
     draft = null;
     showDone(result);
@@ -1893,9 +1897,46 @@ async function renderImport() {
     await processDraft(progress);
   }
 
+  /* Leitura não confiável: NADA sobe automático. Tela honesta com o
+     motivo (números da leitura) e três saídas: outra foto, revisar/
+     editar o que foi lido, ou colar o texto. O draft fica guardado
+     para a revisão — publicar depois da edição é decisão do dono. */
+  function showLowQuality(quality) {
+    clearInterval(progressTimer);
+    status.innerHTML = '';
+    const q = quality || {};
+    document.getElementById('importReview').innerHTML = `
+      <div class="card">
+        <h2>A leitura dessa foto não ficou confiável, nada foi publicado</h2>
+        <p>Para não subir item bugado para o seu cardápio, a publicação automática foi barrada.
+        Leitura: <strong>${q.valid ?? 0} produto(s) válido(s) com preço</strong> de ${q.total ?? 0} lido(s)${q.noPrice ? `, ${q.noPrice} sem preço` : ''}${q.broken ? `, ${q.broken} com nome quebrado` : ''}.</p>
+        ${(q.reasons || []).length ? `<div class="notice-box"><strong>Por que barrou:</strong>
+          <ul style="margin:8px 0 0;padding-left:18px">${q.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
+        <p><small class="dim">Foto em duas colunas, com fundo muito desenhado ou texto pequeno costuma ler assim na leitura simples.
+        Foto nítida, reta e de perto lê melhor.</small></p>
+        <div class="row-actions">
+          <button class="btn" id="lowQualityReview" type="button">Revisar/editar antes de subir</button>
+          <button class="btn-ghost" id="lowQualityRetry" type="button">Tentar outra foto</button>
+          <button class="btn-ghost" id="lowQualityPaste" type="button">Colar o texto do cardápio</button>
+        </div>
+      </div>`;
+    document.getElementById('lowQualityReview').addEventListener('click', () => {
+      status.innerHTML = '<div class="ok-box">Confira e edite abaixo. Só sobe quando você clicar em publicar.</div>';
+      drawReview();
+    });
+    document.getElementById('lowQualityRetry').addEventListener('click', () => filesInput.click());
+    document.getElementById('lowQualityPaste').addEventListener('click', () => {
+      textInput.scrollIntoView({ behavior: 'smooth' });
+      textInput.focus();
+    });
+    document.getElementById('importReview').scrollIntoView({ behavior: 'smooth' });
+  }
+
   /* Sobe o draft já lido (visão, OCR ou texto), respeitando a revisão
-     opcional. É o mesmo fluxo de importação para todas as leituras. */
-  async function processDraft(progress) {
+     opcional. Leitura de FOTO (visão ou OCR) só sobe automática se
+     passar na qualidade mínima; texto colado pelo dono e revisão
+     manual não passam pela trava. */
+  async function processDraft(progress, fromPhoto = false) {
     if (progress) progress.setStep(1);
     const total = draft.categories.reduce((sum, cat) => sum + cat.products.length, 0);
     if (!total) {
@@ -1912,10 +1953,22 @@ async function renderImport() {
       drawReview();
       return;
     }
+    if (fromPhoto && window.MenuParser && window.MenuParser.assessImportQuality) {
+      const quality = window.MenuParser.assessImportQuality(draft.categories);
+      if (!quality.ok) {
+        if (progress) progress.stop();
+        showLowQuality(quality);
+        return;
+      }
+    }
     try {
-      await uploadDraft(progress);
+      await uploadDraft(progress, fromPhoto);
     } catch (err) {
       if (progress) progress.stop();
+      if (err && err.code === 'import_low_quality') {
+        showLowQuality(err.data && err.data.quality);
+        return;
+      }
       showError(`<div class="error-box">Li o cardápio, mas não consegui subir agora (${esc(err.message)}).
         Nada foi publicado; tente de novo em instantes.</div>`);
     }
@@ -2018,11 +2071,23 @@ async function renderImport() {
 
   /* Aviso visível (fica na tela durante o progresso e no resumo) quando a
      leitura avançada falha e a foto cai para a leitura simples. */
-  function showVisionFallbackNotice() {
+  function showVisionFallbackNotice(err) {
     const notice = document.getElementById('importVisionNotice');
-    if (notice) {
-      notice.innerHTML = '<div class="notice-box">Aviso: leitura avançada indisponível, usando leitura simples — confira os itens no resumo final.</div>';
+    if (!notice) return;
+    const code = err && err.code;
+    let reason;
+    if (code === 'vision_license_needed') {
+      reason = 'falta aceitar a licença do leitor avançado na Cloudflare (aceite único da dona da plataforma — avise a Sabrina/plataforma para liberar)';
+    } else if (code === 'vision_limit') {
+      reason = 'a leitura avançada atingiu o limite gratuito de hoje (volta amanhã)';
+    } else if (code === 'vision_image_too_large' || code === 'vision_image_invalid') {
+      reason = 'a foto não foi aceita pela leitura avançada (formato ou tamanho)';
+    } else if (err && (err.name === 'AbortError' || /abort/i.test(String(err.message || '')))) {
+      reason = 'a leitura avançada demorou demais e foi cancelada';
+    } else {
+      reason = 'a leitura avançada está indisponível agora';
     }
+    notice.innerHTML = `<div class="notice-box">Aviso: ${esc(reason)}. Usando a leitura simples aqui no navegador — confira os itens no resumo final. Se a leitura simples ficar lixo, nada sobe automático.</div>`;
   }
 
   function blobToDataUrl(blob) {
@@ -2118,10 +2183,10 @@ async function renderImport() {
         const prefix = files.length > 1 ? `foto ${i + 1} de ${files.length} · ` : '';
         try {
           groups.push(await visionPhoto(files[i], progress, prefix));
-        } catch {
-          /* 503/erro/timeout na leitura avançada: avisa na tela e lê a
-             mesma foto com a leitura simples (OCR no navegador). */
-          showVisionFallbackNotice();
+        } catch (visionErr) {
+          /* 503/erro/timeout na leitura avançada: avisa o MOTIVO na tela
+             e lê a mesma foto com a leitura simples (OCR no navegador). */
+          showVisionFallbackNotice(visionErr);
           progress.setStep(0, `${prefix}lendo a foto (leitura simples)`);
           const text = await ocrPhoto(files[i], progress, prefix);
           ocrTexts.push(text);
@@ -2130,7 +2195,7 @@ async function renderImport() {
       }
       if (ocrTexts.length) textInput.value = ocrTexts.join('\n');
       draft = { categories: mergeImportCategories(groups) };
-      await processDraft(progress);
+      await processDraft(progress, true);
     } catch (err) {
       progress.stop();
       if (err && err.ocrTimeout) {

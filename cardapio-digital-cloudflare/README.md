@@ -63,10 +63,23 @@ Nova versão (22/12/2026):
   base64): devolve só `{categories, model, source:"vision"}` e o painel
   importa pelo fluxo existente, respeitando a revisão opcional. Se a
   leitura avançada estiver indisponível (503 `vision_unavailable`,
-  `vision_limit` ou `vision_license_needed`), o painel avisa na tela
-  ("leitura avançada indisponível, usando leitura simples — confira os
-  itens") e cai para o OCR no navegador (Tesseract.js via CDN,
-  português); colar o texto segue o mesmo fluxo automático. Várias fotos
+  `vision_limit` ou `vision_license_needed`), o painel avisa o MOTIVO na
+  tela em português claro (licença pendente pedindo o aceite único da
+  dona da plataforma, limite gratuito do dia, foto não aceita, demora ou
+  indisponível genérico) e cai para o OCR no navegador (Tesseract.js via
+  CDN, português); colar o texto segue o mesmo fluxo automático.
+  - **Qualidade mínima para o automático** (painel + servidor, mesmos
+    limiares em `assessImportQuality`): leitura de foto só publica
+    sozinha com pelo menos 3 produtos válidos com preço, no máximo 40%
+    de itens sem preço/barrados e no máximo 25% de nomes
+    quebrados/ilegíveis (e sem quase tudo numa categoria genérica com
+    mais de 25% de itens ruins). Abaixo disso, NADA é publicado: tela
+    "A leitura dessa foto não ficou confiável, nada foi publicado" com
+    os números/motivos e opções de tentar outra foto, revisar/editar
+    antes de subir ou colar o texto. O servidor impõe a mesma trava
+    quando o painel manda `autoPublish:true` (422
+    `import_low_quality`); revisão manual e texto colado não passam
+    pela trava. Várias fotos
   têm as categorias mescladas. Tempo estimado, contagem regressiva e
   progresso por etapas ("lendo a foto (leitura avançada)"); tela final
   "Cardápio digital pronto" com resumo e botão de ver o cardápio.

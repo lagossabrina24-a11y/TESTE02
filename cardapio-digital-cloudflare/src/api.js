@@ -617,6 +617,58 @@ function cleanImportDescription(value) {
   if (letters < 3 || symbols >= 3 || (symbols >= 2 && symbols / s.length > 0.25)) return '';
   return s;
 }
+
+/* Qualidade mínima para publicar AUTOMÁTICO (mesmos limiares do painel,
+   public/painel/menu-parser.js): leitura de foto cheia de lixo não sobe
+   sozinha nem se o painel for contornado. Só vale quando o painel manda
+   autoPublish:true; na revisão manual o dono viu/editou e decide. */
+function brokenImportName(name, isCategory = false) {
+  const s = String(name || '').trim();
+  if (!s) return true;
+  if (suspectNameReason(s)) return true;
+  const key = importNameKey(s);
+  const words = key.split(' ');
+  if (!isCategory) {
+    if (['doces', 'tradicionais', 'especiais', 'bebidas', 'lanches', 'pizzas',
+      'cardapio', 'menu', 'adicionais', 'porcoes', 'sobremesas'].includes(key)) return true;
+    if (words.length >= 3 && ['tradicionais', 'especiais', 'doces', 'bebidas'].includes(words[words.length - 1])) return true;
+    if (s.includes(',') && words.length >= 4) return true;
+  }
+  const shortTokens = words.filter((w) => w.replace(/[^\p{L}\p{N}]/gu, '').length <= 2).length;
+  if (words.length >= 3 && shortTokens >= 3) return true;
+  if (/^[^\p{L}\p{N}]/u.test(s)) return true;
+  return false;
+}
+
+function assessImportQuality(categoriesIn) {
+  let total = 0, valid = 0, noPrice = 0, suspect = 0, broken = 0, genericCat = 0;
+  for (const catIn of categoriesIn || []) {
+    const catName = str(catIn && catIn.name, 60);
+    const catBroken = brokenImportName(catName, true);
+    const catGeneric = ['cardapio', 'menu', 'geral', 'produtos', 'itens'].includes(importNameKey(catName));
+    for (const prodIn of (Array.isArray(catIn && catIn.products) ? catIn.products : [])) {
+      total++;
+      if (catGeneric) genericCat++;
+      const nameBroken = catBroken || brokenImportName(str(prodIn && prodIn.name, 80));
+      if (nameBroken) broken++;
+      const price = prodIn ? prodIn.priceCents : null;
+      if (price === null || price === undefined) { noPrice++; continue; }
+      if (!Number.isInteger(price) || price < 0 || price > SUSPECT_PRICE_CENTS || nameBroken) { suspect++; continue; }
+      valid++;
+    }
+  }
+  const bad = total - valid;
+  const badRatio = total ? bad / total : 1;
+  const brokenRatio = total ? broken / total : 1;
+  const genericRatio = total ? genericCat / total : 0;
+  const reasons = [];
+  if (valid < 3) reasons.push(`só ${valid} produto(s) válido(s) com preço (mínimo 3)`);
+  if (total && badRatio > 0.4) reasons.push(`${Math.round(badRatio * 100)}% dos itens sem preço ou barrados (limite 40%)`);
+  if (total && brokenRatio > 0.25) reasons.push(`${Math.round(brokenRatio * 100)}% dos nomes quebrados/ilegíveis (limite 25%)`);
+  if (genericRatio >= 0.5 && badRatio > 0.25) reasons.push('quase tudo caiu numa categoria genérica, sinal de colunas misturadas');
+  return { ok: reasons.length === 0, total, valid, noPrice, suspect, broken, bad, badRatio, brokenRatio, genericRatio, reasons };
+}
+
 function validateMenuImport(body) {
   const bad = (msg) => ({ error: fail(400, msg, 'menu_import_invalid') });
   const categoriesIn = body ? body.categories : null;
@@ -645,7 +697,8 @@ function validateMenuImport(body) {
       seenProducts++;
       const nameSuspect = catSuspect
         ? 'categoria com lixo na leitura — confirmar'
-        : suspectNameReason(name);
+        : (suspectNameReason(name)
+          || (brokenImportName(name) ? 'nome quebrado na leitura (lixo) — confirmar' : null));
       if (nameSuspect) {
         skippedSuspect.push({
           category: catName, name, kind: 'produto',
@@ -1335,6 +1388,18 @@ export async function handleApi(env, request, url) {
       }
     }
     if (method === 'POST' && rest.length === 2 && rest[0] === 'menu' && rest[1] === 'import') {
+      /* Automático só com leitura confiável: lixo não publica nem
+         contornando o painel. Revisão manual (autoPublish ausente/false)
+         continua liberada — o dono viu e editou antes de publicar. */
+      if (body && body.autoPublish === true) {
+        const quality = assessImportQuality(body.categories);
+        if (!quality.ok) {
+          return json(422, {
+            ok: false, code: 'import_low_quality', quality,
+            error: 'A leitura dessa foto não ficou confiável, nada foi publicado. Tente outra foto, revise/edite antes de subir ou cole o texto do cardápio.',
+          });
+        }
+      }
       const validated = validateMenuImport(body);
       if (validated.error) return validated.error;
       const result = await importMenu(db, store, validated.categories, validated.skippedNoPrice, validated.skippedSuspect);

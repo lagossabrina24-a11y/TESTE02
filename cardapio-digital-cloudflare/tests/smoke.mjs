@@ -627,6 +627,40 @@ try {
     parsedBatata.needsConfirm === true && parsedBatata.priceCents === null
     && parsedSuco.needsConfirm === true && parsedSuco.priceCents === null,
     JSON.stringify(parsed));
+  /* qualidade mínima: leitura lixo (caso real pizzaria duas colunas) não
+     passa para o automático; cardápio limpo passa */
+  const lixoQuality = parserSandbox.module.exports.assessImportQuality([{
+    name: 'Cardápio',
+    products: [
+      { name: 'Chocolate, coco ralado Tradicionais', priceCents: 3500 },
+      { name: 'eleite condensado Especiais', priceCents: 4200 },
+      { name: 'Doces', priceCents: 3800 },
+      { name: 'Catupiry', priceCents: 600 },
+      { name: 'Mussarela extra', priceCents: 700 },
+      { name: '* Mo óRAS', priceCents: null },
+      { name: 'PESE e ".. ão', priceCents: null },
+      { name: '(Va EO a lo O Re', priceCents: null },
+      { name: 'PE F po', priceCents: null },
+      { name: 'Mussarela 4 Queijos ã', priceCents: null },
+      { name: 'Calabresa parmesããe Catubiy seo', priceCents: null },
+      { name: 'Port Bacon Especial VBA', priceCents: null },
+      { name: 'Moda da Casa', priceCents: null },
+    ],
+  }]);
+  const limpoQuality = parserSandbox.module.exports.assessImportQuality([
+    { name: 'Lanches', products: [
+      { name: 'X-Burger', priceCents: 2490 }, { name: 'X-Salada', priceCents: 2790 },
+      { name: 'Batata frita', priceCents: 1800 }, { name: 'Suco do dia', priceCents: null },
+    ] },
+    { name: 'Bebidas', products: [
+      { name: 'Refrigerante lata', priceCents: 600 }, { name: 'Água mineral', priceCents: 350 },
+    ] },
+  ]);
+  check('qualidade mínima barra leitura lixo e libera cardápio limpo',
+    lixoQuality.ok === false && lixoQuality.valid === 2 && lixoQuality.total === 13
+    && lixoQuality.badRatio > 0.4 && lixoQuality.reasons.length >= 2
+    && limpoQuality.ok === true && limpoQuality.valid === 5,
+    `lixo=${JSON.stringify(lixoQuality)} limpo=${JSON.stringify(limpoQuality)}`);
 
   /* personalização: tema, layout e logo refletem no payload público */
   r = await req('PUT', '/api/owner/store/settings', {
@@ -875,6 +909,58 @@ try {
     r.status === 503 && ['vision_unavailable', 'vision_license_needed', 'vision_limit'].includes(r.data.code),
     `status=${r.status} ${JSON.stringify(r.data)}`);
 
+  /* qualidade mínima no servidor: automático com lixo = 422 e nada criado;
+     automático limpo sobe; revisão manual (sem autoPublish) continua
+     liberada mesmo com itens ruins fora (dono viu/editou) */
+  const lixoPayload = {
+    autoPublish: true,
+    categories: [{
+      name: 'Cardápio',
+      products: [
+        { name: 'Chocolate, coco ralado Tradicionais', priceCents: 3500 },
+        { name: 'Doces', priceCents: 3800 },
+        { name: 'Catupiry Qualidade', priceCents: 600 },
+        { name: '* Mo óRAS', priceCents: null },
+        { name: 'PE F po', priceCents: null },
+        { name: 'Mussarela 4 Queijos ã', priceCents: null },
+        { name: 'Port Bacon Especial VBA', priceCents: null },
+        { name: 'Moda da Casa Qualidade', priceCents: null },
+      ],
+    }],
+  };
+  r = await req('POST', '/api/owner/menu/import', { cookie: ownerCookie, body: lixoPayload });
+  const lixoStatus = r.status; const lixoCode = r.data.code; const lixoQualityApi = r.data.quality;
+  r = await req('GET', '/api/stores/teste-01/menu');
+  const lixoNaoSubiu = !r.data.categories.flatMap((c) => c.products)
+    .some((prod) => prod.name === 'Catupiry Qualidade' || prod.name === 'Doces');
+  check('automático com leitura lixo é barrado (422) e nada é publicado',
+    lixoStatus === 422 && lixoCode === 'import_low_quality' && lixoNaoSubiu
+    && lixoQualityApi && lixoQualityApi.ok === false && lixoQualityApi.valid < 3,
+    `status=${lixoStatus} code=${lixoCode} quality=${JSON.stringify(lixoQualityApi)}`);
+  r = await req('POST', '/api/owner/menu/import', {
+    cookie: ownerCookie,
+    body: {
+      autoPublish: true,
+      categories: [{ name: 'Limpos Automáticos', products: [
+        { name: 'Item Limpo Um', priceCents: 1000 },
+        { name: 'Item Limpo Dois', priceCents: 1200 },
+        { name: 'Item Limpo Três', priceCents: 1400 },
+        { name: 'Item Limpo Sem Preço', priceCents: null },
+      ] }],
+    },
+  });
+  check('automático com leitura limpa continua subindo',
+    r.status === 201 && r.data.created.products === 3
+    && (r.data.skippedNoPrice || []).some((i) => i.name === 'Item Limpo Sem Preço'),
+    JSON.stringify(r.data));
+  r = await req('POST', '/api/owner/menu/import', {
+    cookie: ownerCookie,
+    body: { categories: lixoPayload.categories },
+  });
+  check('revisão manual não passa pela trava de qualidade (dono decide)',
+    r.status === 201 && r.data.created.products === 1,
+    JSON.stringify(r.data));
+
   /* super-admin */
   r = await req('GET', '/api/admin/stores');
   check('admin sem token é recusado', r.status === 401);
@@ -931,6 +1017,14 @@ try {
     && r.text.includes('resizePhotoForOcr') && !r.text.includes('Tesseract.recognize'));
   r = await req('GET', '/painel/menu-parser.js');
   r = await req('GET', '/painel/app.js');
+  check('painel barra leitura lixo e mostra motivo da visão indisponível',
+    r.text.includes('A leitura dessa foto não ficou confiável, nada foi publicado')
+    && r.text.includes('assessImportQuality') && r.text.includes('import_low_quality')
+    && r.text.includes('vision_license_needed')
+    && r.text.includes('falta aceitar a licença do leitor avançado na Cloudflare')
+    && r.text.includes('vision_limit')
+    && r.text.includes('Revisar/editar antes de subir')
+    && r.text.includes('Tentar outra foto'));
   check('painel com tema da dashboard, importação automática e chat do financeiro delimitado',
     r.text.includes('Tema da dashboard') && r.text.includes('Tema do cardápio')
     && r.text.includes('Cardápio digital pronto') && r.text.includes('Não subiu por falta de preço')

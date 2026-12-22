@@ -183,7 +183,90 @@
     return { categories: categories };
   }
 
-  var api = { parseMenuText: parseMenuText, priceToCents: priceToCents };
+
+  /* Qualidade mínima da leitura (foto OCR/visão) para publicar AUTOMÁTICO.
+     Leitura de cardápio em duas colunas pode "concluir" cheia de lixo:
+     dezenas de itens sem preço, nomes quebrados ("* Mo óRAS",
+     "Chocolate, coco ralado Tradicionais"), categoria genérica "Cardápio".
+     Nesse caso o painel NÃO publica: mostra a tela honesta com opções
+     (outra foto / revisar e editar / colar texto). Limiares:
+     - menos de 3 produtos válidos com preço; OU
+     - mais de 40% dos produtos lidos sem preço ou barrados (suspeitos); OU
+     - mais de 25% dos nomes quebrados/com lixo; OU
+     - metade ou mais numa categoria genérica (Cardápio/Menu/Geral) com
+       mais de 25% de itens ruins.
+     Cardápio simples e limpo (quase tudo com preço e nome legível) passa. */
+  var GENERIC_CATEGORIES = ['cardapio', 'menu', 'geral', 'produtos', 'itens'];
+  var GENERIC_PRODUCT_NAMES = ['doces', 'tradicionais', 'especiais', 'bebidas',
+    'lanches', 'pizzas', 'cardapio', 'menu', 'adicionais', 'porcoes', 'sobremesas'];
+  var CATEGORY_WORDS = ['tradicionais', 'especiais', 'doces', 'bebidas'];
+
+  function normKey(text) {
+    return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/\s+/g, ' ').trim();
+  }
+
+  /* Nome quebrado/lixo de leitura? Espelha a proteção do servidor e soma
+     sinais do caso real: nome que é só o título da seção ("Doces"),
+     descrição vazada terminando no título da coluna vizinha
+     ("... Tradicionais"), muitos pedaços curtos ("PE F po", "A à N )"). */
+  function brokenName(name, isCategory) {
+    var s = String(name || '').trim();
+    if (!s) return true;
+    if (/R\s*\$\s*\d/i.test(s) || /\bRS\s*\d/i.test(s)) return true;
+    if (/\b\d{1,4}[.,]\d{2}\b/.test(s)) return true;
+    var letters = (s.match(/\p{L}/gu) || []).length;
+    if (letters < 2) return true;
+    var symbols = s.replace(/[\p{L}\p{N}\s\-'&()./]/gu, '').length;
+    if (symbols >= 3 || (symbols >= 2 && symbols / Math.max(1, s.length) > 0.25)) return true;
+    var key = normKey(s);
+    var words = key.split(' ');
+    if (!isCategory) {
+      if (GENERIC_PRODUCT_NAMES.indexOf(key) >= 0) return true;
+      if (words.length >= 3 && CATEGORY_WORDS.indexOf(words[words.length - 1]) >= 0) return true;
+      if (s.indexOf(',') >= 0 && words.length >= 4) return true; // descrição vazada no nome
+    }
+    var shortTokens = words.filter(function (w) { return w.replace(/[^\p{L}\p{N}]/gu, '').length <= 2; }).length;
+    if (words.length >= 3 && shortTokens >= 3) return true;
+    if (/^[^\p{L}\p{N}]/u.test(s)) return true; // começa com símbolo/parêntese
+    return false;
+  }
+
+  function assessImportQuality(categories) {
+    var total = 0, valid = 0, noPrice = 0, suspect = 0, broken = 0, genericCat = 0;
+    (categories || []).forEach(function (cat) {
+      var catBroken = brokenName(cat && cat.name, true);
+      var catGeneric = GENERIC_CATEGORIES.indexOf(normKey(cat && cat.name)) >= 0;
+      ((cat && cat.products) || []).forEach(function (prod) {
+        total++;
+        if (catGeneric) genericCat++;
+        var nameBroken = catBroken || brokenName(prod && prod.name);
+        if (nameBroken) broken++;
+        var price = prod ? prod.priceCents : null;
+        if (price === null || price === undefined) { noPrice++; return; }
+        if (!Number.isInteger(price) || price < 0 || price > 30000 || nameBroken) { suspect++; return; }
+        valid++;
+      });
+    });
+    var bad = total - valid;
+    var badRatio = total ? bad / total : 1;
+    var brokenRatio = total ? broken / total : 1;
+    var genericRatio = total ? genericCat / total : 0;
+    var reasons = [];
+    if (valid < 3) reasons.push('só ' + valid + ' produto(s) válido(s) com preço (mínimo 3)');
+    if (total && badRatio > 0.4) reasons.push(Math.round(badRatio * 100) + '% dos itens sem preço ou barrados (limite 40%)');
+    if (total && brokenRatio > 0.25) reasons.push(Math.round(brokenRatio * 100) + '% dos nomes quebrados/ilegíveis (limite 25%)');
+    if (genericRatio >= 0.5 && badRatio > 0.25) reasons.push('quase tudo caiu numa categoria genérica, sinal de colunas misturadas');
+    return {
+      ok: reasons.length === 0,
+      total: total, valid: valid, noPrice: noPrice, suspect: suspect,
+      broken: broken, bad: bad,
+      badRatio: badRatio, brokenRatio: brokenRatio, genericRatio: genericRatio,
+      reasons: reasons,
+    };
+  }
+
+  var api = { parseMenuText: parseMenuText, priceToCents: priceToCents, assessImportQuality: assessImportQuality };
   root.MenuParser = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
