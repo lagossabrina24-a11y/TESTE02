@@ -42,25 +42,40 @@ Nova versão (22/12/2026):
   Importar Cardápio e Configurações. Toggle **abrir/fechar a loja** no
   topo, imposto no servidor: fechada, o cliente vê o aviso e o pedido dele
   é recusado (409); o lançamento manual do dono continua permitido.
-- **Personalização por loja**: temas de cores (`atual`, `padrao-azul`,
-  `acai-roxo`, `hamburguer-laranja`, `hotdog-vermelho`) aplicados ao
-  cardápio do cliente, layout lista/grade, logo (upload do painel) e
+- **Personalização por loja**: "Tema do cardápio" (temas de cores `atual`,
+  `padrao-azul`, `acai-roxo`, `hamburguer-laranja`, `hotdog-vermelho`
+  aplicados ao cardápio do cliente) e "Tema da dashboard" (escuro/claro +
+  cor de destaque da paleta ou seletor de cor, só no painel do dono,
+  `dashboardTheme`/`dashboardAccent` nas settings, fora do payload
+  público), layout lista/grade, logo (upload do painel) e
   **QR Code** do link público (baixar PNG, compartilhar no WhatsApp,
   copiar link, logo no centro opcional, cor do tema; biblioteca via CDN
   sob demanda, com o link como fallback). Endpoints do contrato:
   `GET/PUT /api/owner/store/settings` (e `/api/owner/:id/store/settings`).
-- **Importar cardápio por foto**: OCR no navegador (Tesseract.js via CDN,
-  português) ou texto colado, com conferência editável — item sem preço
-  fica "confirmar" e bloqueia a publicação. Publica em
-  `POST /api/owner/menu/import` (e `/api/owner/:id/menu/import`), com
-  validação completa antes de gravar (inválido não cria parcial).
+- **Importar cardápio por foto (automático)**: anexou a foto (OCR no
+  navegador, Tesseract.js via CDN, português) ou colou o texto → lê,
+  organiza e sobe sozinho, com tempo estimado, contagem regressiva e
+  progresso por etapas; tela final "Cardápio digital pronto" com resumo e
+  botão de ver o cardápio. Item sem preço legível não sobe com preço
+  inventado: fica fora e é listado no resumo ("não subiu por falta de
+  preço"). Reimportar não duplica: categoria existente é reaproveitada e
+  produto de mesmo nome na mesma categoria é pulado e listado
+  (`skippedDuplicates`). Conferência editável opcional ("revisar antes de
+  subir", desligada por padrão). Publica em
+  `POST /api/owner/menu/import` (e `/api/owner/:id/menu/import`); preço
+  presente mas inválido recusa tudo sem criar parcial. Erro de OCR mostra
+  mensagem honesta e oferece colar o texto (mesmo fluxo automático).
+- **Financeiro**: informações em cima e, embaixo, o chat "Pergunte ao
+  financeiro" num cartão bem delimitado (borda na cor de destaque, fundo
+  próprio, histórico e campo dentro do cartão).
 - **IA do WhatsApp**: interruptor de preferência no painel, com status
   honesto "não conectado — depende da API oficial do WhatsApp Business";
   nada responde sozinho até a API oficial conectar.
-- **Migration 0005** (`theme`, `product_layout`, `logo_upload_id`,
-  `whatsapp_ai_enabled`): em banco já existente o bootstrap do Worker
-  cria as colunas que faltarem (PRAGMA table_info, sem apagar dados) —
-  nesse caso não aplicar a 0005 depois pelo wrangler.
+- **Migrations 0005/0006** (`theme`, `product_layout`, `logo_upload_id`,
+  `whatsapp_ai_enabled`, `dashboard_theme`, `dashboard_accent`): em banco
+  já existente o bootstrap do Worker cria as colunas que faltarem (PRAGMA
+  table_info, sem apagar dados) — nesse caso não aplicar a 0005/0006
+  depois pelo wrangler.
 - **Conta de demonstração para sócios**: a loja `teste.01` nasce com a
   senha de teste **`teste00`** (só ela; hash PBKDF2 no seed) e dados
   `[demo]` de financeiro/pedidos dos últimos 3 meses, para abrir o

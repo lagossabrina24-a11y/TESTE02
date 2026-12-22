@@ -1,10 +1,11 @@
 'use strict';
 /*
  * Parser de cardápio (texto colado ou OCR da foto) — sem IA externa, sem custo.
- * Estrutura categorias, produtos, preços em R$ e adicionais para a tela de
- * conferência do dono. Nada é publicado aqui: item sem preço legível sai com
- * priceCents=null e needsConfirm=true ("confirmar") e o painel bloqueia a
- * publicação até o dono preencher.
+ * Estrutura categorias, produtos, preços em R$ e adicionais para a
+ * importação automática do painel (ou para a revisão opcional). Nada é
+ * publicado aqui: item sem preço legível sai com priceCents=null e
+ * needsConfirm=true ("confirmar"); o servidor deixa esse item fora da
+ * importação (sem preço inventado) e ele aparece no resumo final.
  *
  * Formatos reconhecidos (exemplos):
  *   LANCHES                          <- categoria em maiúsculas (ou "Lanches:")
@@ -105,7 +106,7 @@
     const addAddon = (name, priceCents, line) => {
       if (!product) {
         // Adicional solto (sem produto antes): vira produto a confirmar,
-        // para o dono decidir na conferência em vez de sumir silenciosamente.
+        // para aparecer no resumo/revisão em vez de sumir silenciosamente.
         addProduct(name, null);
         return;
       }

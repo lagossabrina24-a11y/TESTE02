@@ -82,6 +82,14 @@ const TZ_NAME = process.env.TZ_NAME || 'America/Sao_Paulo';
    O cliente aplica as cores via variáveis CSS a partir do payload público. */
 const STORE_THEMES = ['atual', 'padrao-azul', 'acai-roxo', 'hamburguer-laranja', 'hotdog-vermelho'];
 const PRODUCT_LAYOUTS = ['lista', 'grade'];
+/* Tema da própria dashboard (22/12/2026): claro/escuro + cor de destaque
+   hex, por loja, só nas settings do dono (nunca no payload público).
+   Padrão 'claro' + '#ea580c' = visual atual do painel. */
+const DASHBOARD_THEMES = ['claro', 'escuro'];
+const DASHBOARD_ACCENT_DEFAULT = '#ea580c';
+function validDashboardAccent(v) {
+  return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim()) ? v.trim().toLowerCase() : null;
+}
 
 function json(res, status, obj, extraHeaders) {
   const body = JSON.stringify(obj);
@@ -206,6 +214,8 @@ function storeSettings(row) {
   return {
     theme: pub.theme, productLayout: pub.productLayout,
     logoUploadId: pub.logoUploadId, logoUrl: pub.logoUrl,
+    dashboardTheme: DASHBOARD_THEMES.includes(row.dashboard_theme) ? row.dashboard_theme : 'claro',
+    dashboardAccent: validDashboardAccent(row.dashboard_accent) || DASHBOARD_ACCENT_DEFAULT,
     isOpen: pub.isOpen, whatsappAiEnabled: pub.whatsappAiEnabled,
     whatsappAiConnected: whatsappConnected,
     whatsappAiStatus: whatsappConnected ? 'conectado' : 'nao_conectado',
@@ -501,6 +511,15 @@ function applyStoreSettings(db, store, body) {
     if (typeof body.whatsappAiEnabled !== 'boolean') return { status: 400, code: 'whatsapp_ai_invalid', error: 'Informe ligado ou desligado para a IA do WhatsApp.' };
     updates.whatsapp_ai_enabled = body.whatsappAiEnabled ? 1 : 0;
   }
+  if (body.dashboardTheme !== undefined) {
+    if (!DASHBOARD_THEMES.includes(body.dashboardTheme)) return { status: 400, code: 'dashboard_theme_invalid', error: 'Tema da dashboard inválido. Escolha claro ou escuro.' };
+    updates.dashboard_theme = body.dashboardTheme;
+  }
+  if (body.dashboardAccent !== undefined) {
+    const accent = validDashboardAccent(body.dashboardAccent);
+    if (!accent) return { status: 400, code: 'dashboard_accent_invalid', error: 'Cor de destaque inválida. Use uma cor no formato #rrggbb.' };
+    updates.dashboard_accent = accent;
+  }
   const keys = Object.keys(updates);
   if (keys.length) {
     db.prepare(`UPDATE establishments SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`)
@@ -510,7 +529,25 @@ function applyStoreSettings(db, store, body) {
   return { store: getStoreById(db, store.id) };
 }
 function validImportPrice(v) { return Number.isInteger(v) && v >= 0 && v <= 10000000; }
-/** Importação de cardápio conferido pelo dono: valida tudo antes e grava em transação. */
+/* Nome comparável p/ deduplicação: sem acento/caixa/espaço repetido. */
+function importNameKey(name) {
+  return String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+/**
+ * Importação automática de cardápio (foto/texto, 22/12/2026):
+ * - item/adicional SEM preço legível (priceCents null/ausente) NÃO sobe com
+ *   preço inventado: fica fora e volta em `skipped` (reason 'sem_preco')
+ *   para o resumo final mandar completar em Produtos;
+ * - preço presente mas inválido (negativo, quebrado, texto) recusa a
+ *   importação inteira sem criar nada parcialmente;
+ * - deduplicação: categoria com o mesmo nome (sem acento/caixa) é
+ *   reaproveitada, e produto com o mesmo nome na mesma categoria NÃO entra
+ *   de novo nem atualiza o preço do que já existe — volta em `duplicates`.
+ *   Importar a mesma foto duas vezes, portanto, não duplica o cardápio;
+ *   para mudar preço de item já importado, o caminho é a aba Produtos.
+ * Tudo isolado por loja e gravado em transação.
+ */
 function importMenu(db, store, body) {
   const categories = body && body.categories;
   if (!Array.isArray(categories) || !categories.length || categories.length > 50) {
@@ -524,8 +561,9 @@ function importMenu(db, store, body) {
     totalProducts += cat.products.length;
     if (totalProducts > 500) return { status: 400, code: 'import_invalid', error: 'Importação grande demais: máximo de 500 produtos por vez.' };
     for (const prod of cat.products) {
-      if (!prod || !str(prod.name, 80) || String(prod.name).trim().length > 80 || !validImportPrice(prod.priceCents)) {
-        return { status: 400, code: 'import_price_invalid', error: 'Produto inválido na importação: confira nome e preço (centavos inteiros, zero ou mais).' };
+      const semPreco = prod && (prod.priceCents === null || prod.priceCents === undefined);
+      if (!prod || !str(prod.name, 80) || String(prod.name).trim().length > 80 || (!semPreco && !validImportPrice(prod.priceCents))) {
+        return { status: 400, code: 'import_price_invalid', error: 'Produto inválido na importação: confira nome e preço (centavos inteiros, zero ou mais; sem preço, envie null).' };
       }
       if (prod.description !== undefined && typeof prod.description !== 'string') {
         return { status: 400, code: 'import_invalid', error: 'Descrição inválida na importação.' };
@@ -537,7 +575,8 @@ function importMenu(db, store, body) {
       totalAddons += addons.length;
       if (totalAddons > 2000) return { status: 400, code: 'import_invalid', error: 'Importação grande demais: máximo de 2000 adicionais por vez.' };
       for (const ad of addons) {
-        if (!ad || !str(ad.name, 60) || String(ad.name).trim().length > 60 || !validImportPrice(ad.priceCents)
+        const adSemPreco = ad && (ad.priceCents === null || ad.priceCents === undefined);
+        if (!ad || !str(ad.name, 60) || String(ad.name).trim().length > 60 || (!adSemPreco && !validImportPrice(ad.priceCents))
           || (ad.maxQty !== undefined && (!Number.isInteger(ad.maxQty) || ad.maxQty < 1 || ad.maxQty > 20))) {
           return { status: 400, code: 'import_addon_invalid', error: 'Adicional inválido na importação: confira nome, preço e quantidade máxima.' };
         }
@@ -545,23 +584,73 @@ function importMenu(db, store, body) {
     }
   }
   const created = { categories: 0, products: 0, addons: 0 };
+  const skipped = [];    // sem preço legível: não subiu
+  const duplicates = []; // já existia na mesma categoria: não duplicou
+  let categoriesReused = 0;
   db.exec('BEGIN');
   try {
     let sort = (db.prepare('SELECT COALESCE(MAX(sort), -1) AS m FROM categories WHERE establishment_id = ?').get(store.id).m) + 1;
+    // Categorias/produtos que a loja já tem (p/ reaproveitar e deduplicar).
+    const existingCats = new Map(); // nomeKey -> {id, productKeys:Set}
+    for (const c of db.prepare('SELECT id, name FROM categories WHERE establishment_id = ? ORDER BY sort, id').all(store.id)) {
+      const key = importNameKey(c.name);
+      if (!existingCats.has(key)) existingCats.set(key, { id: c.id, productKeys: new Set() });
+    }
+    for (const prod of db.prepare('SELECT category_id, name FROM products WHERE establishment_id = ?').all(store.id)) {
+      for (const entry of existingCats.values()) {
+        if (entry.id === prod.category_id) entry.productKeys.add(importNameKey(prod.name));
+      }
+    }
     for (const cat of categories) {
-      const catInfo = db.prepare('INSERT INTO categories (establishment_id, name, sort) VALUES (?, ?, ?)')
-        .run(store.id, str(cat.name, 60), sort++);
-      const categoryId = Number(catInfo.lastInsertRowid);
-      created.categories++;
+      const catName = str(cat.name, 60);
+      const catKey = importNameKey(catName);
+      let entry = existingCats.get(catKey) || null;
+      let categoryId = entry ? entry.id : null;
+      // Categoria que já existia (na loja ou criada nesta importação) é
+      // reaproveitada, mesmo se todos os produtos forem duplicados/sem preço.
+      if (entry) categoriesReused++;
       for (const prod of cat.products) {
+        const prodName = str(prod.name, 80);
+        if (prod.priceCents === null || prod.priceCents === undefined) {
+          skipped.push({ category: catName, product: prodName, reason: 'sem_preco' });
+          continue;
+        }
+        const prodKey = importNameKey(prodName);
+        if (entry && entry.productKeys.has(prodKey)) {
+          duplicates.push({ category: catName, product: prodName, reason: 'duplicado' });
+          continue;
+        }
+        if (categoryId === null) {
+          // Categoria nova só nasce quando um produto realmente vai subir
+          // (categoria só com item sem preço/duplicado não cria categoria vazia).
+          const catInfo = db.prepare('INSERT INTO categories (establishment_id, name, sort) VALUES (?, ?, ?)')
+            .run(store.id, catName, sort++);
+          categoryId = Number(catInfo.lastInsertRowid);
+          entry = { id: categoryId, productKeys: new Set() };
+          existingCats.set(catKey, entry);
+          created.categories++;
+        }
         const prodInfo = db.prepare(`INSERT INTO products (establishment_id, category_id, name, description, price_cents, image, model_kind, available)
           VALUES (?, ?, ?, ?, ?, '', 'plate', 1)`)
-          .run(store.id, categoryId, str(prod.name, 80), str(prod.description, 300), prod.priceCents);
+          .run(store.id, categoryId, prodName, str(prod.description, 300), prod.priceCents);
         const productId = Number(prodInfo.lastInsertRowid);
+        entry.productKeys.add(prodKey);
         created.products++;
+        const addonKeys = new Set();
         for (const ad of prod.addons || []) {
+          const adName = str(ad.name, 60);
+          if (ad.priceCents === null || ad.priceCents === undefined) {
+            skipped.push({ category: catName, product: prodName, addon: adName, reason: 'sem_preco' });
+            continue;
+          }
+          const adKey = importNameKey(adName);
+          if (addonKeys.has(adKey)) {
+            duplicates.push({ category: catName, product: prodName, addon: adName, reason: 'duplicado' });
+            continue;
+          }
+          addonKeys.add(adKey);
           db.prepare('INSERT INTO addons (product_id, name, price_cents, max_qty) VALUES (?, ?, ?, ?)')
-            .run(productId, str(ad.name, 60), ad.priceCents, ad.maxQty === undefined ? 1 : ad.maxQty);
+            .run(productId, adName, ad.priceCents, ad.maxQty === undefined ? 1 : ad.maxQty);
           created.addons++;
         }
       }
@@ -571,8 +660,19 @@ function importMenu(db, store, body) {
     try { db.exec('ROLLBACK'); } catch {}
     throw err;
   }
-  auth.audit(db, store.id, 'menu_imported', `${created.categories} categorias, ${created.products} produtos, ${created.addons} adicionais`);
-  return { created };
+  auth.audit(db, store.id, 'menu_imported',
+    `${created.categories} categorias, ${created.products} produtos, ${created.addons} adicionais, ${skipped.length} sem preço fora, ${duplicates.length} duplicados ignorados`);
+  return { created, skipped, duplicates, categoriesReused };
+}
+/** Resposta única das duas rotas de importação (com/sem id na rota). */
+function importResponse(r) {
+  return {
+    ok: true, created: r.created,
+    categoriesCreated: r.created.categories, productsCreated: r.created.products, addonsCreated: r.created.addons,
+    categoriesReused: r.categoriesReused || 0,
+    skipped: r.skipped || [], skippedCount: (r.skipped || []).length,
+    duplicates: r.duplicates || [], duplicatesCount: (r.duplicates || []).length,
+  };
 }
 function requireOwner(db, req, res, storeId) {
   const session = auth.getSession(db, requestToken(req));
@@ -1072,10 +1172,7 @@ async function handleApi(db, req, res, url) {
     if (method !== 'POST') { fail(res, 404, 'Rota não encontrada.', 'not_found'); return true; }
     const r = importMenu(db, ctx.store, body || {});
     if (r.error) { fail(res, r.status, r.error, r.code); return true; }
-    json(res, 201, {
-      ok: true, created: r.created,
-      categoriesCreated: r.created.categories, productsCreated: r.created.products, addonsCreated: r.created.addons,
-    });
+    json(res, 201, importResponse(r));
     return true;
   }
 
@@ -1100,7 +1197,7 @@ async function handleApi(db, req, res, url) {
     if (method === 'POST' && rest.length === 2 && rest[0] === 'menu' && rest[1] === 'import') {
       const r = importMenu(db, store, body || {});
       if (r.error) { fail(res, r.status, r.error, r.code); return true; }
-      json(res, 201, { ok: true, created: r.created, categoriesCreated: r.created.categories, productsCreated: r.created.products, addonsCreated: r.created.addons });
+      json(res, 201, importResponse(r));
       return true;
     }
     if (method === 'GET' && rest.length === 1 && rest[0] === 'reviews') {
@@ -1124,7 +1221,7 @@ async function handleApi(db, req, res, url) {
           intIn(body.deliveryFeeCents, 0, 100000, store.delivery_fee_cents), intIn(body.etaMin, 0, 600, store.eta_min),
           intIn(body.etaMax, 0, 900, store.eta_max), intIn(body.freeAboveCents, 0, 10000000, store.free_above_cents),
           body.isOpen === undefined ? (store.is_open ? 1 : 0) : (body.isOpen === false ? 0 : 1), store.id);
-      if (body.theme !== undefined || body.productLayout !== undefined || body.logoUploadId !== undefined || body.whatsappAiEnabled !== undefined) {
+      if (body.theme !== undefined || body.productLayout !== undefined || body.logoUploadId !== undefined || body.whatsappAiEnabled !== undefined || body.dashboardTheme !== undefined || body.dashboardAccent !== undefined) {
         const r = applyStoreSettings(db, getStoreById(db, store.id), body);
         if (r.error) { fail(res, r.status, r.error, r.code); return true; }
       }

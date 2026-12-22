@@ -13,8 +13,9 @@
    - Adicional: linha começando com "+" ou contendo "+R$"
      ("+ Ovo frito +R$ 3,00 (até 3)"), ligado ao último produto.
    - Item sem preço legível: entra com priceCents null e
-     needsConfirm: true — o painel marca "confirmar" e bloqueia a
-     publicação até o dono preencher. Nada é publicado sem conferência. */
+     needsConfirm: true — na importação automática ele NÃO sobe com preço
+     inventado (fica fora e aparece no resumo final); na revisão opcional
+     o dono pode preencher o preço antes de publicar. */
 (function (root) {
   var PRICE_RE = /(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d+\.\d{2}|\d+)(?!\d)/;
 

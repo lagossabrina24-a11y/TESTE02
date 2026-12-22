@@ -9,6 +9,61 @@ let token = sessionStorage.getItem('ownerToken') || '';
 let store = null;
 let stores = [];
 let config = null;
+let dashboardSettings = { dashboardTheme: 'claro', dashboardAccent: '#ea580c' };
+
+/* Tema da própria dashboard (claro/escuro + cor de destaque), por loja,
+   guardado no servidor nas settings do dono. Padrão = visual atual.
+   --on-accent/--accent-dark são derivados da cor escolhida para o texto
+   continuar legível (contraste) com qualquer cor, nos dois temas. */
+function hexToRgb(hex) {
+  const m = /^#([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return { r: 234, g: 88, b: 12 };
+  const n = parseInt(m[1], 16);
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+function mixHex(hex, target, amount) {
+  const a = hexToRgb(hex); const b = hexToRgb(target);
+  const ch = (x, y) => Math.round(x + (y - x) * amount).toString(16).padStart(2, '0');
+  return `#${ch(a.r, b.r)}${ch(a.g, b.g)}${ch(a.b, b.b)}`;
+}
+function applyDashboardTheme(settings) {
+  const theme = settings && settings.dashboardTheme === 'escuro' ? 'escuro' : 'claro';
+  const accent = settings && /^#[0-9a-f]{6}$/i.test(settings.dashboardAccent || '')
+    ? settings.dashboardAccent.toLowerCase() : '#ea580c';
+  dashboardSettings = { dashboardTheme: theme, dashboardAccent: accent };
+  const { r, g, b } = hexToRgb(accent);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const root = document.documentElement;
+  root.dataset.dashboardTheme = theme;
+  root.style.setProperty('--accent', accent);
+  // Texto sobre a cor de destaque: branco em cor escura, quase-preto em cor clara.
+  root.style.setProperty('--on-accent', luminance > 0.62 ? '#1c1917' : '#ffffff');
+  // Cor de destaque como texto/borda: escurece no claro, clareia no escuro
+  // (mais forte quando a cor escolhida é clara demais p/ texto no claro,
+  // ou escura demais no escuro — ex.: amarelo continua legível).
+  root.style.setProperty('--accent-dark', theme === 'escuro'
+    ? mixHex(accent, '#ffffff', luminance < 0.3 ? 0.55 : 0.35)
+    : mixHex(accent, '#000000', luminance > 0.5 ? 0.58 : 0.32));
+  if (store) {
+    try { localStorage.setItem(`dashboardTheme:${store.id}`, JSON.stringify(dashboardSettings)); } catch {}
+  }
+}
+function applyCachedDashboardTheme() {
+  // Anti-flash ao reabrir: aplica a última escolha desta loja enquanto as
+  // settings do servidor (fonte da verdade) não chegam.
+  if (!store) return;
+  try {
+    const cached = JSON.parse(localStorage.getItem(`dashboardTheme:${store.id}`) || 'null');
+    if (cached) applyDashboardTheme(cached);
+  } catch {}
+}
+async function loadDashboardTheme() {
+  try {
+    const { settings } = await api('/api/owner/store/settings');
+    applyDashboardTheme(settings);
+    return settings;
+  } catch { return null; }
+}
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {
@@ -114,6 +169,8 @@ function enterApp() {
   $('#open-toggle-wrap').classList.remove('hidden');
   $('#top-store').textContent = store.name;
   syncOpenToggle();
+  applyCachedDashboardTheme();
+  loadDashboardTheme();
   showTab('orders');
 }
 async function showTab(tab) {
@@ -142,6 +199,7 @@ async function showTab(tab) {
 }
 function logout() {
   token = ''; store = null; sessionStorage.removeItem('ownerToken');
+  applyDashboardTheme({ dashboardTheme: 'claro', dashboardAccent: '#ea580c' });
   api('/api/auth/logout', { method: 'POST' }).catch(() => {});
   $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); $('#btn-logout').classList.add('hidden');
   $('#btn-menu').classList.add('hidden'); $('#sidebar').classList.add('hidden');
@@ -457,16 +515,6 @@ async function renderFinance(box) {
       <div class="stat">Taxas de serviço<strong>${money(sum.serviceFeesCents)}</strong><span class="muted small">R$ 0,99 por pedido, já dentro do faturamento · entrega ${money(sum.deliveryFeesCents)}</span></div>
     </div>
 
-    <div class="card" style="margin-top:14px"><h3>Pergunte ao financeiro</h3>
-      <p class="muted small">Análise automática dos dados da sua loja — responde com os números reais do seu financeiro.</p>
-      <div class="row">${FIN_SUGGESTIONS.map((q) => `<button class="btn" data-ask="${esc(q)}" type="button">${esc(q)}</button>`).join('')}</div>
-      <div id="fin-chat" class="chat">${finChat.map((m) => `<p class="${m.who}"><strong>${m.who === 'me' ? 'Você' : 'Financeiro'}:</strong> ${esc(m.text)}</p>`).join('')}</div>
-      <form id="fin-ask-form" class="row" style="margin-top:10px">
-        <input name="question" placeholder="Ex.: gastei a mais neste mês do que em novembro?" style="flex:1" required maxlength="300">
-        <button class="btn primary" type="submit">Perguntar</button>
-      </form>
-    </div>
-
     <div class="card" style="margin-top:14px"><h3>Despesas por categoria — ${monthLabelClient(finMonth)}</h3>
       ${sum.expensesByCategory.length ? sum.expensesByCategory.map((c) => `
         <div class="catbar"><span>${esc(c.category)} <span class="muted small">(${c.count})</span></span>
@@ -510,7 +558,22 @@ async function renderFinance(box) {
           <td><button class="btn" data-edit-entry="${e.id}" type="button">Editar</button>
           <button class="btn danger" data-del-entry="${e.id}" type="button">Excluir</button></td></tr>`).join('')}</table>`
         : '<p class="muted">Nenhum lançamento neste mês.</p>'}
-    </div>`;
+    </div>
+
+    <section class="finance-chat-card" aria-label="Pergunte ao financeiro">
+      <h3>💬 Pergunte ao financeiro</h3>
+      <p class="muted small">Análise automática dos dados da sua loja — responde com os números reais do seu financeiro, aqui nesta caixa.</p>
+      <div class="row">${FIN_SUGGESTIONS.map((q) => `<button class="btn" data-ask="${esc(q)}" type="button">${esc(q)}</button>`).join('')}</div>
+      <div class="finance-chat-history">
+        <div id="fin-chat" class="chat">${finChat.length
+          ? finChat.map((m) => `<p class="${m.who}"><strong>${m.who === 'me' ? 'Você' : 'Financeiro'}:</strong> ${esc(m.text)}</p>`).join('')
+          : '<p class="muted">Toque numa pergunta acima ou escreva a sua aqui embaixo. As respostas aparecem nesta caixa.</p>'}</div>
+      </div>
+      <form id="fin-ask-form" class="finance-chat-form">
+        <input name="question" placeholder="Ex.: gastei a mais neste mês do que em novembro?" required maxlength="300" aria-label="Sua pergunta sobre o financeiro">
+        <button class="btn primary" type="submit">Perguntar</button>
+      </form>
+    </section>`;
   $('#fin-month').addEventListener('change', (e) => { finMonth = e.target.value; finCompare = ''; finEditingId = null; showTab('finance'); });
   $('#fin-compare').addEventListener('change', (e) => { finCompare = e.target.value; showTab('finance'); });
   const ask = async (question) => {
@@ -524,7 +587,8 @@ async function renderFinance(box) {
     const chat = $('#fin-chat');
     if (chat) {
       chat.innerHTML = finChat.map((m) => `<p class="${m.who}"><strong>${m.who === 'me' ? 'Você' : 'Financeiro'}:</strong> ${esc(m.text)}</p>`).join('');
-      chat.scrollTop = chat.scrollHeight;
+      const history = chat.closest('.finance-chat-history');
+      if (history) history.scrollTop = history.scrollHeight;
     }
   };
   box.querySelectorAll('[data-ask]').forEach((b) => b.addEventListener('click', () => ask(b.dataset.ask)));
@@ -879,7 +943,17 @@ async function renderWhatsApp(box) {
   });
 }
 
-/* --- Personalização: tema, layout, logo e QR Code do cardápio --- */
+/* --- Personalização: tema do cardápio, tema da dashboard, layout, logo e QR --- */
+const DASHBOARD_ACCENTS = [
+  { label: 'Laranja (atual)', accent: '#ea580c' },
+  { label: 'Azul', accent: '#2563eb' },
+  { label: 'Roxo açaí', accent: '#7c3aed' },
+  { label: 'Vermelho', accent: '#dc2626' },
+  { label: 'Verde', accent: '#16a34a' },
+  { label: 'Rosa', accent: '#db2777' },
+  { label: 'Turquesa', accent: '#0d9488' },
+  { label: 'Amarelo', accent: '#eab308' },
+];
 const THEME_OPTIONS = [
   { id: 'atual', label: 'Atual', accent: '#ea580c', dark: '#9a3412' },
   { id: 'padrao-azul', label: 'Padrão azul', accent: '#2563eb', dark: '#1e40af' },
@@ -906,7 +980,7 @@ async function renderPersonalization(box) {
   let current = { ...settings };
   box.innerHTML = `<h2>Personalização</h2>
   <div class="card">
-    <h3>Tema de cores do cardápio</h3>
+    <h3>Tema do cardápio</h3>
     <p class="muted small">A cor escolhida aparece no cardápio do cliente da sua loja.</p>
     <div class="theme-grid">${THEME_OPTIONS.map((t) => `
       <button type="button" class="theme-card ${current.theme === t.id ? 'active' : ''}" data-theme="${t.id}">
@@ -927,6 +1001,20 @@ async function renderPersonalization(box) {
     <p class="error" id="personalization-error"></p>
     <p class="muted small" id="personalization-ok"></p>
   </div>
+  <div class="card" style="margin-top:12px">
+    <h3>Tema da dashboard</h3>
+    <p class="muted small">Muda só este painel (o que você vê aqui), não o cardápio do cliente. Fica salvo na sua loja e vale ao entrar de novo.</p>
+    <div class="row" role="group" aria-label="Claro ou escuro">
+      <button type="button" class="btn ${current.dashboardTheme !== 'escuro' ? 'primary' : ''}" data-dashboard-theme="claro">☀️ Claro</button>
+      <button type="button" class="btn ${current.dashboardTheme === 'escuro' ? 'primary' : ''}" data-dashboard-theme="escuro">🌙 Escuro</button>
+    </div>
+    <h4 style="margin:16px 0 4px">Cor de destaque da dashboard</h4>
+    <div class="accent-swatches">
+      ${DASHBOARD_ACCENTS.map((a) => `<button type="button" class="accent-swatch ${current.dashboardAccent === a.accent ? 'active' : ''}" data-dashboard-accent="${a.accent}" style="background:${a.accent}" title="${a.label}" aria-label="Cor ${a.label}"></button>`).join('')}
+      <label class="small">Outra cor <input type="color" id="dashboard-accent-custom" value="${esc(current.dashboardAccent || '#ea580c')}" aria-label="Escolher outra cor de destaque"></label>
+    </div>
+    <p class="muted small">A cor vale para botões, menu e destaques do painel inteiro, com texto legível no claro e no escuro.</p>
+  </div>
   <div class="card qr-box" style="margin-top:12px">
     <h3>QR Code do cardápio</h3>
     <p class="muted small">Imprima para a mesa/balcão ou compartilhe. Quem apontar a câmera cai no cardápio da sua loja.</p>
@@ -941,11 +1029,12 @@ async function renderPersonalization(box) {
     </div>
   </div>`;
 
-  const save = async (patch) => {
+  const save = async (patch, okMessage) => {
     const r = await api('/api/owner/store/settings', { method: 'PUT', body: JSON.stringify(patch) });
     current = { ...r.settings };
     store = r.store;
-    $('#personalization-ok').textContent = 'Salvo. Já vale no cardápio do cliente.';
+    applyDashboardTheme(current);
+    $('#personalization-ok').textContent = okMessage || 'Salvo. Já vale no cardápio do cliente.';
     return r;
   };
   const drawQr = async () => {
@@ -996,6 +1085,29 @@ async function renderPersonalization(box) {
       box.querySelectorAll('[data-layout]').forEach((x) => x.classList.toggle('primary', x.dataset.layout === current.productLayout));
     } catch (err) { $('#personalization-error').textContent = err.message; }
   }));
+  box.querySelectorAll('[data-dashboard-theme]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      await save({ dashboardTheme: b.dataset.dashboardTheme }, 'Salvo. O tema da dashboard já mudou e fica guardado na sua loja.');
+      box.querySelectorAll('[data-dashboard-theme]').forEach((x) => x.classList.toggle('primary', x.dataset.dashboardTheme === current.dashboardTheme));
+    } catch (err) { $('#personalization-error').textContent = err.message; }
+  }));
+  const markAccent = () => {
+    box.querySelectorAll('[data-dashboard-accent]').forEach((x) => x.classList.toggle('active', x.dataset.dashboardAccent === current.dashboardAccent));
+    const custom = $('#dashboard-accent-custom');
+    if (custom && current.dashboardAccent) custom.value = current.dashboardAccent;
+  };
+  box.querySelectorAll('[data-dashboard-accent]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      await save({ dashboardAccent: b.dataset.dashboardAccent }, 'Salvo. A cor de destaque da dashboard já mudou.');
+      markAccent();
+    } catch (err) { $('#personalization-error').textContent = err.message; }
+  }));
+  $('#dashboard-accent-custom').addEventListener('change', async (e) => {
+    try {
+      await save({ dashboardAccent: e.target.value }, 'Salvo. A cor de destaque da dashboard já mudou.');
+      markAccent();
+    } catch (err) { $('#personalization-error').textContent = err.message; }
+  });
   $('#logo-file').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1031,108 +1143,347 @@ async function renderPersonalization(box) {
   drawQr();
 }
 
-/* --- Importar cardápio por foto ou texto ---
-   OCR no navegador sob demanda (Tesseract.js via CDN, português), sem chave
-   de IA externa e sem custo. Foto borrada pode ler errado: por isso a tela
-   de conferência é editável e nada publica sem o dono confirmar; item sem
-   preço fica marcado "confirmar" e bloqueia a publicação até preencher. */
+/* --- Importar cardápio por foto ou texto: AUTOMÁTICO com progresso ---
+   Anexou a foto -> lê (OCR no navegador, Tesseract.js via CDN, português,
+   sem chave/custo) -> organiza -> sobe sozinho para o cardápio, com barra
+   de progresso, etapas e tempo estimado desde o anexo. Sem conferência
+   obrigatória: ela virou opção ("revisar antes de subir", desligada).
+   Segurança: item sem preço legível NÃO sobe com preço inventado — o
+   servidor deixa fora e ele aparece no resumo final para completar em
+   Produtos. Importar de novo não duplica (servidor deduplica por nome na
+   mesma categoria e avisa no resumo). */
 let ocrLibPromise = null;
 function loadOcrLib() {
   if (!ocrLibPromise) {
     ocrLibPromise = new Promise((resolve, reject) => {
       const s = document.createElement('script');
       s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-      s.onload = resolve; s.onerror = reject;
+      s.onload = resolve;
+      s.onerror = () => { ocrLibPromise = null; reject(new Error('ocr_lib')); };
       document.head.appendChild(s);
     });
   }
   return ocrLibPromise;
 }
 let importDraft = null;
+let importRunning = false;
+
+const IMPORT_STEPS = [
+  { id: 'ler', label: 'Lendo a foto' },
+  { id: 'organizar', label: 'Organizando categorias e preços' },
+  { id: 'subir', label: 'Subindo para o cardápio' },
+  { id: 'pronto', label: 'Pronto' },
+];
+/* Cartão de progresso: barra + etapas + tempo estimado com contagem
+   regressiva. O percentual nunca anda para trás nem finge 100%: se passar
+   do estimado, diz que está demorando mais e continua mostrando trabalho. */
+function createImportProgress(box, { estimateSeconds, readingLabel }) {
+  const holder = box.querySelector('#import-progress');
+  const startedAt = Date.now();
+  let pct = 2;
+  let stage = 'ler';
+  let statusText = 'Começando...';
+  let failed = false;
+  let finished = false;
+  const steps = IMPORT_STEPS.map((s) => (s.id === 'ler' && readingLabel ? { ...s, label: readingLabel } : s));
+  const render = () => {
+    if (!holder) return;
+    const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+    const remaining = estimateSeconds - elapsed;
+    const stageIndex = steps.findIndex((s) => s.id === stage);
+    holder.innerHTML = `<div class="card import-progress" style="margin-top:12px" aria-live="polite">
+      <h3 style="margin-top:0">${failed ? 'Não consegui importar' : finished ? 'Importação concluída' : 'Importando seu cardápio...'}</h3>
+      <p class="row" style="margin:6px 0">${!failed && !finished ? '<span class="spinner" aria-hidden="true"></span>' : ''}<strong>${esc(statusText)}</strong></p>
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}">
+        <div class="progress-fill" style="width:${Math.round(pct)}%"></div></div>
+      <div class="row spread small">
+        <span><strong>${Math.round(pct)}%</strong></span>
+        <span class="muted">${finished
+          ? `Levou ${elapsed} segundo(s).`
+          : failed
+            ? `Parou depois de ${elapsed} segundo(s).`
+            : remaining > 0
+              ? `Tempo estimado: cerca de ${estimateSeconds} segundos · faltam ~${remaining}s`
+              : `Demorando um pouco mais que o estimado (${elapsed}s) — continua trabalhando, não feche esta tela.`}</span>
+      </div>
+      <ol class="import-steps">${steps.map((s, i) => {
+        const state = failed && i === stageIndex ? 'failed'
+          : finished || i < stageIndex ? 'done'
+            : i === stageIndex ? 'active' : '';
+        const mark = state === 'done' ? '✓' : state === 'failed' ? '!' : state === 'active' ? '<span class="spinner" aria-hidden="true"></span>' : String(i + 1);
+        return `<li class="${state}"><span class="step-mark">${mark}</span><span>${esc(s.label)}</span></li>`;
+      }).join('')}</ol>
+    </div>`;
+  };
+  render();
+  const timer = setInterval(render, 1000);
+  return {
+    setStage(nextStage, nextPct, nextStatus) {
+      stage = nextStage;
+      if (typeof nextPct === 'number') pct = Math.max(pct, Math.min(99, nextPct));
+      if (nextStatus) statusText = nextStatus;
+      render();
+    },
+    finish(nextStatus) {
+      finished = true; stage = 'pronto'; pct = 100;
+      statusText = nextStatus || 'Pronto! Seu cardápio já está no ar.';
+      clearInterval(timer); render();
+    },
+    fail(message) {
+      failed = true; statusText = message;
+      clearInterval(timer); render();
+    },
+    hide() { clearInterval(timer); if (holder) holder.innerHTML = ''; },
+  };
+}
+function importPayload(categories) {
+  return {
+    categories: categories.map((cat) => ({
+      name: String(cat.name || '').trim(),
+      products: cat.products
+        .filter((prod) => String(prod.name || '').trim())
+        .map((prod) => ({
+          name: String(prod.name).trim(),
+          // Sem preço legível vai null: o servidor deixa fora, sem inventar.
+          priceCents: prod.priceCents === undefined ? null : prod.priceCents,
+          description: prod.description || '',
+          addons: (prod.addons || [])
+            .filter((ad) => String(ad.name || '').trim())
+            .map((ad) => ({
+              name: String(ad.name).trim(),
+              priceCents: ad.priceCents === undefined ? null : ad.priceCents,
+              maxQty: ad.maxQty || 1,
+            })),
+        })),
+    })).filter((cat) => cat.name && cat.products.length),
+  };
+}
+function showImportDone(box, result) {
+  const holder = box.querySelector('#import-result');
+  if (!holder) return;
+  const created = result.created || { categories: 0, products: 0, addons: 0 };
+  const skipped = result.skipped || [];
+  const duplicates = result.duplicates || [];
+  const menuUrl = `${location.origin}/loja/${store.slug}`;
+  const nothingUp = created.products === 0 && duplicates.length === 0;
+  const skippedItem = (s) => `<li><strong>${esc(s.addon ? `${s.product} › ${s.addon}` : s.product)}</strong>
+    <span class="muted small">(${esc(s.category)}) — não subiu por falta de preço legível</span></li>`;
+  holder.innerHTML = `<div class="card import-done" style="margin-top:12px">
+    <h3 style="margin-top:0">${nothingUp ? 'Nada subiu ainda — faltou preço legível' : '🎉 Cardápio digital pronto!'}</h3>
+    <p class="muted small">${nothingUp
+      ? 'Nenhum item tinha preço legível, então nada foi publicado com preço inventado. Complete os itens abaixo em Produtos ou importe uma foto mais nítida.'
+      : 'Já está no cardápio da sua loja. Confira no botão abaixo e ajuste o que quiser em Produtos.'}</p>
+    <div class="done-counts">
+      <div class="stat">Categorias novas<strong>${created.categories}</strong>${result.categoriesReused ? `<span class="muted small">+ ${result.categoriesReused} reaproveitada(s)</span>` : ''}</div>
+      <div class="stat">Produtos<strong>${created.products}</strong></div>
+      <div class="stat">Adicionais<strong>${created.addons}</strong></div>
+    </div>
+    ${duplicates.length ? `<p><span class="pill">${duplicates.length} item(ns) já existia(m) e não duplicou</span></p>
+      <ul>${duplicates.map((d) => `<li><strong>${esc(d.addon ? `${d.product} › ${d.addon}` : d.product)}</strong>
+        <span class="muted small">(${esc(d.category)}) — já estava no cardápio; preço mantido como estava</span></li>`).join('')}</ul>
+      <p class="muted small">Importar a mesma foto de novo não duplica. Para mudar o preço de um item que já existe, use a aba Produtos.</p>` : ''}
+    ${skipped.length ? `<p><span class="confirm-badge">${skipped.length} item(ns) não subiu por falta de preço</span></p>
+      <ul>${skipped.map(skippedItem).join('')}</ul>
+      <p class="muted small">Esses itens ficaram fora para não publicar preço inventado. Cadastre cada um com o preço certo em Produtos (leva 1 minuto), ou importe de novo com uma foto onde o preço apareça.</p>` : ''}
+    <div class="row" style="margin-top:14px">
+      <a class="btn primary" href="${esc(menuUrl)}" target="_blank" rel="noopener">Ver cardápio</a>
+      <button type="button" class="btn" id="import-go-products">${skipped.length ? 'Completar em Produtos' : 'Ver produtos'}</button>
+      <button type="button" class="btn" id="import-again">Importar outra foto</button>
+    </div>
+  </div>`;
+  holder.querySelector('#import-go-products').addEventListener('click', () => showTab('products'));
+  holder.querySelector('#import-again').addEventListener('click', () => { importDraft = null; showTab('import'); });
+  holder.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+async function uploadImport(box, categories, progress) {
+  progress.setStage('subir', 88, 'Subindo para o cardápio da sua loja...');
+  const result = await api('/api/owner/menu/import', {
+    method: 'POST', body: JSON.stringify(importPayload(categories)),
+  });
+  progress.finish(result.created && result.created.products
+    ? 'Pronto! Seu cardápio digital já está no ar.'
+    : 'Pronto! Veja o resumo abaixo.');
+  importDraft = null;
+  showImportDone(box, result);
+  return result;
+}
+async function parseAndImport(box, text, progress, reviewFirst) {
+  progress.setStage('organizar', 74, 'Organizando categorias, produtos e preços...');
+  // Respira para a tela pintar a etapa antes do parser rodar.
+  await new Promise((r) => setTimeout(r, 60));
+  const parsed = window.MenuParser.parseMenuText(text);
+  const totalProducts = parsed.categories.reduce((n, c) => n + c.products.length, 0);
+  if (!parsed.categories.length || !totalProducts) {
+    progress.fail('Não consegui reconhecer itens de cardápio nessa leitura.');
+    const err = box.querySelector('#import-error');
+    if (err) {
+      err.textContent = 'Não reconheci produtos/preços nessa leitura — nada foi publicado. Tente uma foto mais nítida, de frente e com boa luz, ou cole o texto do cardápio aqui embaixo, que sobe pelo mesmo caminho.';
+    }
+    box.querySelector('#import-text')?.focus();
+    return;
+  }
+  if (reviewFirst) {
+    importDraft = parsed.categories;
+    progress.hide();
+    renderImportReview(box);
+    box.querySelector('#import-review')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  await uploadImport(box, parsed.categories, progress);
+}
 async function renderImport(box) {
   box.innerHTML = `<h2>Importar Cardápio</h2>
   <div class="card">
     <h3>Importar cardápio por foto</h3>
-    <p class="muted small">Envie foto(s) nítidas do cardápio impresso. A leitura acontece no seu navegador (OCR em português, sem custo). Depois você confere e corrige tudo antes de publicar — nada entra no cardápio sem a sua confirmação.</p>
-    <label class="field">Foto(s) do cardápio<input type="file" id="import-photos" accept="image/*" multiple></label>
-    <button type="button" class="btn primary" id="import-ocr">Ler foto(s)</button>
-    <p class="muted small" id="import-status"></p>
+    <p class="muted small">Anexe foto(s) nítidas do cardápio impresso e pronto: a leitura acontece no seu navegador (OCR em português, sem custo) e o cardápio <strong>sobe sozinho</strong> — você acompanha o progresso e o tempo estimado aqui na tela. Item sem preço legível não sobe com preço inventado: ele aparece no resumo final para você completar. Importar a mesma foto de novo não duplica.</p>
+    <label class="field">Foto(s) do cardápio — ao anexar, começa sozinho
+      <input type="file" id="import-photos" accept="image/*" multiple></label>
+    <label class="check"><input type="checkbox" id="import-review-first"> Revisar antes de subir
+      <span class="muted small">(opcional — desligado, sobe automático)</span></label>
     <h3 style="margin-top:20px">Ou cole o texto do cardápio</h3>
     <label class="field">Texto do cardápio
       <textarea id="import-text" class="paste-menu" placeholder="LANCHES&#10;Smash Clássico R$ 24,90&#10;+ Ovo frito (até 3) +R$ 3,00"></textarea></label>
-    <button type="button" class="btn" id="import-parse-text">Ler texto colado</button>
+    <button type="button" class="btn primary" id="import-parse-text">Subir texto para o cardápio</button>
     <p class="error" id="import-error"></p>
   </div>
+  <div id="import-progress"></div>
+  <div id="import-result"></div>
   <div id="import-review" class="import-review"></div>`;
 
-  const status = (msg) => { $('#import-status').textContent = msg; };
-  const parseAndReview = (text) => {
-    const parsed = window.MenuParser.parseMenuText(text);
-    importDraft = parsed.categories;
-    renderImportReview(box);
-    if (!importDraft.length) {
-      $('#import-error').textContent = 'Não consegui estruturar itens desse texto. Confira a foto/texto e tente de novo.';
-    } else {
-      $('#import-error').textContent = '';
-      status(`Estruturei ${importDraft.length} categoria(s). Confira abaixo antes de publicar.`);
-    }
+  const setBusy = (busy) => {
+    importRunning = busy;
+    ['#import-photos', '#import-parse-text', '#import-review-first'].forEach((sel) => {
+      const el = box.querySelector(sel);
+      if (el) el.disabled = busy;
+    });
   };
-  $('#import-parse-text').addEventListener('click', () => parseAndReview($('#import-text').value));
-  $('#import-ocr').addEventListener('click', async () => {
-    const files = [...($('#import-photos').files || [])];
-    if (!files.length) { $('#import-error').textContent = 'Escolha pelo menos uma foto do cardápio.'; return; }
-    $('#import-error').textContent = '';
+  const reviewFirst = () => !!box.querySelector('#import-review-first')?.checked;
+  const clearOutputs = () => {
+    box.querySelector('#import-error').textContent = '';
+    box.querySelector('#import-result').innerHTML = '';
+    box.querySelector('#import-review').innerHTML = '';
+  };
+
+  box.querySelector('#import-photos').addEventListener('change', async (e) => {
+    const files = [...(e.target.files || [])];
+    if (!files.length || importRunning) return;
+    clearOutputs();
+    setBusy(true);
+    const progress = createImportProgress(box, {
+      estimateSeconds: 12 + files.length * 25,
+      readingLabel: files.length > 1 ? `Lendo as fotos (${files.length})` : 'Lendo a foto',
+    });
+    progress.setStage('ler', 5, 'Foto recebida! Carregando o leitor de foto...');
+    box.querySelector('#import-progress')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
-      status('Carregando o leitor de foto (OCR)...');
       await loadOcrLib();
       const texts = [];
       for (let i = 0; i < files.length; i++) {
-        status(`Lendo foto ${i + 1} de ${files.length}...`);
+        progress.setStage('ler', 10 + (i / files.length) * 58,
+          `Lendo foto ${i + 1} de ${files.length}...`);
         const result = await window.Tesseract.recognize(files[i], 'por', {
           logger: (m) => {
-            if (m.status === 'recognizing text') status(`Lendo foto ${i + 1} de ${files.length}: ${Math.round((m.progress || 0) * 100)}%`);
+            if (m.status === 'recognizing text') {
+              const frac = (i + (m.progress || 0)) / files.length;
+              progress.setStage('ler', 10 + frac * 58,
+                `Lendo foto ${i + 1} de ${files.length}: ${Math.round((m.progress || 0) * 100)}%`);
+            } else if (m.status) {
+              progress.setStage('ler', undefined, `Preparando a leitura da foto ${i + 1} de ${files.length}...`);
+            }
           },
         });
         texts.push(result.data.text || '');
       }
       const text = texts.join('\n');
-      $('#import-text').value = text;
-      parseAndReview(text);
-    } catch {
-      status('');
-      $('#import-error').textContent = 'Não consegui ler a foto agora (o leitor não carregou ou a foto está ilegível). Tente uma foto mais nítida ou cole o texto do cardápio.';
+      box.querySelector('#import-text').value = text;
+      await parseAndImport(box, text, progress, reviewFirst());
+    } catch (err) {
+      if (err && err.status) {
+        // Leu, mas o servidor recusou subir: diz o motivo real.
+        progress.fail('Li a foto, mas não consegui subir o cardápio.');
+        box.querySelector('#import-error').textContent =
+          `${err.message} Nada foi publicado pela metade. Confira o texto lido aqui embaixo, corrija e toque em "Subir texto para o cardápio".`;
+      } else {
+        progress.fail('Não consegui ler a foto agora.');
+        box.querySelector('#import-error').textContent =
+          'A leitura da foto falhou (o leitor não carregou ou a foto está ilegível) — nada foi publicado. Tente de novo com uma foto mais nítida, ou cole o texto do cardápio aqui embaixo: ele sobe automático pelo mesmo caminho.';
+      }
+      box.querySelector('#import-text')?.focus();
+    } finally {
+      setBusy(false);
+      e.target.value = ''; // permite anexar a mesma foto de novo
     }
   });
+
+  box.querySelector('#import-parse-text').addEventListener('click', async () => {
+    if (importRunning) return;
+    const text = box.querySelector('#import-text').value;
+    if (!text.trim()) {
+      box.querySelector('#import-error').textContent = 'Cole o texto do cardápio primeiro (categorias, produtos e preços).';
+      return;
+    }
+    clearOutputs();
+    setBusy(true);
+    const progress = createImportProgress(box, {
+      estimateSeconds: 6, readingLabel: 'Lendo o texto colado',
+    });
+    progress.setStage('ler', 30, 'Texto recebido! Lendo o que você colou...');
+    box.querySelector('#import-progress')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    try {
+      await parseAndImport(box, text, progress, reviewFirst());
+    } catch (err) {
+      progress.fail('Não consegui subir o cardápio agora.');
+      box.querySelector('#import-error').textContent =
+        `${err.message || 'Algo deu errado ao subir.'} Nada foi publicado pela metade: confira e tente de novo.`;
+    } finally {
+      setBusy(false);
+    }
+  });
+
   if (importDraft && importDraft.length) renderImportReview(box);
 }
+/* Problemas que bloqueiam mesmo na revisão (sem nome não dá para subir).
+   Sem preço NÃO bloqueia: o item fica fora e aparece no resumo final. */
 function importDraftProblems() {
   const problems = [];
-  if (!importDraft || !importDraft.length) return ['Nenhum item para publicar.'];
+  if (!importDraft || !importDraft.length) return ['Nenhum item para subir.'];
   importDraft.forEach((cat, ci) => {
     if (!String(cat.name || '').trim()) problems.push(`Categoria ${ci + 1} sem nome.`);
     cat.products.forEach((prod) => {
       if (!String(prod.name || '').trim()) problems.push('Produto sem nome.');
-      if (prod.priceCents === null || prod.priceCents === undefined || !Number.isInteger(prod.priceCents) || prod.priceCents < 0) {
-        problems.push(`"${prod.name || 'produto'}" está sem preço (confirmar).`);
-      }
       (prod.addons || []).forEach((ad) => {
         if (!String(ad.name || '').trim()) problems.push('Adicional sem nome.');
-        if (ad.priceCents === null || ad.priceCents === undefined || !Number.isInteger(ad.priceCents) || ad.priceCents < 0) {
-          problems.push(`Adicional "${ad.name || ''}" está sem preço (confirmar).`);
-        }
       });
     });
   });
   return problems;
 }
+function importDraftWarnings() {
+  const warnings = [];
+  (importDraft || []).forEach((cat) => {
+    cat.products.forEach((prod) => {
+      if (prod.priceCents === null || prod.priceCents === undefined) {
+        warnings.push(`"${prod.name || 'produto'}" está sem preço (confirmar) e não vai subir.`);
+      }
+      (prod.addons || []).forEach((ad) => {
+        if (ad.priceCents === null || ad.priceCents === undefined) {
+          warnings.push(`Adicional "${ad.name || ''}" de "${prod.name || ''}" está sem preço (confirmar) e não vai subir.`);
+        }
+      });
+    });
+  });
+  return warnings;
+}
 function renderImportReview(box) {
   const holder = box.querySelector('#import-review');
   if (!holder || !importDraft) return;
   const problems = importDraftProblems();
+  const warnings = importDraftWarnings();
   holder.innerHTML = `<div class="card" style="margin-top:12px">
-    <h3>Confira antes de publicar</h3>
-    <p class="muted small">Corrija nomes e preços. Item marcado <span class="confirm-badge">confirmar</span> está sem preço legível e bloqueia a publicação até você preencher. Nada é publicado sem você tocar em "Publicar no cardápio".</p>
-    ${problems.length ? `<p class="error">${problems.map(esc).join('<br>')}</p>` : '<p class="muted small">Tudo conferido: pronto para publicar.</p>'}
+    <h3>Revisar antes de subir</h3>
+    <p class="muted small">Você pediu para revisar: corrija nomes e preços e toque em "Subir para o cardápio". Item marcado <span class="confirm-badge">confirmar</span> está sem preço legível — se subir assim, ele fica fora (sem preço inventado) e aparece no resumo final para completar em Produtos.</p>
+    ${problems.length ? `<p class="error">${problems.map(esc).join('<br>')}</p>` : ''}
+    ${warnings.length ? `<p class="muted small">${warnings.map(esc).join('<br>')}</p>` : '<p class="muted small">Tudo com preço: pronto para subir.</p>'}
   </div>
   ${importDraft.map((cat, ci) => `<div class="card cat-block">
     <div class="row spread">
@@ -1155,9 +1506,8 @@ function renderImportReview(box) {
   </div>`).join('')}
   <div class="card" style="margin-top:12px">
     <button type="button" class="btn" id="import-add-cat">+ Adicionar categoria</button>
-    <button type="button" class="btn primary big" id="import-publish" style="margin-top:10px" ${problems.length ? 'disabled' : ''}>Publicar no cardápio</button>
+    <button type="button" class="btn primary big" id="import-publish" style="margin-top:10px" ${problems.length ? 'disabled' : ''}>Subir para o cardápio</button>
     <p class="error" id="import-publish-error"></p>
-    <p class="muted small" id="import-publish-ok"></p>
   </div>`;
 
   const syncFromInputs = () => {
@@ -1210,28 +1560,22 @@ function renderImportReview(box) {
     renderImportReview(box);
   });
   holder.querySelector('#import-publish').addEventListener('click', async () => {
+    if (importRunning) return;
     syncFromInputs();
-    const currentProblems = importDraftProblems();
-    if (currentProblems.length) { renderImportReview(box); return; }
+    if (importDraftProblems().length) { renderImportReview(box); return; }
+    importRunning = true;
+    const progress = createImportProgress(box, { estimateSeconds: 6, readingLabel: 'Leitura conferida' });
+    progress.setStage('organizar', 74, 'Organizando categorias, produtos e preços...');
+    box.querySelector('#import-progress')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
-      const payload = {
-        categories: importDraft.map((cat) => ({
-          name: cat.name.trim(),
-          products: cat.products.map((prod) => ({
-            name: prod.name.trim(), priceCents: prod.priceCents, description: prod.description || '',
-            addons: (prod.addons || []).map((ad) => ({ name: ad.name.trim(), priceCents: ad.priceCents, maxQty: ad.maxQty || 1 })),
-          })),
-        })),
-      };
-      const r = await api('/api/owner/menu/import', { method: 'POST', body: JSON.stringify(payload) });
-      importDraft = null;
-      holder.innerHTML = `<div class="card" style="margin-top:12px"><h3>Cardápio importado!</h3>
-        <p>${r.created.categories} categoria(s), ${r.created.products} produto(s) e ${r.created.addons} adicional(is) criados na sua loja.</p>
-        <button type="button" class="btn primary" id="import-go-products">Ver produtos</button></div>`;
-      holder.querySelector('#import-go-products').addEventListener('click', () => showTab('products'));
+      await uploadImport(box, importDraft, progress);
+      holder.innerHTML = '';
     } catch (err) {
+      progress.fail('Não consegui subir o cardápio agora.');
       const el = holder.querySelector('#import-publish-error');
       if (el) el.textContent = err.message;
+    } finally {
+      importRunning = false;
     }
   });
 }

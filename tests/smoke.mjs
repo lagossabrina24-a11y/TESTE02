@@ -753,9 +753,112 @@ try {
     && parsed.needsConfirm === true && parsed.pending.some((p) => p.product === 'X-Salada'),
     `xSalada=${JSON.stringify(parsedPending)} pending=${JSON.stringify(parsed.pending)}`);
 
+  // --- tema da dashboard por loja (22/12): claro/escuro + destaque ---
+  const dashSave = await j(A, '/api/owner/store/settings', {
+    method: 'PUT', headers: authH,
+    body: JSON.stringify({ dashboardTheme: 'escuro', dashboardAccent: '#2563EB' }),
+  });
+  const dashSettings = await j(A, '/api/owner/store/settings', { headers: authH });
+  const dashPizza = await j(A, '/api/owner/store/settings', { headers: pizzaAuth2 });
+  const menuDashPublic = await j(A, '/api/stores/teste-01/menu');
+  check('A tema da dashboard salva por loja, normaliza cor e não vaza p/ o público',
+    dashSave.status === 200 && dashSave.data.settings.dashboardTheme === 'escuro'
+    && dashSave.data.settings.dashboardAccent === '#2563eb'
+    && dashSettings.data.settings.dashboardTheme === 'escuro'
+    && dashPizza.data.settings.dashboardTheme === 'claro'
+    && dashPizza.data.settings.dashboardAccent === '#ea580c'
+    && !('dashboardTheme' in menuDashPublic.data.store) && !('dashboardAccent' in menuDashPublic.data.store),
+    `teste=${dashSettings.data.settings?.dashboardTheme}/${dashSettings.data.settings?.dashboardAccent} pizza=${dashPizza.data.settings?.dashboardTheme}/${dashPizza.data.settings?.dashboardAccent} publico=${'dashboardTheme' in menuDashPublic.data.store}`);
+  const badDashTheme = await j(A, '/api/owner/store/settings', { method: 'PUT', headers: authH, body: JSON.stringify({ dashboardTheme: 'neon' }) });
+  const badDashAccents = [];
+  for (const dashboardAccent of ['azul', '#12345', '#gggggg', 123456, '']) {
+    badDashAccents.push(await j(A, '/api/owner/store/settings', { method: 'PUT', headers: authH, body: JSON.stringify({ dashboardAccent }) }));
+  }
+  const dashAfterBad = await j(A, '/api/owner/store/settings', { headers: authH });
+  check('A tema/cor da dashboard inválidos recusados sem alterar',
+    badDashTheme.status === 400 && badDashAccents.every((r) => r.status === 400)
+    && dashAfterBad.data.settings.dashboardTheme === 'escuro'
+    && dashAfterBad.data.settings.dashboardAccent === '#2563eb',
+    `tema=${badDashTheme.status} cores=${badDashAccents.map((r) => r.status).join(',')} mantido=${dashAfterBad.data.settings?.dashboardTheme}/${dashAfterBad.data.settings?.dashboardAccent}`);
+  const dashAlias = await j(A, `/api/owner/${teste.id}/store/settings`, {
+    method: 'PUT', headers: authH,
+    body: JSON.stringify({ dashboardTheme: 'claro', dashboardAccent: '#ea580c' }),
+  });
+  check('A tema da dashboard também pela rota com id (volta ao padrão atual)',
+    dashAlias.status === 200 && dashAlias.data.settings.dashboardTheme === 'claro'
+    && dashAlias.data.settings.dashboardAccent === '#ea580c',
+    `status=${dashAlias.status} tema=${dashAlias.data.settings?.dashboardTheme}/${dashAlias.data.settings?.dashboardAccent}`);
+
+  // --- importação automática: sem preço fora + deduplicação (22/12) ---
+  const importSemPreco = await j(A, '/api/owner/menu/import', {
+    method: 'POST', headers: authH,
+    body: JSON.stringify({
+      categories: [
+        {
+          name: 'Auto Sem Preco',
+          products: [
+            { name: 'Com Preço Auto', priceCents: 1500, addons: [{ name: 'Extra Sem Preço', priceCents: null }, { name: 'Extra Com Preço', priceCents: 200 }] },
+            { name: 'Sem Preço Auto', priceCents: null },
+          ],
+        },
+        { name: 'Só Sem Preço', products: [{ name: 'Nunca Sobe', priceCents: null }] },
+      ],
+    }),
+  });
+  const menuSemPreco = await j(A, '/api/stores/teste-01/menu');
+  const autoCat = menuSemPreco.data.categories.find((c) => c.name === 'Auto Sem Preco');
+  const allProductNames = menuSemPreco.data.categories.flatMap((c) => c.products.map((x) => x.name));
+  check('A importação automática: sem preço fica fora e é reportado (sem inventar)',
+    importSemPreco.status === 201 && importSemPreco.data.created.categories === 1
+    && importSemPreco.data.created.products === 1 && importSemPreco.data.created.addons === 1
+    && importSemPreco.data.skippedCount === 3
+    && importSemPreco.data.skipped.every((x) => x.reason === 'sem_preco')
+    && importSemPreco.data.skipped.some((x) => x.product === 'Sem Preço Auto')
+    && importSemPreco.data.skipped.some((x) => x.addon === 'Extra Sem Preço')
+    && autoCat?.products.length === 1 && autoCat.products[0].addons.length === 1
+    && !allProductNames.includes('Sem Preço Auto') && !allProductNames.includes('Nunca Sobe')
+    && !menuSemPreco.data.categories.some((c) => c.name === 'Só Sem Preço'),
+    `status=${importSemPreco.status} criados=${JSON.stringify(importSemPreco.data.created)} fora=${JSON.stringify(importSemPreco.data.skipped)}`);
+  const importDeNovo = await j(A, '/api/owner/menu/import', {
+    method: 'POST', headers: authH,
+    body: JSON.stringify({
+      categories: [{
+        name: 'importados da foto',
+        products: [
+          { name: 'Smash Importado', priceCents: 2490, addons: [{ name: 'Ovo frito', priceCents: 300, maxQty: 3 }] },
+          { name: 'Refri Importado', priceCents: 600 },
+          { name: 'SMASH IMPORTADO', priceCents: 9999 },
+        ],
+      }],
+    }),
+  });
+  const menuDeNovo = await j(A, '/api/stores/teste-01/menu');
+  const catsImportadas = menuDeNovo.data.categories.filter((c) => c.name.toLowerCase() === 'importados da foto');
+  const smashCount = menuDeNovo.data.categories.flatMap((c) => c.products)
+    .filter((x) => x.name.toLowerCase() === 'smash importado');
+  check('A importar de novo não duplica nem muda preço (deduplicação reportada)',
+    importDeNovo.status === 201 && importDeNovo.data.created.categories === 0
+    && importDeNovo.data.created.products === 0 && importDeNovo.data.created.addons === 0
+    && importDeNovo.data.categoriesReused === 1 && importDeNovo.data.duplicatesCount === 3
+    && catsImportadas.length === 1 && smashCount.length === 1 && smashCount[0].priceCents === 2490,
+    `criados=${JSON.stringify(importDeNovo.data.created)} duplicados=${importDeNovo.data.duplicatesCount} reaproveitada=${importDeNovo.data.categoriesReused} smash=${smashCount.length}x${smashCount[0]?.priceCents}`);
+  const importPizzaMesmoNome = await j(A, '/api/owner/menu/import', {
+    method: 'POST', headers: pizzaAuth2,
+    body: JSON.stringify({
+      categories: [{ name: 'Importados da Foto', products: [{ name: 'Smash Importado', priceCents: 1111 }] }],
+    }),
+  });
+  const menuTesteAposPizza = await j(A, '/api/stores/teste-01/menu');
+  check('A deduplicação é por loja: outra loja importa o mesmo nome sem afetar a primeira',
+    importPizzaMesmoNome.status === 201 && importPizzaMesmoNome.data.created.products === 1
+    && menuTesteAposPizza.data.categories.flatMap((c) => c.products)
+      .filter((x) => x.name === 'Smash Importado').length === 1,
+    `pizza=${importPizzaMesmoNome.status}/${importPizzaMesmoNome.data.created?.products}`);
+
   const painelIndex = await (await fetch(`http://127.0.0.1:${A}/painel/`)).text();
   const painelJs = await (await fetch(`http://127.0.0.1:${A}/painel/app.js`)).text();
   const parserJs = await fetch(`http://127.0.0.1:${A}/painel/menu-parser.js`);
+  const painelCss = await (await fetch(`http://127.0.0.1:${A}/painel/style.css`)).text();
   const tabLabels = ['Pedidos', 'Financeiro', 'Mesas e Comandas', 'Produtos', 'Categorias', 'Adicionais', 'Estoque', 'Lista de Mercado', 'WhatsApp', 'Personalização', 'Importar Cardápio', 'Configurações'];
   check('A painel menu lateral + personalização/QR/importação/WhatsApp honesto',
     tabLabels.every((label) => painelIndex.includes(label))
@@ -767,6 +870,22 @@ try {
     && painelJs.includes('Não conectado — depende da API oficial do WhatsApp Business')
     && parserJs.status === 200,
     `abas=${tabLabels.filter((l) => painelIndex.includes(l)).length}/12 parser=${parserJs.status}`);
+  check('A painel tema da dashboard + importação automática c/ progresso + chat do financeiro embaixo',
+    painelIndex.includes('?v=20261222c')
+    && painelJs.includes('Tema da dashboard') && painelJs.includes('Tema do cardápio')
+    && painelJs.includes('dashboardTheme') && painelJs.includes('dashboardAccent')
+    && painelJs.includes('data-dashboard-theme') && painelJs.includes('applyDashboardTheme')
+    && painelCss.includes('data-dashboard-theme="escuro"') && painelCss.includes('--on-accent')
+    && painelJs.includes('ao anexar, começa sozinho') && painelJs.includes('Revisar antes de subir')
+    && painelJs.includes('Lendo a foto') && painelJs.includes('Organizando categorias e preços')
+    && painelJs.includes('Subindo para o cardápio') && painelJs.includes('Tempo estimado')
+    && painelJs.includes('Cardápio digital pronto') && painelJs.includes('não subiu por falta de preço')
+    && painelJs.includes('Completar em Produtos') && painelJs.includes('Ver cardápio')
+    && painelCss.includes('.import-progress') && painelCss.includes('.finance-chat-card')
+    && painelJs.includes('finance-chat-card')
+    && painelJs.indexOf('finance-chat-card') > painelJs.indexOf('Despesas por categoria')
+    && painelJs.indexOf('finance-chat-card') > painelJs.indexOf('Lançamentos de'),
+    `cssEscuro=${painelCss.includes('data-dashboard-theme="escuro"')} chatDepoisDasInfos=${painelJs.indexOf('finance-chat-card') > painelJs.indexOf('Lançamentos de')}`);
   check('A cliente aplica tema/layout/logo e aviso de fechado, sem referências internas',
     clientJs.includes('STORE_THEMES') && clientJs.includes('acai-roxo') && clientJs.includes('productLayout')
     && clientJs.includes('logoUrl') && clienteIndex.includes('Loja fechada no momento') && clientJs.includes('A loja está fechada no momento.')

@@ -1,6 +1,6 @@
 # Resultados dos testes (tests/smoke.mjs)
 
-Executados em 2026-12-22T19:19:07.009Z
+Executados em 2026-12-22T19:39:25.063Z
 
 ```
 PASS A health 
@@ -13,7 +13,7 @@ PASS A config publicTest {"cardapio":"/loja/{slug}","painel":"/painel","admin":"
 PASS A seed lojas brasa.id=1 teste.id=2
 PASS A cardápio Brasa carrega Smash Clássico=2490
 PASS A pedido recalculado no servidor + taxa R$ 0,99 (adulteração ignorada) status=201 subtotal=4190 entrega=500 taxa=99 total=4789
-PASS A código de acompanhamento gerado code=DUA9-P3K9
+PASS A código de acompanhamento gerado code=4UFN-8AAB
 PASS A stub sem chave: Pix sem QR falso paymentStatus=aguardando_pagamento pixPayload="" pixQrImage=""
 PASS A acompanhamento exige código sem=400 errado=404 certo=200
 PASS A PUBLIC_TEST bloqueia definir senha sem SETUP_TOKEN semToken=403 tokenErrado=403 code=setup_token_required
@@ -63,7 +63,14 @@ PASS A importação cria categorias/produtos/adicionais com isolamento status=20
 PASS A importação rejeita preço inválido sem criar nada parcialmente negativo=400 quebrado=400
 PASS A parser estrutura categorias/produtos/preços/adicionais cats=LANCHES,BEBIDAS smash=2490 adicionais=[{"name":"Ovo frito","priceCents":300,"maxQty":3,"needsConfirm":false},{"name":"Bacon crocante","priceCents":500,"maxQty":1,"needsConfirm":false}]
 PASS A parser marca item sem preço como confirmar xSalada={"name":"X-Salada","priceCents":null,"description":"","addons":[],"needsConfirm":true,"confirm":true} pending=[{"category":"LANCHES","product":"X-Salada"}]
+PASS A tema da dashboard salva por loja, normaliza cor e não vaza p/ o público teste=escuro/#2563eb pizza=claro/#ea580c publico=false
+PASS A tema/cor da dashboard inválidos recusados sem alterar tema=400 cores=400,400,400,400,400 mantido=escuro/#2563eb
+PASS A tema da dashboard também pela rota com id (volta ao padrão atual) status=200 tema=claro/#ea580c
+PASS A importação automática: sem preço fica fora e é reportado (sem inventar) status=201 criados={"categories":1,"products":1,"addons":1} fora=[{"category":"Auto Sem Preco","product":"Com Preço Auto","addon":"Extra Sem Preço","reason":"sem_preco"},{"category":"Auto Sem Preco","product":"Sem Preço Auto","reason":"sem_preco"},{"category":"Só Sem Preço","product":"Nunca Sobe","reason":"sem_preco"}]
+PASS A importar de novo não duplica nem muda preço (deduplicação reportada) criados={"categories":0,"products":0,"addons":0} duplicados=3 reaproveitada=1 smash=1x2490
+PASS A deduplicação é por loja: outra loja importa o mesmo nome sem afetar a primeira pizza=201/1
 PASS A painel menu lateral + personalização/QR/importação/WhatsApp honesto abas=12/12 parser=200
+PASS A painel tema da dashboard + importação automática c/ progresso + chat do financeiro embaixo cssEscuro=true chatDepoisDasInfos=true
 PASS A cliente aplica tema/layout/logo e aviso de fechado, sem referências internas app.js do cliente com tema/layout/logo/fechado; index limpo
 PASS C health 
 PASS C config gateway ativo pede CPF {"asaasConfigured":true,"asaasSandbox":true,"pixRequiresCpf":true}
@@ -88,5 +95,5 @@ PASS B cardapio.* só cliente (sem portal) home=200 /painel=404 /admin=404 /port
 PASS B admin.* só super-admin + noindex admin=200 painel/admin=404
 PASS B painel.* só dono + noindex home=200 robots=noindex, nofollow
 PASS B api.* só API status=200
-Resultado: 85 passaram, 0 falharam.
+Resultado: 92 passaram, 0 falharam.
 ```

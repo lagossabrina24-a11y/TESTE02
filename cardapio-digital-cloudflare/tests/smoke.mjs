@@ -601,6 +601,38 @@ try {
   r = await req('GET', `/api/owner/${testeId}/store/settings`, { cookie: pizzaCookie });
   check('settings de outra loja são isoladas', r.status === 403);
 
+  /* tema da dashboard: escuro/claro + cor de destaque, por loja */
+  r = await req('PUT', '/api/owner/store/settings', {
+    cookie: ownerCookie, body: { dashboardTheme: 'claro', dashboardAccent: '#2563EB' },
+  });
+  const dashSaved = r.status === 200 && r.data.settings.dashboardTheme === 'claro'
+    && r.data.settings.dashboardAccent === '#2563eb';
+  r = await req('GET', '/api/owner/store/settings', { cookie: brasaCookie });
+  const dashIsolated = r.data.settings.dashboardTheme === 'escuro'
+    && r.data.settings.dashboardAccent === '#ff7a1a';
+  r = await req('GET', '/api/stores/teste-01/menu');
+  check('tema da dashboard salva por loja, isolada e fora do payload público',
+    dashSaved && dashIsolated
+    && r.data.store.dashboardTheme === undefined && r.data.store.dashboardAccent === undefined,
+    JSON.stringify(r.data.store));
+  r = await req('PUT', '/api/owner/store/settings', { cookie: ownerCookie, body: { dashboardTheme: 'neon' } });
+  const badDashTheme = r.status;
+  r = await req('PUT', '/api/owner/store/settings', { cookie: ownerCookie, body: { dashboardAccent: 'vermelho' } });
+  const badDashAccent = r.status;
+  r = await req('PUT', '/api/owner/store/settings', { cookie: ownerCookie, body: { dashboardAccent: '#12' } });
+  const badDashAccent2 = r.status;
+  r = await req('GET', '/api/owner/store/settings', { cookie: ownerCookie });
+  check('tema/cor da dashboard inválidos são recusados sem alterar o salvo',
+    badDashTheme === 400 && badDashAccent === 400 && badDashAccent2 === 400
+    && r.data.settings.dashboardTheme === 'claro' && r.data.settings.dashboardAccent === '#2563eb',
+    `tema=${badDashTheme} cor=${badDashAccent}/${badDashAccent2}`);
+  r = await req('PUT', '/api/owner/store/settings', {
+    cookie: ownerCookie, body: { dashboardTheme: 'escuro', dashboardAccent: '#ff7a1a' },
+  });
+  check('tema da dashboard volta ao padrão escuro/laranja',
+    r.status === 200 && r.data.settings.dashboardTheme === 'escuro'
+    && r.data.settings.dashboardAccent === '#ff7a1a');
+
   /* toggle IA do WhatsApp persiste (preferência; API oficial ainda não) */
   r = await req('PUT', '/api/owner/store/settings', { cookie: ownerCookie, body: { whatsappAiEnabled: true } });
   const waAiSaved = r.status === 200 && r.data.settings.whatsappAiEnabled === true;
@@ -674,6 +706,55 @@ try {
   });
   check('importação sem login do dono é recusada', r.status === 401);
 
+  /* importação automática: sem preço fica fora, sem preço inventado */
+  const autoPayload = {
+    categories: [{
+      name: 'Automáticos',
+      products: [
+        { name: 'X-Automático', priceCents: 2190, addons: [
+          { name: 'Queijo extra', priceCents: 400, maxQty: 2 },
+          { name: 'Molho da casa', priceCents: null },
+        ] },
+        { name: 'X-Automático', priceCents: 2190, addons: [] },
+        { name: 'Item Sem Preço', priceCents: null, addons: [] },
+      ],
+    }],
+  };
+  r = await req('POST', '/api/owner/menu/import', { cookie: ownerCookie, body: autoPayload });
+  const autoCounts = r.status === 201 && r.data.created.categories === 1
+    && r.data.created.products === 1 && r.data.created.addons === 1;
+  const autoSkipped = (r.data.skippedNoPrice || []).map((i) => i.name).sort().join(',');
+  const autoDupInPayload = (r.data.skippedDuplicates || []).length === 1;
+  r = await req('GET', '/api/stores/teste-01/menu');
+  const autoProducts = r.data.categories.flatMap((c) => c.products);
+  const autoBurger = autoProducts.find((prod) => prod.name === 'X-Automático');
+  check('importação automática: sem preço fora (listado), duplicado no envio pulado',
+    autoCounts && autoSkipped === 'Item Sem Preço,Molho da casa' && autoDupInPayload
+    && autoProducts.filter((prod) => prod.name === 'X-Automático').length === 1
+    && !autoProducts.some((prod) => prod.name === 'Item Sem Preço')
+    && autoBurger.addons.length === 1 && autoBurger.addons[0].name === 'Queijo extra',
+    `counts=${autoCounts} skipped=${autoSkipped} dup=${autoDupInPayload}`);
+  /* reimportar o mesmo cardápio não duplica: reaproveita e pula */
+  r = await req('POST', '/api/owner/menu/import', { cookie: ownerCookie, body: autoPayload });
+  const reimportCounts = r.status === 201 && r.data.created.categories === 0
+    && r.data.created.products === 0 && r.data.created.addons === 0
+    && r.data.reusedCategories === 1 && (r.data.skippedDuplicates || []).length === 2;
+  r = await req('GET', '/api/stores/teste-01/menu');
+  check('reimportar não duplica categoria nem produto (avisa os pulados)',
+    reimportCounts
+    && r.data.categories.filter((c) => c.name === 'Automáticos').length === 1
+    && r.data.categories.flatMap((c) => c.products).filter((prod) => prod.name === 'X-Automático').length === 1,
+    JSON.stringify(r.data.categories.map((c) => c.name)));
+  /* tudo sem preço: nada sobe, resumo lista o que ficou fora */
+  r = await req('POST', '/api/owner/menu/import', {
+    cookie: ownerCookie,
+    body: { categories: [{ name: 'Só Sem Preço', products: [{ name: 'Mistério', priceCents: null }] }] },
+  });
+  check('importação só com item sem preço não cria nada e lista o item',
+    r.status === 201 && r.data.created.products === 0 && r.data.created.categories === 0
+    && (r.data.skippedNoPrice || []).some((i) => i.name === 'Mistério'),
+    JSON.stringify(r.data));
+
   /* super-admin */
   r = await req('GET', '/api/admin/stores');
   check('admin sem token é recusado', r.status === 401);
@@ -713,6 +794,13 @@ try {
     r.text.includes('sidebar') && r.text.includes('Personalização') && r.text.includes('Importar Cardápio')
     && r.text.includes('Loja aberta') && r.text.includes('não conectado — depende da API oficial do WhatsApp Business'));
   r = await req('GET', '/painel/menu-parser.js');
+  r = await req('GET', '/painel/app.js');
+  check('painel com tema da dashboard, importação automática e chat do financeiro delimitado',
+    r.text.includes('Tema da dashboard') && r.text.includes('Tema do cardápio')
+    && r.text.includes('Cardápio digital pronto') && r.text.includes('Não subiu por falta de preço')
+    && r.text.includes('Tempo estimado') && r.text.includes('Revisar antes de subir')
+    && r.text.includes('fin-chat-card')
+    && r.text.indexOf('Mais vendidos no mês') < r.text.indexOf('Pergunte ao financeiro'));
   check('parser do cardápio servido no painel', r.status === 200 && r.text.includes('parseMenuText'));
   r = await req('GET', '/cliente/app.js');
   check('cliente aplica tema/layout/logo e aviso de fechado do payload público',
@@ -753,6 +841,10 @@ try {
   const bootCookie = cookieOf(r, 'session');
   const bootTesteId = r.data.store?.id;
   check('bootstrap: login de demonstração teste.01/teste00', r.status === 200 && !!bootCookie, JSON.stringify(r.data));
+  r = await req('GET', '/api/owner/store/settings', { cookie: bootCookie });
+  check('bootstrap: tema da dashboard padrão escuro/laranja sem migration',
+    r.status === 200 && r.data.settings.dashboardTheme === 'escuro'
+    && r.data.settings.dashboardAccent === '#ff7a1a', JSON.stringify(r.data.settings));
   r = await req('GET', `/api/owner/${bootTesteId}/finance`, { cookie: bootCookie });
   check('bootstrap: financeiro [demo] presente sem migration',
     r.data.summary.expensesCents === 680000 && r.data.previous.expensesCents === 635000

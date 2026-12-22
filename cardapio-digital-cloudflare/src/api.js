@@ -46,6 +46,16 @@ const RESERVED_SLUGS = new Set(['admin', 'painel', 'api', 'loja', 'login', 'www'
 /* Personalização por loja (contrato idêntico nas versões Node e Cloudflare). */
 const STORE_THEMES = ['atual', 'padrao-azul', 'acai-roxo', 'hamburguer-laranja', 'hotdog-vermelho'];
 const PRODUCT_LAYOUTS = ['lista', 'grade'];
+/* Tema da própria dashboard (só painel do dono; nunca vai no payload
+   público do cliente). Padrão = visual atual: escuro + laranja. */
+const DASHBOARD_THEMES = ['escuro', 'claro'];
+const DASHBOARD_ACCENT_DEFAULT = '#ff7a1a';
+function normalizeDashboardAccent(value) {
+  const m = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(String(value || '').trim());
+  if (!m) return null;
+  const hex = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1];
+  return `#${hex.toLowerCase()}`;
+}
 
 /* Fotos do dono: D1 gratuito aceita linha/BLOB de até 2 MB; limitamos a
    1,5 MB para caber com folga (o painel reduz para no máximo 1200 px). */
@@ -135,6 +145,8 @@ function settingsOf(row) {
     logoUrl: row.logo_upload_id ? `/api/uploads/${row.logo_upload_id}` : null,
     isOpen: !!row.is_open,
     whatsappAiEnabled: !!row.whatsapp_ai_enabled,
+    dashboardTheme: DASHBOARD_THEMES.includes(row.dashboard_theme) ? row.dashboard_theme : 'escuro',
+    dashboardAccent: normalizeDashboardAccent(row.dashboard_accent) || DASHBOARD_ACCENT_DEFAULT,
   };
 }
 function ownerStore(row) {
@@ -490,7 +502,8 @@ async function requireOwner(env, db, request, storeId) {
 /* --- personalização / configurações do dono ---
    PUT /api/owner/store/settings (e /api/owner/:id/store/settings):
    aceita qualquer subconjunto de {theme, productLayout, logoUploadId,
-   isOpen, whatsappAiEnabled}. A logo precisa ser um upload da própria
+   isOpen, whatsappAiEnabled, dashboardTheme, dashboardAccent}. A logo
+   precisa ser um upload da própria
    loja. whatsappAiEnabled é só a preferência do dono: a IA do WhatsApp
    ainda NÃO responde — depende da API oficial do WhatsApp Business
    (ver src/whatsapp.js); o toggle passa a valer quando conectar. */
@@ -524,24 +537,50 @@ async function updateStoreSettings(db, store, body) {
     if (typeof body.whatsappAiEnabled !== 'boolean') return { error: fail(400, 'Informe true ou false para a IA do WhatsApp.', 'whatsapp_ai_invalid') };
     sets.push('whatsapp_ai_enabled = ?'); params.push(body.whatsappAiEnabled ? 1 : 0);
   }
+  if (body.dashboardTheme !== undefined) {
+    if (!DASHBOARD_THEMES.includes(body.dashboardTheme)) return { error: fail(400, 'Tema da dashboard inválido. Escolha escuro ou claro.', 'dashboard_theme_invalid') };
+    sets.push('dashboard_theme = ?'); params.push(body.dashboardTheme);
+  }
+  if (body.dashboardAccent !== undefined) {
+    const accent = normalizeDashboardAccent(body.dashboardAccent);
+    if (!accent) return { error: fail(400, 'Cor de destaque inválida. Use uma cor no formato #rrggbb.', 'dashboard_accent_invalid') };
+    sets.push('dashboard_accent = ?'); params.push(accent);
+  }
   if (!sets.length) return { error: fail(400, 'Nenhuma configuração enviada.', 'settings_empty') };
   await run(db, `UPDATE establishments SET ${sets.join(', ')} WHERE id = ?`, ...params, store.id);
   await auth.audit(db, store.id, 'store_settings_updated', sets.map((s) => s.split(' ')[0]).join(','));
   return { store: await getStoreById(db, store.id) };
 }
 
-/* --- importação de cardápio (foto OCR / texto colado, conferido pelo dono) ---
+/* --- importação de cardápio (foto OCR / texto colado, automática) ---
    POST /api/owner/menu/import (e /api/owner/:id/menu/import).
-   Valida TUDO antes de gravar: payload inválido não cria nada. As
-   gravações vão em batches D1 (categorias, produtos, adicionais). */
+   O painel sobe sozinho o que foi lido, sem conferência obrigatória:
+   - item (produto ou adicional) SEM preço legível (priceCents null ou
+     ausente) NÃO sobe com preço inventado: fica fora e volta listado em
+     skippedNoPrice para o dono completar depois (aba Produtos ou nova
+     importação). Preço presente mas inválido (negativo, quebrado) recusa
+     a importação inteira sem criar nada, como antes.
+   - reimportar NÃO duplica silenciosamente: categoria já existente (mesmo
+     nome, ignorando maiúsculas/acentos) é reaproveitada e produto com o
+     mesmo nome na mesma categoria (já no banco ou repetido no próprio
+     envio) é pulado e listado em skippedDuplicates. Para atualizar preço
+     de item existente, o dono edita na aba Produtos.
+   As gravações vão em batches D1 (categorias, produtos, adicionais). */
+function importNameKey(name) {
+  return String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/\s+/g, ' ').trim();
+}
 function validateMenuImport(body) {
   const bad = (msg) => ({ error: fail(400, msg, 'menu_import_invalid') });
   const categoriesIn = body ? body.categories : null;
   if (!Array.isArray(categoriesIn) || !categoriesIn.length) return bad('Envie pelo menos uma categoria para importar.');
   if (categoriesIn.length > 50) return bad('Importação grande demais: no máximo 50 categorias por vez.');
   const priceOk = (v) => Number.isInteger(v) && v >= 0 && v <= 10000000;
+  const priceMissing = (v) => v === null || v === undefined;
   let totalProducts = 0;
+  let seenProducts = 0;
   const categories = [];
+  const skippedNoPrice = [];
   for (const catIn of categoriesIn) {
     const catName = str(catIn && catIn.name, 60);
     if (!catName) return bad('Toda categoria precisa de nome.');
@@ -552,42 +591,92 @@ function validateMenuImport(body) {
     for (const prodIn of productsIn) {
       const name = str(prodIn && prodIn.name, 80);
       if (!name) return bad(`Produto sem nome na categoria "${catName}". Confira antes de publicar.`);
+      seenProducts++;
+      if (priceMissing(prodIn.priceCents)) {
+        skippedNoPrice.push({ category: catName, name, kind: 'produto' });
+        continue;
+      }
       if (!priceOk(prodIn.priceCents)) return bad(`Preço inválido para "${name}". Confira o valor antes de publicar.`);
       const addonsIn = prodIn.addons === undefined ? [] : prodIn.addons;
       if (!Array.isArray(addonsIn) || addonsIn.length > 30) return bad(`Adicionais inválidos em "${name}" (máx. 30).`);
       const addons = [];
+      const seenAddons = new Set();
       for (const addonIn of addonsIn) {
         const addonName = str(addonIn && addonIn.name, 60);
         if (!addonName) return bad(`Adicional sem nome em "${name}".`);
+        if (priceMissing(addonIn.priceCents)) {
+          skippedNoPrice.push({ category: catName, name: addonName, kind: 'adicional', product: name });
+          continue;
+        }
         if (!priceOk(addonIn.priceCents)) return bad(`Preço inválido do adicional "${addonName}" em "${name}".`);
         const maxQty = addonIn.maxQty === undefined ? 1 : addonIn.maxQty;
         if (!Number.isInteger(maxQty) || maxQty < 1 || maxQty > 20) return bad(`Quantidade máxima inválida do adicional "${addonName}".`);
+        const addonKey = importNameKey(addonName);
+        if (seenAddons.has(addonKey)) continue;
+        seenAddons.add(addonKey);
         addons.push({ name: addonName, priceCents: addonIn.priceCents, maxQty });
       }
       products.push({ name, priceCents: prodIn.priceCents, description: str(prodIn.description, 300), addons });
       totalProducts++;
     }
-    categories.push({ name: catName, products });
+    if (products.length) categories.push({ name: catName, products });
   }
   if (totalProducts > 500) return bad('Importação grande demais: no máximo 500 produtos por vez.');
-  if (!totalProducts) return bad('Nenhum produto para importar. Confira o cardápio lido antes de publicar.');
-  return { categories };
+  if (!seenProducts) return bad('Nenhum produto para importar. Confira o cardápio lido antes de publicar.');
+  return { categories, skippedNoPrice };
 }
 
-async function importMenu(db, store, categories) {
-  const existing = await one(db, 'SELECT COUNT(*) AS n FROM categories WHERE establishment_id = ?', store.id);
-  const baseSort = existing ? existing.n : 0;
-  const catResults = await batch(db, categories.map((cat, i) => [
+async function importMenu(db, store, categories, skippedNoPrice = []) {
+  /* Estado atual da loja para deduplicar: categoria pelo nome normalizado
+     e produtos já existentes dentro de cada categoria. */
+  const existingRows = await all(db, `
+    SELECT c.id AS cid, c.name AS cname, p.name AS pname
+    FROM categories c LEFT JOIN products p ON p.category_id = c.id
+    WHERE c.establishment_id = ?`, store.id);
+  const byCategory = new Map();
+  for (const row of existingRows) {
+    const key = importNameKey(row.cname);
+    if (!byCategory.has(key)) byCategory.set(key, { id: row.cid, productKeys: new Set() });
+    if (row.pname) byCategory.get(key).productKeys.add(importNameKey(row.pname));
+  }
+  const baseSort = byCategory.size;
+  const skippedDuplicates = [];
+  const newCategories = [];
+  const productRows = [];
+  let reusedCategories = 0;
+  for (const cat of categories) {
+    const catKey = importNameKey(cat.name);
+    let entry = byCategory.get(catKey);
+    if (!entry) {
+      entry = { id: null, productKeys: new Set(), planIndex: newCategories.length };
+      byCategory.set(catKey, entry);
+      newCategories.push(cat);
+    } else if (entry.id !== null && !entry.countedReuse) {
+      entry.countedReuse = true;
+      reusedCategories++;
+    }
+    for (const p of cat.products) {
+      const prodKey = importNameKey(p.name);
+      if (entry.productKeys.has(prodKey)) {
+        skippedDuplicates.push({ category: cat.name, name: p.name, kind: 'produto' });
+        continue;
+      }
+      entry.productKeys.add(prodKey);
+      productRows.push({ categoryEntry: entry, ...p });
+    }
+  }
+  /* Categoria nova que só tinha duplicados não é criada. */
+  const categoriesToCreate = newCategories.filter((cat) => productRows.some(
+    (p) => p.categoryEntry.planIndex === newCategories.indexOf(cat)));
+  const catResults = await batch(db, categoriesToCreate.map((cat, i) => [
     'INSERT INTO categories (establishment_id, name, sort) VALUES (?, ?, ?)', store.id, cat.name, baseSort + i,
   ]));
-  const productRows = [];
-  categories.forEach((cat, i) => {
-    const categoryId = lastId(catResults[i]);
-    for (const p of cat.products) productRows.push({ categoryId, ...p });
+  categoriesToCreate.forEach((cat, i) => {
+    byCategory.get(importNameKey(cat.name)).id = lastId(catResults[i]);
   });
   const prodResults = await batch(db, productRows.map((p) => [
     'INSERT INTO products (establishment_id, category_id, name, description, price_cents, image, model_kind, available) VALUES (?, ?, ?, ?, ?, ?, ?, 1)',
-    store.id, p.categoryId, p.name, p.description, p.priceCents, '', 'plate',
+    store.id, p.categoryEntry.id, p.name, p.description, p.priceCents, '', 'plate',
   ]));
   const addonStmts = [];
   productRows.forEach((p, i) => {
@@ -597,9 +686,12 @@ async function importMenu(db, store, categories) {
     }
   });
   await batch(db, addonStmts);
-  const counts = { categories: categories.length, products: productRows.length, addons: addonStmts.length };
-  await auth.audit(db, store.id, 'menu_imported', `${counts.categories} categorias, ${counts.products} produtos, ${counts.addons} adicionais`);
-  return counts;
+  const counts = { categories: categoriesToCreate.length, products: productRows.length, addons: addonStmts.length };
+  await auth.audit(db, store.id, 'menu_imported',
+    `${counts.categories} categorias, ${counts.products} produtos, ${counts.addons} adicionais`
+    + (skippedNoPrice.length ? `, ${skippedNoPrice.length} sem preço fora` : '')
+    + (skippedDuplicates.length ? `, ${skippedDuplicates.length} duplicados pulados` : ''));
+  return { ...counts, reusedCategories, skippedNoPrice, skippedDuplicates };
 }
 
 /* --- super-admin --- */
@@ -1081,8 +1173,14 @@ export async function handleApi(env, request, url) {
     if (method === 'POST' && rest.length === 2 && rest[0] === 'menu' && rest[1] === 'import') {
       const validated = validateMenuImport(body);
       if (validated.error) return validated.error;
-      const counts = await importMenu(db, store, validated.categories);
-      return json(201, { ok: true, created: counts, ...counts });
+      const result = await importMenu(db, store, validated.categories, validated.skippedNoPrice);
+      const created = { categories: result.categories, products: result.products, addons: result.addons };
+      return json(201, {
+        ok: true, created, ...created,
+        reusedCategories: result.reusedCategories,
+        skippedNoPrice: result.skippedNoPrice,
+        skippedDuplicates: result.skippedDuplicates,
+      });
     }
     if (method === 'GET' && rest.length === 1 && rest[0] === 'reviews') {
       const rows = await all(db, 'SELECT * FROM reviews WHERE establishment_id = ? ORDER BY id DESC LIMIT 50', store.id);

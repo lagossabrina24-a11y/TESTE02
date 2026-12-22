@@ -244,6 +244,11 @@ function migrate(db) {
   if (!estCols2.has('logo_upload_id')) db.exec('ALTER TABLE establishments ADD COLUMN logo_upload_id INTEGER REFERENCES uploads(id) ON DELETE SET NULL');
   if (!estCols2.has('is_open')) db.exec('ALTER TABLE establishments ADD COLUMN is_open INTEGER NOT NULL DEFAULT 1');
   if (!estCols2.has('whatsapp_ai_enabled')) db.exec('ALTER TABLE establishments ADD COLUMN whatsapp_ai_enabled INTEGER NOT NULL DEFAULT 0');
+  // Tema da própria dashboard (22/12/2026): claro/escuro + cor de destaque,
+  // por loja. Padrão = visual atual do painel (claro, laranja #ea580c).
+  // Não vai no payload público: é preferência só do dono.
+  if (!estCols2.has('dashboard_theme')) db.exec("ALTER TABLE establishments ADD COLUMN dashboard_theme TEXT NOT NULL DEFAULT 'claro'");
+  if (!estCols2.has('dashboard_accent')) db.exec("ALTER TABLE establishments ADD COLUMN dashboard_accent TEXT NOT NULL DEFAULT '#ea580c'");
   // Módulo Salão (22/12/2026): mesas e comandas do atendimento presencial.
   // Comanda fechada entra no financeiro; total sempre recalculado no
   // servidor a partir dos itens (snapshot de nome/preço, como nos pedidos).

@@ -33,10 +33,11 @@ abrir o link: a **página inicial** da plataforma tem **Criar conta** e
   Comanda de salão não recebe essa taxa. Pedido lançado manualmente pelo
   dono nasce com a taxa, e ele pode desmarcar (ex.: balcão).
 - **Financeiro completo:** lançamentos de despesas/receitas, resumo por
-  mês, comparativo com o mês anterior ou mês escolhido e o chat
-  **"Pergunte ao financeiro"** — análise automática e determinística dos
-  dados reais da loja (sem custo externo), que responde por exemplo
-  "o que eu gastei a mais neste mês em comparação ao mês passado?".
+  mês, comparativo com o mês anterior ou mês escolhido e, embaixo das
+  informações, o chat **"Pergunte ao financeiro"** num cartão próprio
+  delimitado (histórico + campo dentro da caixa) — análise automática e
+  determinística dos dados reais da loja (sem custo externo), que responde
+  por exemplo "o que eu gastei a mais neste mês em comparação ao mês passado?".
 - **Operação:** quadro de pedidos estilo iFood com tempo de espera e
   lançamento manual (telefone/balcão/WhatsApp); mesas e comandas com
   tempo no local, "sem pedido ainda" e tempo desde o último pedido;
@@ -60,25 +61,44 @@ formulário completo preenchido.
 - **Abrir/fechar loja** no topo do painel, persistido por loja e imposto no
   servidor: loja fechada mostra aviso no cardápio e recusa pedido do cliente
   (HTTP 409); pedido manual do dono continua permitido.
-- **Personalização por loja**: temas `atual`, `padrao-azul`, `acai-roxo`,
-  `hamburguer-laranja`, `hotdog-vermelho` (variáveis CSS no cardápio do
-  cliente), layout de produtos `lista`/`grade`, logo via upload da própria
-  loja e QR Code do cardápio (baixar PNG, compartilhar no WhatsApp, copiar
-  link, logo no centro, cor do tema; biblioteca via CDN sob demanda, com
-  fallback mostrando o link). Botão "Ver cardápio público".
-- **Importar cardápio por foto**: OCR no navegador sob demanda
-  (Tesseract.js via CDN, português, sem chave/custo) ou texto colado, com
-  parser próprio (`public/painel/menu-parser.js`) e tela de conferência
-  editável — item sem preço fica "confirmar" e bloqueia a publicação; nada
-  publica sem o dono confirmar. Foto borrada pode ler errado: confira sempre.
+- **Personalização por loja**: **Tema do cardápio** (`atual`, `padrao-azul`,
+  `acai-roxo`, `hamburguer-laranja`, `hotdog-vermelho`; variáveis CSS no
+  cardápio do cliente), layout de produtos `lista`/`grade`, logo via upload
+  da própria loja e QR Code do cardápio (baixar PNG, compartilhar no
+  WhatsApp, copiar link, logo no centro, cor do tema; biblioteca via CDN
+  sob demanda, com fallback mostrando o link). Botão "Ver cardápio público".
+- **Tema da dashboard** (seção separada na Personalização): claro/escuro +
+  cor de destaque (paleta pronta ou seletor de cor `#rrggbb` validado no
+  servidor), persistido por loja (`dashboard_theme`/`dashboard_accent`,
+  padrão claro + `#ea580c` = visual atual) e aplicado via variáveis CSS ao
+  painel inteiro, com texto legível nos dois temas. Só nas settings do
+  dono — não vai no payload público nem muda o cardápio do cliente.
+- **Importar cardápio por foto — automático com progresso**: anexou a foto,
+  o OCR no navegador (Tesseract.js via CDN, português, sem chave/custo) lê,
+  organiza e **sobe sozinho**, com barra de progresso, etapas (lendo a foto
+  → organizando categorias e preços → subindo para o cardápio → pronto),
+  tempo estimado em segundos com contagem regressiva e tela final
+  "Cardápio digital pronto" (resumo + botão "Ver cardápio"). Texto colado
+  sobe pelo mesmo fluxo; erro de OCR mostra mensagem honesta e oferece o
+  texto colado. A conferência editável virou opção ("revisar antes de
+  subir", desligada por padrão). Segurança: item/adicional **sem preço
+  legível não sobe com preço inventado** — fica fora e aparece no resumo
+  final ("não subiu por falta de preço") para completar em Produtos.
+  **Deduplicação**: categoria com o mesmo nome é reaproveitada e produto com
+  o mesmo nome na mesma categoria (sem acento/caixa) não entra de novo nem
+  atualiza o preço do existente — volta em `duplicates` no resumo; importar
+  a mesma foto duas vezes não duplica (preço se muda em Produtos).
 - **IA do WhatsApp**: toggle por loja que guarda a preferência. Honestidade:
   **não conectado — depende da API oficial do WhatsApp Business**; enquanto
   não conectar, nada responde automaticamente pelo número da loja.
 - API: `GET/PUT /api/owner/store/settings` e `POST /api/owner/menu/import`
   (sessão do dono define a loja; aliases com id da loja também funcionam).
   Payload público do cardápio inclui `theme`, `productLayout`, `logoUrl` e
-  `isOpen` (na loja e no topo). Migração compatível adiciona `theme`,
-  `product_layout`, `logo_upload_id`, `is_open`, `whatsapp_ai_enabled`.
+  `isOpen` (na loja e no topo); `dashboardTheme`/`dashboardAccent` ficam só
+  nas settings do dono. A importação responde `created` + `skipped`
+  (sem preço, fora) + `duplicates` (já existia) + `categoriesReused`.
+  Migração compatível adiciona `theme`, `product_layout`, `logo_upload_id`,
+  `is_open`, `whatsapp_ai_enabled`, `dashboard_theme`, `dashboard_accent`.
 
 ## Arquitetura — dois modos, mesmo código
 
