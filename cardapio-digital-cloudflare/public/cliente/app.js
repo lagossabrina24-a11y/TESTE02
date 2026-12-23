@@ -344,7 +344,7 @@ function updateCartBar() {
    modelo do segmento (a foto própria aparece como fallback se o
    3D não carregar). As texturas vivem em visual-<segmento>.js
    (texto, data URI) e só carregam ao abrir o produto. */
-const VISUAL_VERSION = '20261223e';
+const VISUAL_VERSION = '20261223f';
 function segmentoDoProduto(product, categoryName) {
   const loja = state.store || {};
   const prod = plainText(product && product.name);

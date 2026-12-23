@@ -8,7 +8,7 @@
    movem, e os ingredientes adicionados CAEM de cima e pousam
    empilhando no modelo; remover faz subir e sair. */
 (function () {
-  const THREE_URL = '/cliente/three.module.min.js?v=20261223e';
+  const THREE_URL = '/cliente/three.module.min.js?v=20261223f';
   let threePromise = null;
   function loadThree() {
     if (!threePromise) threePromise = import(THREE_URL);

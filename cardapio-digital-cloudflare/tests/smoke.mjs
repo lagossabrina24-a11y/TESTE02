@@ -1263,7 +1263,7 @@ try {
     && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2);
   check('modelo 3D: dica e aria convidam a girar o produto; versão atualizada',
     r.text.includes('Arraste para girar o produto') && r.text.includes('arraste para girar o produto')
-    && r.text.includes("VISUAL_VERSION = '20261223e'"));
+    && r.text.includes("VISUAL_VERSION = '20261223f'"));
   r = await req('GET', '/cliente/modelo3d.js');
   check('modelo 3D: three.js preguiçoso, modelos por segmento com textura das fotos',
     r.status === 200 && r.text.includes("import(THREE_URL)")
@@ -1291,13 +1291,19 @@ try {
   r = await req('GET', '/cliente/three.module.min.js');
   check('three.js servido como arquivo de texto para carga preguiçosa',
     r.status === 200 && r.text.length > 200000);
+  /* Regressão 23/12: o three.module importa ./three.core.min.js; sem
+     esse arquivo o import() falha no celular e o 3D nunca carrega. */
+  const core = await req('GET', '/cliente/three.core.min.js');
+  check('three.core.min.js servido (import do three.module resolve)',
+    core.status === 200 && core.text.length > 200000
+    && r.text.includes('three.core.min.js'));
   r = await req('GET', '/cliente/style.css');
   check('modelo 3D: fundo neutro cinza claro e canvas do visualizador',
     r.text.includes('.visual-realista') && r.text.includes('#e7e7ea')
     && r.text.includes('.vr-canvas') && !r.text.includes('.vr-base-alt'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versão nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261223e') && r.text.includes('/cliente/style.css?v=20261223e'));
+    && r.text.includes('/cliente/app.js?v=20261223f') && r.text.includes('/cliente/style.css?v=20261223f'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 

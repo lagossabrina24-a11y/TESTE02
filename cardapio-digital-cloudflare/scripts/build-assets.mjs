@@ -57,10 +57,15 @@ if (!count) {
 }
 console.log(`${count} fotos extraídas (${totalBytes} bytes) de ${sourcePath}`);
 
-const threeSrc = path.join(root, 'node_modules', 'three', 'build', 'three.module.min.js');
-if (existsSync(threeSrc)) {
-  await copyFile(threeSrc, path.join(root, 'public', 'cliente', 'three.module.min.js'));
-  console.log('three.module.min.js copiado para public/cliente/');
+/* O three.module.min.js importa ./three.core.min.js (build dividido
+   das versões novas): os DOIS arquivos precisam ir para public/cliente/,
+   senão o import() no navegador falha e o 3D nunca carrega. */
+const threeFiles = ['three.module.min.js', 'three.core.min.js'];
+if (threeFiles.every((f) => existsSync(path.join(root, 'node_modules', 'three', 'build', f)))) {
+  for (const f of threeFiles) {
+    await copyFile(path.join(root, 'node_modules', 'three', 'build', f), path.join(root, 'public', 'cliente', f));
+    console.log(`${f} copiado para public/cliente/`);
+  }
 } else {
   console.error('three não instalado (npm install); modelo 3D ficaria sem biblioteca.');
   process.exit(1);
