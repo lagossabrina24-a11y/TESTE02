@@ -470,10 +470,15 @@ body {
    fundo sumir e só as folhinhas aparecerem sobre o queijo. */
 /* Coberturas esparsas fotografadas sobre branco: multiply faz o
    fundo/respiro sumir sobre o queijo, sem halo retangular. */
-.cam-camada[data-camada="tomate"], .cam-camada[data-camada="oregano"],
-.cam-camada[data-camada="manjericao"], .cam-camada[data-camada="azeitona"],
-.cam-camada[data-camada="presunto"], .cam-camada[data-camada="pimentao"],
-.cam-camada[data-camada="cogumelo"], .cam-camada[data-camada="carneMoida"],
-.cam-camada[data-camada="calabresa"], .cam-camada[data-camada="cebola"],
+.cam-camada[data-camada="tomate"], .cam-camada[data-camada="carneMoida"],
+.cam-camada[data-camada="calabresa"],
 .cam-camada[data-camada="catupiry"], .cam-camada[data-camada="frango"],
 .cam-camada[data-camada="milho"] { mix-blend-mode: multiply; }
+/* Itens vivos e opacos (cebola, manjericão etc.): sem multiply, que
+   apagava os itens claros; sombra suave integra à cobertura. */
+.cam-camada[data-camada="cebola"], .cam-camada[data-camada="manjericao"],
+.cam-camada[data-camada="oregano"], .cam-camada[data-camada="azeitona"],
+.cam-camada[data-camada="presunto"], .cam-camada[data-camada="pimentao"],
+.cam-camada[data-camada="cogumelo"], .cam-camada[data-camada="alface"] {
+  filter: drop-shadow(0 2px 2px rgba(60, 35, 10, 0.35));
+}

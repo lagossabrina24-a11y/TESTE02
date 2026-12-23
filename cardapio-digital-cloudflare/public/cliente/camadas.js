@@ -2,8 +2,10 @@
 /* Composição fotorrealista em camadas (substitui o modelo 3D
    procedural, rejeitado no aparelho: achatado, bolinhas na borda,
    borrado). Cada ingrediente é uma FOTO com transparência, empilhada
-   com profundidade: arrastar inclina o conjunto suavemente
-   (parallax entre camadas, topo e bordas visíveis), pinça/rolagem
+   com profundidade: arrastar inclina o conjunto suavemente como
+   UM objeto só (camadas praticamente coladas, separação mínima
+   só para dar profundidade — pedido da Sabrina: mexer é o
+   produto em si, ingredientes não se separam), pinça/rolagem
    dá zoom, Centralizar volta. Ingrediente adicionado CAI de cima e
    pousa; excluído sobe e sai. Escala muda com o tamanho escolhido.
    Limite honesto: inclinação suave de foto composta, não giro 360
@@ -158,10 +160,15 @@
       sombra.style.transform = `translate(${panX * 0.6 - inclinacaoY * 1.6}px, ${panY * 0.4}px) scale(${zoom * escala * (1 - Math.abs(inclinacaoX) / 160)})`;
       let alturaBurger = 0;
       const ordenados = [...elementos.values()].sort((a, b) => a.ordem - b.ordem);
-      for (const item of ordenados) {
+      ordenados.forEach((item, indice) => {
         const profundidade = item.ordem;
-        const px = inclinacaoY * profundidade * 0.14;
-        const py = -inclinacaoX * profundidade * 0.1;
+        /* Profundidade normalizada 0..1 entre as camadas presentes:
+           separação máxima de ~1,5px na inclinação total, para o
+           produto se mexer como um objeto só, sem ingrediente
+           descolar dos outros. */
+        const fracao = ordenados.length > 1 ? indice / (ordenados.length - 1) : 0;
+        const px = (inclinacaoY / 12) * fracao * 1.5;
+        const py = -(inclinacaoX / 11) * fracao * 1.2;
         let y = item.pose.y;
         if (item.pose.burger) {
           const esp = ESPESSURA_BURGER[item.chave] || 0.04;
@@ -181,7 +188,7 @@
         item.el.style.setProperty('--cam-px', `${px}px`);
         item.el.style.setProperty('--cam-py', `${py}px`);
         item.el.style.setProperty('--cam-giro', `${giro}deg`);
-      }
+      });
     }
 
     function sincronizar(animarNovas) {
@@ -226,7 +233,7 @@
       aplicarTransformacoes();
     }
 
-    /* gestos: arrastar inclina (parallax), pinça/rolagem zoom,
+    /* gestos: arrastar inclina o conjunto, pinça/rolagem zoom,
        dois dedos movem, botões e Centralizar */
     const ponteiros = new Map();
     let ultimoX = 0; let ultimoY = 0; let pincaInicial = 0; let zoomInicial = 1;
@@ -251,8 +258,8 @@
         if (pincaInicial > 0) zoom = Math.max(0.7, Math.min(2.4, zoomInicial * d / pincaInicial));
       } else {
         const dx = e.clientX - ultimoX; const dy = e.clientY - ultimoY;
-        inclinacaoY = Math.max(-16, Math.min(16, inclinacaoY + dx * 0.09));
-        inclinacaoX = Math.max(-12, Math.min(14, inclinacaoX - dy * 0.07));
+        inclinacaoY = Math.max(-12, Math.min(12, inclinacaoY + dx * 0.09));
+        inclinacaoX = Math.max(-9, Math.min(11, inclinacaoX - dy * 0.07));
       }
       ultimoX = e.clientX; ultimoY = e.clientY;
       aplicarTransformacoes();
