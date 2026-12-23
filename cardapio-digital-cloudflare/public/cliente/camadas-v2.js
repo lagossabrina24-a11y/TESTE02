@@ -54,9 +54,9 @@
     queijo: 2, carne: 2,
     frango: 3, calabresa: 4, presunto: 4, bacon: 4, ovo: 4,
     tomate: 5, alface: 5, alfaceTomate: 5, salada: 5,
-    milho: 6, cebola: 7, catupiry: 8, borda: 8,
+    milho: 6, cebola: 7, catupiry: 5, borda: 8, pimentao: 6, cogumelo: 6, carneMoida: 4, palmito: 6,
     morango: 3, banana: 4, granola: 5, pacoca: 6, leite: 7, leiteCondensado: 8,
-    chocolate: 9, oregano: 10, manjericao: 10, azeitona: 10, fritas: 6, farofa: 6,
+    chocolate: 9, oregano: 10, manjericao: 9, azeitona: 6, fritas: 6, farofa: 6,
     paoTopo: 99,
   };
 
@@ -80,7 +80,7 @@
       + 'cursor:grab;user-select:none;-webkit-user-select:none;'
       + 'background:radial-gradient(circle at 50% 38%,#f4f4f6 0%,#e7e7ea 58%,#dcdce0 100%);'
       + 'border:1px solid rgba(0,0,0,0.08)';
-    palco.style.cssText += ';position:absolute;inset:0;touch-action:none;z-index:2;perspective:700px';
+    palco.style.cssText += ';position:absolute;inset:0;touch-action:none;z-index:2;perspective:900px';
     palco.innerHTML = '<div class="cam-sombra"></div><div class="cam-pilha"></div><div class="cam-brilho"></div>';
     container.querySelectorAll('.vr-controles button').forEach((b) => {
       b.style.cssText += ';background:rgba(255,255,255,0.9);color:#33302c;'
@@ -121,7 +121,7 @@
     let inclinacaoX = 0; let inclinacaoY = 0; let zoom = 1; let panX = 0; let panY = 0;
     /* fisica do gesto: inclinacao ampla (topo/bordas/lados bem
        visiveis), velocidade para inercia e mola de retorno */
-    const MAX_Y = 30; const MAX_X_CIMA = -22; const MAX_X_BAIXO = 26;
+    const MAX_Y = 14; const MAX_X_CIMA = -10; const MAX_X_BAIXO = 12; /* discreto: produto e o centro, nao o truque de inclinar */
     let velX = 0; let velY = 0; let alvoZoom = null;
     let arrastando = false; let rafId = 0; let ultimoQuadro = 0;
     function limiteSuave(v, min, max) {
@@ -188,14 +188,20 @@
       /* Pizza: mesmo centro, diâmetros concêntricos — massa maior,
          molho dentro da borda, queijo e cobertura alinhados. */
       if (segmento === 'pizzaria' || segmento === 'generico') {
-        if (item.chave === 'massa') pose.w = 0.78;
-        else if (item.chave === 'molho') pose.w = 0.69;
-        else if (item.chave === 'queijo') pose.w = 0.71;
+        if (item.chave === 'massa') pose.w = 0.82;
+        else if (item.chave === 'molho') pose.w = 0.74;
+        else if (item.chave === 'queijo') pose.w = 0.76;
         else if (item.chave === 'borda') pose.w = 0.8;
-        else if (item.chave === 'tomate') pose.w = 0.62;
+        else if (item.chave === 'oregano') pose.w = 0.46;
+        else if (item.chave === 'manjericao') pose.w = 0.54;
+        else if (item.chave === 'azeitona') pose.w = 0.58;
+        else if (item.chave === 'milho') pose.w = 0.64;
+        else if (item.chave === 'cebola') pose.w = 0.64;
+        else if (item.chave === 'tomate') pose.w = 0.66;
+        else if (item.chave === 'catupiry') pose.w = 0.6;
         else if (['oregano', 'manjericao', 'azeitona', 'presunto',
-          'pimentao', 'cogumelo', 'carneMoida'].includes(item.chave)) pose.w = 0.67;
-        else pose.w = 0.64;
+          'pimentao', 'cogumelo', 'carneMoida', 'palmito', 'presunto', 'frango', 'calabresa', 'bacon', 'ovo'].includes(item.chave)) pose.w = 0.72;
+        else pose.w = 0.7;
         pose.x = 0.5; pose.y = 0.52;
       }
       if (item.chave === 'granola') { pose.w = 0.44; pose.x = 0.58; pose.y = 0.46; }
@@ -221,7 +227,10 @@
           item.el.style.objectFit = 'cover';
         }
         const rep = item.repeticao || 0;
-        item.giro = rep ? (rep % 2 ? 7 : -7) * Math.ceil(rep / 2) : 0;
+        const GIRO = { calabresa: 18, cebola: 47, tomate: 9, catupiry: 63, azeitona: 31,
+          milho: 22, presunto: 54, frango: 12, bacon: 71, ovo: 26, pimentao: 39,
+          cogumelo: 58, manjericao: 15, palmito: 44, carneMoida: 33 };
+        item.giro = (GIRO[item.chave] || 0) + (rep ? (rep % 2 ? 7 : -7) * Math.ceil(rep / 2) : 0);
         const desloc = rep ? rep * 0.008 : 0;
         item.el.style.left = `${(item.pose.x + desloc) * 100}%`;
         item.el.style.top = `${y * 100}%`;

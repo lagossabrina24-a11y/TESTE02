@@ -1270,13 +1270,13 @@ try {
     && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2);
   check('camadas: dica e aria de inclinar; versao atualizada',
     r.text.includes('Arraste para inclinar') && r.text.includes('Produto montado em camadas')
-    && r.text.includes("VISUAL_VERSION = '20261223q'"));
+    && r.text.includes("VISUAL_VERSION = '20261223s'"));
   check('montador: etapas por nicho com adicionais reais mapeados por palavra-chave',
     r.text.includes('ETAPAS_POR_SEGMENTO') && r.text.includes('etapaDoAdicional')
     && r.text.includes("titulo: 'Pão'") && r.text.includes("titulo: 'Carne'")
     && r.text.includes("titulo: 'Queijo'") && r.text.includes("titulo: 'Molho'")
-    && r.text.includes("titulo: 'Tamanho'") && r.text.includes("titulo: 'Cobertura'")
-    && r.text.includes("titulo: 'Borda e adicionais'")
+    && r.text.includes("titulo: 'Tamanho e massa'") && r.text.includes("titulo: 'Molho'")
+    && r.text.includes("titulo: 'Coberturas'") && r.text.includes("titulo: 'Finalizar'")
     && r.text.includes("titulo: 'Coberturas'") && r.text.includes("titulo: 'Caldas'")
     && r.text.includes("titulo: 'Prato'") && r.text.includes("titulo: 'Acompanhamentos'")
     && r.text.includes('etapasDoProduto') && r.text.includes('montarPorEtapas'));
@@ -1300,7 +1300,7 @@ try {
     && r.text.includes("'wheel'") && r.text.includes('data-vr-zoom')
     && r.text.includes('data-vr-reset') && r.text.includes('function centralizar()'));
   check('camadas: gesto fisico 1:1 com inercia e retorno elastico, sem transition travando',
-    r.text.includes('MAX_Y = 30') && r.text.includes('passoFisica')
+    r.text.includes('MAX_Y = 14') && r.text.includes('passoFisica')
     && r.text.includes('requestAnimationFrame(passoFisica)')
     && r.text.includes('limiteSuave') && r.text.includes('velY')
     && r.text.includes('transition:none')
@@ -1324,7 +1324,7 @@ try {
     && !r.text.includes('.vr-base-alt'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versao nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261223q') && r.text.includes('/cliente/style.css?v=20261223q'));
+    && r.text.includes('/cliente/app.js?v=20261223s') && r.text.includes('/cliente/style.css?v=20261223s'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 

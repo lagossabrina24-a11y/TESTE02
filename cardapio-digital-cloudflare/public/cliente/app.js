@@ -55,7 +55,7 @@ function ensurePizzaImages() {
   if (!pizzaImagesPromise) {
     pizzaImagesPromise = new Promise((resolve) => {
       const script = document.createElement('script');
-      script.src = '/cliente/pizza-images.js?v=20261223q';
+      script.src = '/cliente/pizza-images.js?v=20261223s';
       script.onload = () => resolve();
       script.onerror = () => resolve();
       document.head.appendChild(script);
@@ -339,7 +339,7 @@ function updateCartBar() {
    (rejeitado no aparelho). Segmento automático (loja/produto/
    categoria); foto própria do dono é prioridade na lista e
    fallback enquanto as camadas carregam. */
-const VISUAL_VERSION = '20261223q';
+const VISUAL_VERSION = '20261223s';
 function segmentoDoProduto(product, categoryName) {
   const loja = state.store || {};
   const prod = plainText(product && product.name);
@@ -371,7 +371,9 @@ const CAMADAS_POR_SEGMENTO = {
     [/tomate/, 'tomate'], [/manjericao/, 'manjericao'], [/pimentao/, 'pimentao'],
     [/cogumelo|champignon/, 'cogumelo'], [/pimenta/, 'oregano'],
     [/borda/, 'borda'], [/catupiry|requeijao|cream cheese/, 'catupiry'],
-    [/calabresa|pepperoni|bacon|presunto|lombo|salame/, 'calabresa'],
+    [/bacon/, 'bacon'], [/ovo/, 'ovo'], [/palmito/, 'palmito'],
+    [/carne moida|carne/, 'carneMoida'],
+    [/calabresa|pepperoni|lombo|salame/, 'calabresa'],
     [/frango/, 'frango'], [/milho|ervilha/, 'milho'],
     [/queijo|mussarela|parmesao|cheddar|gorgonzola|provolone/, 'queijo'],
     [/oregano/, 'oregano'], [/batata frita|fritas|batata/, 'fritas'],
@@ -420,9 +422,11 @@ const ETAPAS_POR_SEGMENTO = {
     { id: 'molho', titulo: 'Molho', dica: 'Para fechar com chave de ouro' },
   ],
   pizzaria: [
-    { id: 'tamanho', titulo: 'Tamanho', dica: 'Qual o tamanho da fome?' },
-    { id: 'cobertura', titulo: 'Cobertura', dica: 'Os ingredientes caem na pizza' },
-    { id: 'borda', titulo: 'Borda e adicionais', dica: 'Borda recheada e extras' },
+    { id: 'tamanho', titulo: 'Tamanho e massa', dica: 'Qual o tamanho da fome?' },
+    { id: 'molho', titulo: 'Molho', dica: 'Molho generoso sobre a massa' },
+    { id: 'queijo', titulo: 'Queijo', dica: 'Queijo cobrindo a pizza' },
+    { id: 'cobertura', titulo: 'Coberturas', dica: 'Cada toque cobre a pizza inteira' },
+    { id: 'borda', titulo: 'Finalizar', dica: 'Borda recheada e toque final' },
   ],
   acaiteria: [
     { id: 'tamanho', titulo: 'Tamanho', dica: 'Qual o tamanho do copo?' },
@@ -449,6 +453,8 @@ function etapaDoAdicional(segmento, nomeAdicional) {
   if (segmento === 'pizzaria') {
     if (ehAdicionalDeTamanho(nome) || /\d{3,4}\s*ml/.test(nome)) return 'tamanho';
     if (/borda/.test(nome)) return 'borda';
+    if (/molho/.test(nome)) return 'molho';
+    if (/queijo|mussarela|catupiry|requeijao|parmesao|cheddar|gorgonzola|provolone|cream cheese/.test(nome)) return 'queijo';
     return 'cobertura';
   }
   if (segmento === 'acaiteria') {
