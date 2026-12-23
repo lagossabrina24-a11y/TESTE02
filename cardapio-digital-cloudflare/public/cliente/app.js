@@ -55,7 +55,7 @@ function ensurePizzaImages() {
   if (!pizzaImagesPromise) {
     pizzaImagesPromise = new Promise((resolve) => {
       const script = document.createElement('script');
-      script.src = '/cliente/pizza-images.js?v=20261223u';
+      script.src = '/cliente/pizza-images.js?v=20261223w';
       script.onload = () => resolve();
       script.onerror = () => resolve();
       document.head.appendChild(script);
@@ -339,7 +339,7 @@ function updateCartBar() {
    (rejeitado no aparelho). Segmento automático (loja/produto/
    categoria); foto própria do dono é prioridade na lista e
    fallback enquanto as camadas carregam. */
-const VISUAL_VERSION = '20261223u';
+const VISUAL_VERSION = '20261223w';
 function segmentoDoProduto(product, categoryName) {
   const loja = state.store || {};
   const prod = plainText(product && product.name);

@@ -23,7 +23,7 @@
     pizzaria: ['massa', 'molho'],
     hamburgueria: ['paoBaixo'],
     acaiteria: ['acai'],
-    restaurante: [],
+    restaurante: ['prato'],
     generico: ['massa'],
   };
   const TOPO = { hamburgueria: 'paoTopo' };
@@ -42,9 +42,9 @@
     chocolate: { w: 0.56, x: 0.5, y: 0.52 }, queijo: { w: 0.6, x: 0.5, y: 0.52 },
   };
   const ESPESSURA_BURGER = {
-    paoBaixo: 0.06, carne: 0.055, queijo: 0.022, ovo: 0.035, bacon: 0.03,
-    alface: 0.04, alfaceTomate: 0.04, tomate: 0.03, cebola: 0.03,
-    molho: 0.02, catupiry: 0.024, paoTopo: 0.085, fritas: 0.045, oregano: 0.01,
+    paoBaixo: 0.09, carne: 0.085, queijo: 0.045, ovo: 0.055, bacon: 0.05,
+    alface: 0.06, alfaceTomate: 0.06, tomate: 0.04, cebola: 0.04,
+    molho: 0.025, catupiry: 0.04, paoTopo: 0.14, fritas: 0.06, oregano: 0.01,
   };
   /* Ordem canônica da montagem: massa embaixo, cobertura por cima,
      independente da ordem em que o dono listou os ingredientes. */
@@ -54,9 +54,9 @@
     queijo: 2, carne: 2,
     frango: 3, calabresa: 4, presunto: 4, bacon: 4, ovo: 4,
     tomate: 5, alface: 5, alfaceTomate: 5, salada: 5,
-    milho: 6, cebola: 7, catupiry: 5, borda: 8, pimentao: 6, cogumelo: 6, carneMoida: 4, palmito: 6,
+    milho: 6, cebola: 6, catupiry: 5, borda: 8, pimentao: 6, cogumelo: 6, carneMoida: 4, palmito: 6,
     morango: 3, banana: 4, granola: 5, pacoca: 6, leite: 7, leiteCondensado: 8,
-    chocolate: 9, oregano: 10, manjericao: 9, azeitona: 6, fritas: 6, farofa: 6,
+    chocolate: 9, oregano: 10, manjericao: 9, azeitona: 7, fritas: 6, farofa: 6,
     paoTopo: 99,
   };
 
@@ -143,6 +143,9 @@
       }
       chavesBase.forEach(({ nome, chave }, i) => {
         if (removido(nome)) return;
+        /* prato feito: arroz/feijao/carne/salada ja estao na foto do
+           prato base -- camada separada viraria colagem */
+        if (segmento === 'restaurante' && ['arroz', 'feijao', 'carne', 'salada'].includes(chave)) return;
         if ((ESTRUTURA[segmento] || []).includes(chave)) return;
         if (chave && pack.camadas[chave]) lista.push({ id: `base:${nome}`, chave, ordem: 10 + (ORDEM_CAMADA[chave] ?? 5) });
         else if (chave) selos.push(nome);
@@ -176,8 +179,9 @@
 
     function poseDe(item, indice, total) {
       if (segmento === 'hamburgueria') {
-        return { w: 0.76, x: 0.5, y: 0, burger: true, indice };
+        return { w: 0.78, x: 0.5, y: 0, burger: true, indice };
       }
+      if (item.chave === 'prato') return { w: 0.9, x: 0.5, y: 0.52 };
       if (segmento === 'restaurante' && POSE_RESTAURANTE[item.chave]) {
         return { ...POSE_RESTAURANTE[item.chave] };
       }
@@ -188,22 +192,25 @@
       /* Pizza: mesmo centro, diâmetros concêntricos — massa maior,
          molho dentro da borda, queijo e cobertura alinhados. */
       if (segmento === 'pizzaria' || segmento === 'generico') {
-        if (item.chave === 'massa') pose.w = 0.92;
-        else if (item.chave === 'molho') pose.w = 0.86;
-        else if (item.chave === 'queijo') pose.w = 0.88;
+        if (item.chave === 'massa') pose.w = 0.95;
+        else if (item.chave === 'molho') pose.w = 0.8;
+        else if (item.chave === 'queijo') pose.w = 0.79;
         else if (item.chave === 'borda') pose.w = 0.94;
-        else if (item.chave === 'oregano') pose.w = 0.54;
-        else if (item.chave === 'manjericao') pose.w = 0.64;
-        else if (item.chave === 'azeitona') pose.w = 0.68;
-        else if (item.chave === 'milho') pose.w = 0.74;
-        else if (item.chave === 'cebola') pose.w = 0.74;
-        else if (item.chave === 'tomate') pose.w = 0.76;
-        else if (item.chave === 'catupiry') pose.w = 0.7;
-        else if (item.chave === 'bacon') pose.w = 0.84;
-        else if (item.chave === 'ovo') pose.w = 0.66;
+        else if (item.chave === 'oregano') pose.w = 0.78;
+        else if (item.chave === 'manjericao') pose.w = 0.62;
+        else if (item.chave === 'azeitona') pose.w = 0.54;
+        else if (item.chave === 'milho') pose.w = 0.72;
+        else if (item.chave === 'cebola') pose.w = 0.64;
+        /* tomate em fatias de tamanho natural: mussarela visível ao
+           redor (reprovado 23/12: tomate gigante cobrindo tudo) */
+        else if (item.chave === 'tomate') pose.w = 0.6;
+        else if (item.chave === 'catupiry') pose.w = 0.56;
+        else if (item.chave === 'bacon') pose.w = 0.66;
+        else if (item.chave === 'ovo') pose.w = 0.7;
+        else if (['presunto', 'frango'].includes(item.chave)) pose.w = 0.72;
         else if (['oregano', 'manjericao', 'azeitona', 'presunto',
-          'pimentao', 'cogumelo', 'carneMoida', 'palmito', 'presunto', 'frango', 'calabresa', 'bacon', 'ovo'].includes(item.chave)) pose.w = 0.82;
-        else pose.w = 0.8;
+          'pimentao', 'cogumelo', 'carneMoida', 'palmito', 'presunto', 'frango', 'calabresa', 'bacon', 'ovo'].includes(item.chave)) pose.w = 0.78;
+        else pose.w = 0.76;
         pose.x = 0.5; pose.y = 0.52;
       }
       if (item.chave === 'granola') { pose.w = 0.44; pose.x = 0.58; pose.y = 0.46; }
@@ -223,10 +230,10 @@
         let y = item.pose.y;
         if (item.pose.burger) {
           const esp = ESPESSURA_BURGER[item.chave] || 0.04;
-          y = 0.8 - alturaBurger - esp / 2;
+          y = 0.88 - alturaBurger - esp / 2;
           alturaBurger += esp;
-          item.el.style.height = `${esp * 260}%`;
-          item.el.style.objectFit = 'cover';
+          item.el.style.height = 'auto';
+          item.el.style.objectFit = 'contain';
         }
         const rep = item.repeticao || 0;
         const GIRO = { calabresa: 18, cebola: 47, tomate: 9, catupiry: 63, azeitona: 31,
