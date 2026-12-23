@@ -344,7 +344,7 @@ function updateCartBar() {
    modelo do segmento (a foto própria aparece como fallback se o
    3D não carregar). As texturas vivem em visual-<segmento>.js
    (texto, data URI) e só carregam ao abrir o produto. */
-const VISUAL_VERSION = '20261223d';
+const VISUAL_VERSION = '20261223e';
 function segmentoDoProduto(product, categoryName) {
   const loja = state.store || {};
   const prod = plainText(product && product.name);
@@ -443,17 +443,30 @@ function escalaDoModelo(product, chosen) {
   escala *= 1 + Math.min(0.14, adicionais * 0.02);
   return Math.max(0.72, Math.min(1.45, escala));
 }
+function carregarScript(src) {
+  /* Tenta de novo uma vez: falha de rede/deploy não pode deixar o
+     visualizador travado na foto para sempre. */
+  return new Promise((resolve) => {
+    let tentativas = 0;
+    const tentar = () => {
+      tentativas++;
+      const script = document.createElement('script');
+      script.src = src;
+      script.onload = () => resolve(true);
+      script.onerror = () => {
+        if (tentativas < 2) setTimeout(tentar, 1200);
+        else resolve(false);
+      };
+      document.head.appendChild(script);
+    };
+    tentar();
+  });
+}
 const visualPackPromises = {};
 function ensureVisualPack(segmento) {
   if (window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento]) return Promise.resolve();
   if (!visualPackPromises[segmento]) {
-    visualPackPromises[segmento] = new Promise((resolve) => {
-      const script = document.createElement('script');
-      script.src = `/cliente/visual-${segmento}.js?v=${VISUAL_VERSION}`;
-      script.onload = () => resolve();
-      script.onerror = () => resolve();
-      document.head.appendChild(script);
-    });
+    visualPackPromises[segmento] = carregarScript(`/cliente/visual-${segmento}.js?v=${VISUAL_VERSION}`);
   }
   return visualPackPromises[segmento];
 }
@@ -461,13 +474,7 @@ let modelo3dPromise = null;
 function ensureModelo3D() {
   if (window.mountModelo3D) return Promise.resolve();
   if (!modelo3dPromise) {
-    modelo3dPromise = new Promise((resolve) => {
-      const script = document.createElement('script');
-      script.src = `/cliente/modelo3d.js?v=${VISUAL_VERSION}`;
-      script.onload = () => resolve();
-      script.onerror = () => resolve();
-      document.head.appendChild(script);
-    });
+    modelo3dPromise = carregarScript(`/cliente/modelo3d.js?v=${VISUAL_VERSION}`);
   }
   return modelo3dPromise;
 }
@@ -476,7 +483,13 @@ function mountProduto3D(container, product, categoryName, segmento, chosen) {
   let view = null;
   let disposed = false;
   Promise.all([ensureVisualPack(segmento), ensureModelo3D()]).then(() => {
-    if (disposed || !container.isConnected || !window.mountModelo3D) return;
+    if (disposed || !container.isConnected) return;
+    if (!window.mountModelo3D) {
+      container.classList.add('vr-sem3d');
+      const dica = container.querySelector('.vr-dica');
+      if (dica) dica.textContent = 'Modelo 3D não carregou agora — feche e abra o produto de novo.';
+      return;
+    }
     const pack = window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento];
     view = window.mountModelo3D(container, {
       segmento, pack, product, chosen,
@@ -507,6 +520,7 @@ function openProduct(productId) {
     ${mostrarVisual ? `
     <div class="visual-realista" id="visualRealista" data-segmento="${segmento}" role="img" aria-label="Modelo 3D de ${esc(product.name)}: arraste para girar o produto e ver topo, fundo e bordas, pinça para zoom">
       <div class="vr-canvas" aria-hidden="true"></div>
+      <div class="vr-carregando" aria-hidden="true">Carregando modelo 3D…</div>
       <img class="vr-fallback" src="${esc(product.image ? imageUrl(product.image) : productImageUrl(product, categoryName))}" alt="${esc(product.name)}" draggable="false">
       <div class="vr-selos" aria-hidden="true"></div>
       <div class="vr-controles">

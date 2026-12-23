@@ -8,7 +8,7 @@
    movem, e os ingredientes adicionados CAEM de cima e pousam
    empilhando no modelo; remover faz subir e sair. */
 (function () {
-  const THREE_URL = '/cliente/three.module.min.js?v=20261223d';
+  const THREE_URL = '/cliente/three.module.min.js?v=20261223e';
   let threePromise = null;
   function loadThree() {
     if (!threePromise) threePromise = import(THREE_URL);
@@ -24,28 +24,50 @@
     const pending = [];
     const fallbackImg = container.querySelector('.vr-fallback');
 
-    loadThree().then((THREE) => {
-      if (disposed || !container.isConnected) return;
-      api = build(THREE);
-      for (const fn of pending.splice(0)) fn();
-    }).catch(() => {
-      /* Sem WebGL/three: fica a foto do produto (fallback no DOM). */
-      container.classList.add('vr-sem3d');
-    });
+    /* Se o three demorar ou falhar (rede/deploy), nunca fica "travado"
+       na foto grande: mostra o estado e tenta de novo uma vez. */
+    let tentativas = 0;
+    function tentarCarregar() {
+      tentativas++;
+      const timeout = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('timeout')), 15000));
+      Promise.race([loadThree(), timeout]).then((THREE) => {
+        if (disposed || !container.isConnected) return;
+        try {
+          api = build(THREE);
+        } catch (err) {
+          container.classList.add('vr-sem3d');
+          return;
+        }
+        for (const fn of pending.splice(0)) fn();
+      }).catch(() => {
+        if (disposed || !container.isConnected) return;
+        if (tentativas < 2) { threePromise = null; setTimeout(tentarCarregar, 1200); return; }
+        /* Sem WebGL/three: fica a foto do produto (fallback no DOM). */
+        container.classList.add('vr-sem3d');
+        const dica = container.querySelector('.vr-dica');
+        if (dica) dica.textContent = 'Modelo 3D não carregou agora — feche e abra o produto de novo.';
+      });
+    }
+    tentarCarregar();
 
     function build(THREE) {
       const wrap = container.querySelector('.vr-canvas');
       const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       wrap.appendChild(renderer.domElement);
 
       const scene = new THREE.Scene();
+      /* Câmera afastada: produto INTEIRO flutuando no fundo neutro,
+         com margem em todos os segmentos (pizza Ø4,32 a 10,6 de
+         distância com fov 38 ocupa ~57% da altura visível). */
+      const DISTANCIA_CAMERA = 10.6;
       const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
-      camera.position.set(0, 2.6, 8.4);
-      camera.lookAt(0, 0.4, 0);
+      camera.position.set(0, 3.0, DISTANCIA_CAMERA);
+      camera.lookAt(0, 0.2, 0);
 
       scene.add(new THREE.HemisphereLight(0xffffff, 0xcfc8bd, 1.15));
       const sol = new THREE.DirectionalLight(0xfff2e0, 2.4);
@@ -144,16 +166,30 @@
           const g = new THREE.Group();
           const massa = mat(0xe8bd7d, { roughness: 0.9 });
           const fundo = mat(0xc98f4e, { roughness: 0.95 });
-          const topoTex = baseTex;
           const disco = new THREE.Mesh(cil(2.05, 2.05, 0.16, 64),
-            [massa, matTex(topoTex, 0xf2c14e, { roughness: 0.45 }), fundo]);
+            [massa, massa, fundo]);
           disco.castShadow = true; disco.receiveShadow = true;
           g.add(disco);
+          /* Topo circular: a foto entra recortada no círculo do disco
+             (repeat/offset cortam os cantos escuros da foto quadrada),
+             nunca vazando como quadrado; a borda em toro emoldura. */
+          let topoTex = baseTex;
+          if (baseTex) {
+            topoTex = baseTex.clone();
+            topoTex.repeat.set(0.92, 0.92);
+            topoTex.offset.set(0.04, 0.04);
+            topoTex.needsUpdate = true;
+          }
+          const topo = mesh(new THREE.CircleGeometry(1.94, 64),
+            matTex(topoTex, 0xf2c14e, { roughness: 0.45 }), 0, 0.085, 0);
+          topo.rotation.x = -Math.PI / 2;
+          g.add(topo);
           const borda = mesh(new THREE.TorusGeometry(1.92, 0.24, 20, 72), massa, 0, 0.1, 0);
           borda.rotation.x = Math.PI / 2;
           g.add(borda);
-          const queijo = mesh(cil(1.86, 1.86, 0.05, 64),
-            matTex(camadaTex('queijo'), 0xf6c453, { roughness: 0.32, transparent: true, opacity: 0.55 }), 0, 0.11, 0);
+          const queijo = mesh(new THREE.CircleGeometry(1.8, 64),
+            matTex(camadaTex('queijo'), 0xf6c453, { roughness: 0.32, transparent: true, opacity: 0.35 }), 0, 0.1, 0);
+          queijo.rotation.x = -Math.PI / 2;
           g.add(queijo);
           return { grupo: g, topoY: 0.22 };
         },
@@ -368,8 +404,8 @@
         produto.position.set(panX, panY, 0);
         const escala = escalaDoModelo(product, chosen);
         produto.scale.setScalar(escala);
-        camera.position.z = 8.4 / zoom;
-        camera.lookAt(0, 0.35, 0);
+        camera.position.set(0, 3.0 / zoom, DISTANCIA_CAMERA / zoom);
+        camera.lookAt(0, 0.2, 0);
       }
       function centralizar() {
         rotX = 0.32; rotY = -0.5; panX = 0; panY = 0; zoom = 1; velX = 0; velY = 0;
@@ -378,8 +414,9 @@
 
       container.addEventListener('pointerdown', (e) => {
         if (e.target.closest('button')) return;
+        e.preventDefault();
         ponteiros.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        container.setPointerCapture(e.pointerId);
+        try { container.setPointerCapture(e.pointerId); } catch { /* ponteiro já solto */ }
         container.classList.add('vr-mexeu');
         velX = 0; velY = 0;
         if (ponteiros.size === 2) {
@@ -390,6 +427,7 @@
       container.addEventListener('pointermove', (e) => {
         const anterior = ponteiros.get(e.pointerId);
         if (!anterior) return;
+        e.preventDefault();
         const dx = e.clientX - anterior.x;
         const dy = e.clientY - anterior.y;
         ponteiros.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -482,7 +520,6 @@
       redimensionar();
       const ro = window.ResizeObserver ? new ResizeObserver(redimensionar) : null;
       if (ro) ro.observe(wrap);
-      if (fallbackImg) fallbackImg.remove();
 
       let raf = 0;
       let anterior = performance.now();
@@ -520,6 +557,10 @@
           }
         }
         renderer.render(scene, camera);
+        if (!container.classList.contains('vr-pronto')) {
+          container.classList.add('vr-pronto');
+          if (fallbackImg) fallbackImg.remove();
+        }
       }
       raf = requestAnimationFrame(loop);
       aplicar();

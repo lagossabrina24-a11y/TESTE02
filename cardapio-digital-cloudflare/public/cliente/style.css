@@ -143,15 +143,27 @@ body {
   user-select: none; -webkit-user-select: none;
 }
 .visual-realista:active { cursor: grabbing; }
-.vr-canvas { position: absolute; inset: 0; }
-.vr-canvas canvas { display: block; width: 100%; height: 100%; }
+.vr-canvas { position: absolute; inset: 0; touch-action: none; }
+.vr-canvas canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+/* Enquanto o 3D carrega: foto pequena e redonda flutuando no fundo
+   neutro com margem — nunca o quadrado inteiro cortado. */
 .vr-fallback {
-  position: absolute; left: 50%; top: 46%; width: min(300px, 82%);
+  position: absolute; left: 50%; top: 44%; width: min(230px, 62%);
   aspect-ratio: 1; object-fit: cover; translate: -50% -50%;
-  border-radius: 20px; pointer-events: none;
-  -webkit-mask-image: radial-gradient(ellipse 72% 68% at 50% 46%, #000 62%, transparent 98%);
-  mask-image: radial-gradient(ellipse 72% 68% at 50% 46%, #000 62%, transparent 98%);
+  border-radius: 50%; pointer-events: none;
+  box-shadow: 0 24px 34px rgba(30, 25, 20, 0.28);
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 78%, transparent 99%);
+  mask-image: radial-gradient(circle at 50% 50%, #000 78%, transparent 99%);
 }
+.vr-carregando {
+  position: absolute; left: 50%; bottom: 52px; translate: -50% 0;
+  background: rgba(255, 255, 255, 0.88); color: #33302c;
+  border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 999px;
+  padding: 4px 12px; font-size: 12px; font-weight: 600;
+  pointer-events: none; transition: opacity 0.3s;
+}
+.visual-realista.vr-pronto .vr-carregando,
+.visual-realista.vr-sem3d .vr-carregando { opacity: 0; }
 .vr-selos {
   position: absolute; left: 10px; bottom: 44px; display: flex;
   flex-direction: column; align-items: flex-start; gap: 5px;
