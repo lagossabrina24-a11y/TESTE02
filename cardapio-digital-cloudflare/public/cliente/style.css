@@ -131,105 +131,26 @@ body {
 .sheet h2 { margin: 4px 40px 6px 0; font-size: 22px; }
 .sheet .desc { color: var(--ink-dim); margin: 0 0 12px; line-height: 1.45; }
 .product-photo { width: 100%; height: 220px; object-fit: cover; border-radius: 16px; margin-bottom: 12px; }
-/* Visual realista do produto: fundo NEUTRO cinza claro limpo (como a
-   referência), comida flutuando com sombra suave. Arrastar gira o
-   produto (crossfade entre as fotos de ângulo empilhadas), zoom, e os
-   adicionais caem de cima sobre o produto. O restante da tela mantém
-   o padrão translúcido da loja. */
+/* Modelo 3D do produto: fundo NEUTRO cinza claro limpo (como a
+   referência), objeto contínuo girando em qualquer direção com
+   sombra suave no chão da cena. O restante da tela mantém o padrão
+   translúcido da loja. */
 .visual-realista {
   position: relative; width: 100%; height: 340px; border-radius: 18px;
   margin-bottom: 12px; overflow: hidden; touch-action: none; cursor: grab;
   background: radial-gradient(circle at 50% 38%, #f4f4f6 0%, #e7e7ea 58%, #dcdce0 100%);
   border: 1px solid rgba(0, 0, 0, 0.08);
-  perspective: 900px; user-select: none; -webkit-user-select: none;
+  user-select: none; -webkit-user-select: none;
 }
 .visual-realista:active { cursor: grabbing; }
-.vr-palco {
-  position: absolute; left: 50%; top: 46%; width: min(320px, 84%);
-  aspect-ratio: 1; translate: -50% -50%;
-  transform-style: preserve-3d; will-change: transform;
-}
-.vr-base {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: cover; pointer-events: none;
-  transition: opacity 0.38s ease;
-}
-/* Segunda foto empilhada: o giro faz crossfade entre as duas (a que
-   entra sobe de opacidade, a que sai desce). Girando, o crossfade
-   encurta para acompanhar o dedo/inércia. */
-.vr-base-alt { opacity: 0; }
-.visual-realista.vr-girando .vr-base { transition-duration: 0.16s; }
-/* Base do segmento: foto em cinza neutro com bordas suaves que se
-   fundem ao fundo do visualizador — a comida parece flutuar. */
-.vr-base-segmento {
+.vr-canvas { position: absolute; inset: 0; }
+.vr-canvas canvas { display: block; width: 100%; height: 100%; }
+.vr-fallback {
+  position: absolute; left: 50%; top: 46%; width: min(300px, 82%);
+  aspect-ratio: 1; object-fit: cover; translate: -50% -50%;
+  border-radius: 20px; pointer-events: none;
   -webkit-mask-image: radial-gradient(ellipse 72% 68% at 50% 46%, #000 62%, transparent 98%);
   mask-image: radial-gradient(ellipse 72% 68% at 50% 46%, #000 62%, transparent 98%);
-}
-/* Foto própria do produto: prioridade como base, cartão flutuante. */
-.vr-foto-propria {
-  inset: 9% 0; height: 82%; border-radius: 20px;
-  box-shadow: 0 24px 44px rgba(30, 25, 20, 0.35);
-}
-.vr-camadas { position: absolute; inset: 0; transform-style: preserve-3d; pointer-events: none; }
-.vr-camada {
-  position: absolute; aspect-ratio: 1; object-fit: cover; border-radius: 50%;
-  -webkit-mask-image: radial-gradient(circle, #000 58%, transparent 72%);
-  mask-image: radial-gradient(circle, #000 58%, transparent 72%);
-  filter: drop-shadow(0 10px 14px rgba(40, 25, 10, 0.45));
-  pointer-events: none;
-}
-/* Ingrediente caindo: começa acima do produto, menor e girado,
-   acelera na queda, pousa com leve achatamento/quique e sombra que
-   encolhe ao encostar. --vr-rot/--vr-z vêm da posição final empilhada;
-   o atraso escalonado (animation-delay) separa quedas simultâneas. */
-.vr-camada.vr-cai { animation: vr-cai 0.62s cubic-bezier(0.3, 0.7, 0.4, 1) both; }
-@keyframes vr-cai {
-  0% {
-    opacity: 0;
-    transform: translate(-50%, calc(-50% - 210px)) rotate(calc(var(--vr-rot, 0deg) - 28deg)) scale(0.6) translateZ(calc(var(--vr-z, 10px) + 70px));
-    filter: drop-shadow(0 34px 22px rgba(40, 25, 10, 0.22));
-    animation-timing-function: cubic-bezier(0.55, 0.06, 0.85, 0.4);
-  }
-  18% { opacity: 1; }
-  70% {
-    opacity: 1;
-    transform: translate(-50%, calc(-50% + 8px)) rotate(var(--vr-rot, 0deg)) scale(1.05, 0.93) translateZ(var(--vr-z, 10px));
-    filter: drop-shadow(0 6px 8px rgba(40, 25, 10, 0.5));
-    animation-timing-function: cubic-bezier(0.2, 0.8, 0.35, 1);
-  }
-  85% {
-    transform: translate(-50%, calc(-50% - 10px)) rotate(var(--vr-rot, 0deg)) scale(0.99, 1.02) translateZ(var(--vr-z, 10px));
-    animation-timing-function: cubic-bezier(0.55, 0.06, 0.85, 0.4);
-  }
-  100% {
-    opacity: 1;
-    transform: translate(-50%, -50%) rotate(var(--vr-rot, 0deg)) scale(1) translateZ(var(--vr-z, 10px));
-    filter: drop-shadow(0 10px 14px rgba(40, 25, 10, 0.45));
-  }
-}
-/* Remover unidade: a camada sobe e some antes de sair do DOM. */
-.vr-camada.vr-sai { animation: vr-sobe 0.28s ease-in both; }
-@keyframes vr-sobe {
-  from {
-    opacity: 1;
-    transform: translate(-50%, -50%) rotate(var(--vr-rot, 0deg)) translateZ(var(--vr-z, 10px));
-  }
-  to {
-    opacity: 0;
-    transform: translate(-50%, calc(-50% - 130px)) rotate(calc(var(--vr-rot, 0deg) + 20deg)) scale(0.68) translateZ(calc(var(--vr-z, 10px) + 50px));
-  }
-}
-/* Movimento reduzido: sem queda, sem crossfade animado, troca direta. */
-@media (prefers-reduced-motion: reduce) {
-  .vr-base, .vr-dica { transition: none; }
-  .vr-palco { transition: none !important; }
-  .vr-camada { animation: none !important; }
-}
-.vr-sombra {
-  position: absolute; left: 50%; bottom: 34px; width: 52%; height: 30px;
-  border-radius: 50%; pointer-events: none;
-  background: radial-gradient(ellipse, rgba(35, 30, 25, 0.42), transparent 68%);
-  filter: blur(6px);
 }
 .vr-selos {
   position: absolute; left: 10px; bottom: 44px; display: flex;

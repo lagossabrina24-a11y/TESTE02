@@ -1229,12 +1229,12 @@ try {
     && r.text.includes('ensurePizzaImages') && r.text.includes('menuNeedsPizzaImages')
     && !r.text.includes('pizza-generica.jpg')
     && r.text.includes('if (product && product.image) return imageUrl(product.image)'));
-  /* visual realista: foto fotorrealista por segmento (base + camadas de
-     adicionais) embutida em texto, carregada só ao abrir o produto;
-     o modelo desenhado antigo saiu do caminho do cliente. */
+  /* modelo 3D: texturas fotorrealistas por segmento (base + camadas
+     de adicionais) embutidas em texto, carregadas só ao abrir o
+     produto junto do three.js. */
   for (const [segmento, camadas] of Object.entries({
-    hamburgueria: ['ovo', 'bacon', 'queijo', 'alfaceTomate', 'cebola', 'molho'],
-    pizzaria: ['calabresa', 'queijo', 'borda', 'frango', 'milho', 'catupiry'],
+    hamburgueria: ['ovo', 'bacon', 'queijo', 'alfaceTomate', 'cebola', 'molho', 'fritas', 'oregano'],
+    pizzaria: ['calabresa', 'queijo', 'borda', 'frango', 'milho', 'catupiry', 'fritas', 'oregano'],
     acaiteria: ['morango', 'banana', 'granola', 'leite', 'chocolate'],
     restaurante: ['fritas', 'ovo', 'salada', 'farofa', 'frango'],
     generico: ['chocolate', 'queijo', 'fritas'],
@@ -1243,72 +1243,55 @@ try {
     check(`visual realista ${segmento}: base e camadas embutidas em texto`,
       r.status === 200 && r.text.includes(`window.VISUAL_REALISTA.${segmento}`)
       && r.text.includes("base: 'data:image/jpeg;base64,")
-      && camadas.every((c) => r.text.includes(`${c}: 'data:image/jpeg;base64,`)));
+      && camadas.every((c) => r.text.includes(`${c}: 'data:image/jpeg;base64,`))
+      && !r.text.includes('angulos'));
   }
   r = await req('GET', '/cliente/app.js');
-  check('cliente sem modelo desenhado: nada de three/burger3d/viewer3d',
-    !/three|burger3d|viewer3d/i.test(r.text));
-  check('visual realista: segmento automático, foto própria é a base, carga preguiçosa por segmento',
+  check('modelo 3D: segmento automático, carga preguiçosa do pack e do modelo, foto própria é fallback',
     r.text.includes('segmentoDoProduto') && r.text.includes('ensureVisualPack')
     && r.text.includes('/cliente/visual-${segmento}.js')
-    && r.text.includes('vr-foto-propria') && r.text.includes('imageUrl(product.image)'));
-  check('visual realista: camadas por palavra-chave e quantidade (3 ovos = 3 camadas), selo sem camada',
+    && r.text.includes('ensureModelo3D') && r.text.includes('/cliente/modelo3d.js')
+    && r.text.includes('vr-fallback') && r.text.includes('imageUrl(product.image)'));
+  check('modelo 3D: ingredientes por palavra-chave, selo sem camada',
     r.text.includes('CAMADAS_POR_SEGMENTO') && r.text.includes('camadaDoAdicional')
-    && r.text.includes('DESLOCAMENTO_REPETICAO') && r.text.includes('vr-selo'));
-  check('visual realista: modelo aumenta/diminui por tamanho, ml, duplo e adicionais',
+    && r.text.includes('vr-selo'));
+  check('modelo 3D: escala por tamanho, ml, duplo e adicionais',
     r.text.includes('escalaDoModelo') && r.text.includes('ehAdicionalDeTamanho')
     && r.text.includes('escalaPorMl') && r.text.includes('adicionais * 0.02'));
-  check('visual realista: arrastar livre, pinça, rolagem, botões de zoom e centralizar',
-    r.text.includes('pointermove') && r.text.includes('distanciaPinca')
-    && r.text.includes("'wheel'") && r.text.includes('data-vr-zoom')
-    && r.text.includes('data-vr-reset') && r.text.includes('centralizar'));
-  r = await req('GET', '/cliente/style.css');
-  check('visual realista: fundo neutro cinza claro, sombra suave e máscara das camadas',
-    r.text.includes('.visual-realista') && r.text.includes('#e7e7ea')
-    && r.text.includes('.vr-sombra') && r.text.includes('mask-image')
-    && !r.text.includes('.viewer3d'));
-  /* giro real do produto + ingrediente caindo: setores de ângulo com
-     crossfade entre duas fotos empilhadas, topo/fundo no arrasto
-     vertical, inércia, queda escalonada e saída subindo. */
-  r = await req('GET', '/cliente/app.js');
-  check('visual realista: giro por ângulos frente/esquerda/direita com crossfade',
-    r.text.includes('chaveDoAngulo') && r.text.includes('mostrarAngulo')
-    && r.text.includes('vr-base-alt') && r.text.includes("angulos.direita ? 'direita' : 'frente'")
-    && r.text.includes("angulos.esquerda ? 'esquerda' : 'frente'")
-    && r.text.includes('giro += dGiro'));
-  check('visual realista: arrastar para baixo mostra topo, para cima mostra fundo',
-    r.text.includes("vista >= 30 && angulos.topo") && r.text.includes("vista <= -30 && angulos.fundo")
-    && r.text.includes('vista = limitar(vista + dVista, -80, 80)'));
-  check('visual realista: sem ângulos ou foto própria mantém cartão flutuante sem trocar imagem',
-    r.text.includes('function temGiro() { return !fotoPropria && !!angulos')
-    && r.text.includes('Pack sem ângulos: base única')
-    && r.text.includes('baseImg.src = pack.base'));
-  check('visual realista: pré-carrega ângulos/camadas e inércia ao soltar',
-    r.text.includes('Object.values(pack.angulos || {})') && r.text.includes('new Image()')
-    && r.text.includes('iniciarInercia') && r.text.includes('requestAnimationFrame(passo)'));
-  check('visual realista: centralizar reseta pan, zoom, giro e vista',
-    /function centralizar\(\) \{[^}]*panX = 0; panY = 0; zoom = 1; giro = 0; vista = 0/.test(r.text));
-  check('visual realista: ingrediente cai escalonado e sai subindo ao remover',
-    r.text.includes("img.classList.add('vr-cai')") && r.text.includes('novas * 0.13')
-    && r.text.includes("el.classList.add('vr-sai')") && r.text.includes('setTimeout(() => el.remove(), 300)'));
-  check('visual realista: orégano e batata frita mapeados em pizzaria e hamburgueria',
+  check('modelo 3D: orégano e batata frita mapeados em pizzaria e hamburgueria',
     (r.text.match(/\[\/oregano\/, 'oregano'\]/g) || []).length === 2
-    && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2
-    && r.text.includes('oregano: [50, 40, 58]'));
-  check('visual realista: dica e aria convidam a girar o produto; versão do pack atualizada',
+    && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2);
+  check('modelo 3D: dica e aria convidam a girar o produto; versão atualizada',
     r.text.includes('Arraste para girar o produto') && r.text.includes('arraste para girar o produto')
-    && r.text.includes("VISUAL_VERSION = '20261223b'"));
+    && r.text.includes("VISUAL_VERSION = '20261223d'"));
+  r = await req('GET', '/cliente/modelo3d.js');
+  check('modelo 3D: three.js preguiçoso, modelos por segmento com textura das fotos',
+    r.status === 200 && r.text.includes("import(THREE_URL)")
+    && r.text.includes('/cliente/three.module.min.js')
+    && ['hamburgueria()', 'pizzaria()', 'acaiteria()', 'restaurante()', 'generico()']
+      .every((m) => r.text.includes(m))
+    && r.text.includes('TextureLoader') && r.text.includes('pack.base'));
+  check('modelo 3D: giro contínuo em qualquer direção, zoom, pan e centralizar',
+    r.text.includes('rotY += dx * 0.011') && r.text.includes('rotX = limitar(rotX + dy * 0.011, -1.45, 1.45)')
+    && r.text.includes('distanciaPinca') && r.text.includes("'wheel'")
+    && r.text.includes('data-vr-zoom') && r.text.includes('data-vr-reset')
+    && r.text.includes('function centralizar()'));
+  check('modelo 3D: ingrediente cai, empilha e sai subindo; orégano é partículas',
+    r.text.includes("estado: reduzMovimento ? 'parado' : 'caindo'")
+    && r.text.includes('atraso: novas * 0.16') && r.text.includes("item.estado = 'saindo'")
+    && r.text.includes('THREE.Points') && r.text.includes("case 'oregano'"));
+  check('modelo 3D: sem troca/crossfade de foto de ângulo',
+    !r.text.includes('angulos') && !r.text.includes('crossfade'));
+  r = await req('GET', '/cliente/three.module.min.js');
+  check('three.js servido como arquivo de texto para carga preguiçosa',
+    r.status === 200 && r.text.length > 200000);
   r = await req('GET', '/cliente/style.css');
-  check('visual realista: crossfade, queda com quique, saída e movimento reduzido no CSS',
-    r.text.includes('.vr-base-alt { opacity: 0; }') && r.text.includes('transition: opacity 0.38s')
-    && r.text.includes('@keyframes vr-cai') && r.text.includes('@keyframes vr-sobe')
-    && r.text.includes('@media (prefers-reduced-motion: reduce)'));
+  check('modelo 3D: fundo neutro cinza claro e canvas do visualizador',
+    r.text.includes('.visual-realista') && r.text.includes('#e7e7ea')
+    && r.text.includes('.vr-canvas') && !r.text.includes('.vr-base-alt'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versão nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261223b') && r.text.includes('/cliente/style.css?v=20261223b'));
-  r = await req('GET', '/cliente/burger3d.js');
-  check('arquivo do modelo desenhado não é mais servido ao cliente',
-    !r.text.includes('mountBurger3D'));
+    && r.text.includes('/cliente/app.js?v=20261223d') && r.text.includes('/cliente/style.css?v=20261223d'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 
