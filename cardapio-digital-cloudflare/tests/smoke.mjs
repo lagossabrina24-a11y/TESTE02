@@ -1267,6 +1267,45 @@ try {
     r.text.includes('.visual-realista') && r.text.includes('#e7e7ea')
     && r.text.includes('.vr-sombra') && r.text.includes('mask-image')
     && !r.text.includes('.viewer3d'));
+  /* giro real do produto + ingrediente caindo: setores de ângulo com
+     crossfade entre duas fotos empilhadas, topo/fundo no arrasto
+     vertical, inércia, queda escalonada e saída subindo. */
+  r = await req('GET', '/cliente/app.js');
+  check('visual realista: giro por ângulos frente/esquerda/direita com crossfade',
+    r.text.includes('chaveDoAngulo') && r.text.includes('mostrarAngulo')
+    && r.text.includes('vr-base-alt') && r.text.includes("angulos.direita ? 'direita' : 'frente'")
+    && r.text.includes("angulos.esquerda ? 'esquerda' : 'frente'")
+    && r.text.includes('giro += dGiro'));
+  check('visual realista: arrastar para baixo mostra topo, para cima mostra fundo',
+    r.text.includes("vista >= 30 && angulos.topo") && r.text.includes("vista <= -30 && angulos.fundo")
+    && r.text.includes('vista = limitar(vista + dVista, -80, 80)'));
+  check('visual realista: sem ângulos ou foto própria mantém cartão flutuante sem trocar imagem',
+    r.text.includes('function temGiro() { return !fotoPropria && !!angulos')
+    && r.text.includes('Pack sem ângulos: base única')
+    && r.text.includes('baseImg.src = pack.base'));
+  check('visual realista: pré-carrega ângulos/camadas e inércia ao soltar',
+    r.text.includes('Object.values(pack.angulos || {})') && r.text.includes('new Image()')
+    && r.text.includes('iniciarInercia') && r.text.includes('requestAnimationFrame(passo)'));
+  check('visual realista: centralizar reseta pan, zoom, giro e vista',
+    /function centralizar\(\) \{[^}]*panX = 0; panY = 0; zoom = 1; giro = 0; vista = 0/.test(r.text));
+  check('visual realista: ingrediente cai escalonado e sai subindo ao remover',
+    r.text.includes("img.classList.add('vr-cai')") && r.text.includes('novas * 0.13')
+    && r.text.includes("el.classList.add('vr-sai')") && r.text.includes('setTimeout(() => el.remove(), 300)'));
+  check('visual realista: orégano e batata frita mapeados em pizzaria e hamburgueria',
+    (r.text.match(/\[\/oregano\/, 'oregano'\]/g) || []).length === 2
+    && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2
+    && r.text.includes('oregano: [50, 40, 58]'));
+  check('visual realista: dica e aria convidam a girar o produto; versão do pack atualizada',
+    r.text.includes('Arraste para girar o produto') && r.text.includes('arraste para girar o produto')
+    && r.text.includes("VISUAL_VERSION = '20261223b'"));
+  r = await req('GET', '/cliente/style.css');
+  check('visual realista: crossfade, queda com quique, saída e movimento reduzido no CSS',
+    r.text.includes('.vr-base-alt { opacity: 0; }') && r.text.includes('transition: opacity 0.38s')
+    && r.text.includes('@keyframes vr-cai') && r.text.includes('@keyframes vr-sobe')
+    && r.text.includes('@media (prefers-reduced-motion: reduce)'));
+  r = await req('GET', '/cliente/index.html');
+  check('cliente: index referencia app/style na versão nova', r.status === 200
+    && r.text.includes('/cliente/app.js?v=20261223b') && r.text.includes('/cliente/style.css?v=20261223b'));
   r = await req('GET', '/cliente/burger3d.js');
   check('arquivo do modelo desenhado não é mais servido ao cliente',
     !r.text.includes('mountBurger3D'));

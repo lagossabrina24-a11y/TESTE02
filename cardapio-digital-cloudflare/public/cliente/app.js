@@ -329,17 +329,25 @@ function updateCartBar() {
 
 /* ---------- produto + visual realista ----------
    Foto fotorrealista flutuando em fundo neutro cinza claro (como a
-   referência da dona do produto), com profundidade: arrastar move e
-   inclina livremente em qualquer direção, pinça/rolagem/botões dão
-   zoom e há botão para voltar ao centro. As camadas fotorrealistas
-   dos adicionais empilham em tempo real conforme a quantidade (3 ovos
-   = 3 camadas visíveis) e o modelo aumenta/diminui com o tamanho
-   escolhido e com a quantidade de adicionais. O segmento é automático
+   referência da dona do produto), com profundidade: arrastar para os
+   lados GIRA o produto de verdade — a base troca entre as fotos de
+   ângulo do pack (frente/esquerda/direita) com crossfade, arrastar
+   para baixo mostra o topo e para cima mostra o fundo, com pan
+   reduzido acompanhando, inércia ao soltar, pinça/rolagem/botões de
+   zoom e botão para voltar ao centro. Sem ângulos no pack (ou com
+   foto própria do dono, foto única) vale o cartão flutuante: pan
+   livre com inclinação, sem trocar a imagem. As camadas
+   fotorrealistas dos adicionais CAEM de cima sobre o produto a cada
+   unidade adicionada (3 ovos = 3 quedas escalonadas), sobem ao
+   remover, e o modelo aumenta/diminui com o tamanho escolhido e com
+   a quantidade de adicionais. O segmento é automático
    (loja/produto/categoria); foto própria do produto é a base e tem
    prioridade. As imagens de cada segmento vivem em
-   visual-<segmento>.js (texto, data URI) e só carregam ao abrir o
+   visual-<segmento>.js (texto, data URI:
+   { base, baseSobremesa?, angulos: { frente, esquerda, direita, topo,
+   fundo }, camadas: { nome: dataURI } }) e só carregam ao abrir o
    produto — a abertura do cardápio não paga esse peso. */
-const VISUAL_VERSION = '20261223a';
+const VISUAL_VERSION = '20261223b';
 function segmentoDoProduto(product, categoryName) {
   const loja = state.store || {};
   const prod = plainText(product && product.name);
@@ -361,12 +369,14 @@ const CAMADAS_POR_SEGMENTO = {
     [/queijo|cheddar|mussarela|catupiry|requeijao/, 'queijo'],
     [/alface|tomate|salada/, 'alfaceTomate'], [/cebola/, 'cebola'],
     [/molho|maionese|barbecue|ketchup|mostarda/, 'molho'],
+    [/oregano/, 'oregano'], [/batata frita|fritas|batata/, 'fritas'],
   ],
   pizzaria: [
     [/borda/, 'borda'], [/catupiry|requeijao|cream cheese/, 'catupiry'],
     [/calabresa|pepperoni|bacon|presunto|lombo|salame/, 'calabresa'],
     [/frango/, 'frango'], [/milho|ervilha/, 'milho'],
     [/queijo|mussarela|parmesao|cheddar|gorgonzola|provolone/, 'queijo'],
+    [/oregano/, 'oregano'], [/batata frita|fritas|batata/, 'fritas'],
   ],
   acaiteria: [
     [/morango/, 'morango'], [/banana/, 'banana'],
@@ -458,7 +468,8 @@ const POSICAO_CAMADA = {
   calabresa: [50, 42, 68], borda: [50, 87, 56], frango: [47, 41, 60],
   milho: [57, 53, 56], catupiry: [50, 48, 62], morango: [37, 35, 50],
   banana: [63, 37, 50], granola: [50, 59, 54], leite: [50, 44, 64],
-  chocolate: [52, 51, 60], fritas: [69, 63, 48], salada: [31, 33, 46],
+  chocolate: [52, 51, 60], fritas: [69, 63, 48], oregano: [50, 40, 58],
+  salada: [31, 33, 46],
   farofa: [35, 65, 44],
 };
 const DESLOCAMENTO_REPETICAO = [[0, 0], [-15, 11], [15, 9], [-9, -13], [11, 15], [0, 18]];
@@ -466,37 +477,148 @@ const DESLOCAMENTO_REPETICAO = [[0, 0], [-15, 11], [15, 9], [-9, -13], [11, 15],
 function mountVisualRealista(container, product, categoryName, segmento, chosen) {
   const palco = container.querySelector('.vr-palco');
   const baseImg = container.querySelector('.vr-base');
+  const baseAlt = container.querySelector('.vr-base-alt');
+  const bases = [baseImg, baseAlt].filter(Boolean);
   const camadasEl = container.querySelector('.vr-camadas');
   const selosEl = container.querySelector('.vr-selos');
   const sombra = container.querySelector('.vr-sombra');
   const fotoPropria = !!(product && product.image);
+  const reduzMovimento = !!(window.matchMedia
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   let panX = 0; let panY = 0; let zoom = 1;
+  /* Giro real do produto: `giro` acumula graus ao arrastar para os
+     lados e `vista` (-80..80) ao arrastar para cima/baixo. Conforme o
+     setor, a base troca entre as fotos de ângulo do pack
+     (frente/esquerda/direita/topo/fundo) com crossfade entre as duas
+     imagens empilhadas — a sensação é de girar o produto e ver topo,
+     fundo e bordas ao redor. Sem ângulos no pack (ou com foto própria
+     do dono, que é foto única) vale o comportamento de cartão
+     flutuante: pan livre com inclinação, sem trocar a imagem. */
+  let giro = 0; let vista = 0;
+  let angulos = null; let anguloAtual = null; let imgAtiva = 0;
   let escalaModelo = escalaDoModelo(product, chosen);
   let arrastando = false;
   const ponteiros = new Map();
   let distanciaPinca = 0;
+  let velGiro = 0; let velVista = 0; let ultimoMov = 0; let inerciaId = 0;
+
+  const limitar = (valor, min, max) => Math.max(min, Math.min(max, valor));
+  function temGiro() { return !fotoPropria && !!angulos && bases.length > 1; }
+  /* Setores: vista >= 30 mostra o topo (arrastar para baixo = olhar de
+     cima), vista <= -30 mostra o fundo (arrastar para cima = olhar a
+     base); senão o giro horizontal decide frente/direita/esquerda em
+     setores de 90° (a "costas" sem foto volta para a frente, então
+     arrastar sem parar gira em ciclo: frente → direita → frente →
+     esquerda → frente). Ângulo ausente cai para a frente. */
+  function chaveDoAngulo() {
+    if (vista >= 30 && angulos.topo) return 'topo';
+    if (vista <= -30 && angulos.fundo) return 'fundo';
+    const fase = ((giro % 360) + 360) % 360;
+    if (fase >= 45 && fase < 135) return angulos.direita ? 'direita' : 'frente';
+    if (fase >= 225 && fase < 315) return angulos.esquerda ? 'esquerda' : 'frente';
+    return 'frente';
+  }
+  /* Crossfade: a próxima foto entra na imagem escondida e as opacidades
+     trocam (transição no CSS); instantâneo na carga e com movimento
+     reduzido. */
+  function mostrarAngulo(instantaneo) {
+    if (!temGiro()) return;
+    const chave = chaveDoAngulo();
+    if (chave === anguloAtual && !instantaneo) return;
+    const src = angulos[chave] || angulos.frente;
+    if (!src) return;
+    anguloAtual = chave;
+    container.dataset.vrAngulo = chave;
+    if (instantaneo || reduzMovimento) {
+      if (bases[0].dataset.vrChave !== chave) { bases[0].src = src; bases[0].dataset.vrChave = chave; }
+      bases[0].style.opacity = '1';
+      bases[1].style.opacity = '0';
+      imgAtiva = 0;
+      return;
+    }
+    const proxima = bases[1 - imgAtiva];
+    const atual = bases[imgAtiva];
+    if (proxima.dataset.vrChave !== chave) { proxima.src = src; proxima.dataset.vrChave = chave; }
+    proxima.style.opacity = '1';
+    atual.style.opacity = '0';
+    imgAtiva = 1 - imgAtiva;
+  }
 
   function aplicarTransform() {
-    const inclinacaoY = Math.max(-22, Math.min(22, panX * 0.14));
-    const inclinacaoX = Math.max(-16, Math.min(16, -panY * 0.11));
-    palco.style.transition = arrastando ? 'none' : 'transform 0.45s cubic-bezier(0.22, 1, 0.36, 1)';
-    palco.style.transform = `translate(${panX}px, ${panY}px) scale(${(zoom * escalaModelo).toFixed(3)}) rotateX(${inclinacaoX.toFixed(1)}deg) rotateY(${inclinacaoY.toFixed(1)}deg)`;
-    sombra.style.transform = `translate(calc(-50% + ${(-panX * 0.35).toFixed(1)}px), 0) scale(${(zoom * escalaModelo).toFixed(3)})`;
-    sombra.style.opacity = String(Math.max(0.35, 0.85 - Math.abs(panY) / 220));
+    let inclinacaoY; let inclinacaoX; let px = panX; let py = panY; let apertoX = 1;
+    if (temGiro()) {
+      /* Pan reduzido acompanhando o arrasto; a inclinação residual
+         dentro do setor (zera no centro de cada foto e é máxima na
+         troca) vende a rotação contínua entre as fotos de ângulo. */
+      px = limitar(panX, -48, 48);
+      py = limitar(panY, -34, 34);
+      const restoSetor = (((giro + 45) % 90) + 90) % 90 - 45;
+      inclinacaoY = restoSetor * 0.28;
+      apertoX = 1 - 0.05 * (Math.abs(restoSetor) / 45);
+      inclinacaoX = limitar(vista * 0.22, -17, 17);
+      mostrarAngulo(false);
+    } else {
+      inclinacaoY = limitar(panX * 0.14, -22, 22);
+      inclinacaoX = limitar(-panY * 0.11, -16, 16);
+    }
+    const escala = zoom * escalaModelo;
+    palco.style.transition = (arrastando || inerciaId || reduzMovimento)
+      ? 'none' : 'transform 0.45s cubic-bezier(0.22, 1, 0.36, 1)';
+    palco.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) scale(${(escala * apertoX).toFixed(3)}, ${escala.toFixed(3)}) rotateX(${inclinacaoX.toFixed(1)}deg) rotateY(${inclinacaoY.toFixed(1)}deg)`;
+    const sombraX = temGiro() ? escala * (1 - 0.1 * Math.abs(Math.sin(giro * Math.PI / 180))) : escala;
+    sombra.style.transform = `translate(calc(-50% + ${(-px * 0.35).toFixed(1)}px), 0) scale(${sombraX.toFixed(3)}, ${escala.toFixed(3)})`;
+    sombra.style.opacity = String(Math.max(0.35, 0.85 - Math.abs(py) / 220));
   }
   function limitarPan() {
-    panX = Math.max(-110, Math.min(110, panX));
-    panY = Math.max(-85, Math.min(85, panY));
+    panX = limitar(panX, -110, 110);
+    panY = limitar(panY, -85, 85);
   }
-  function limitarZoom() { zoom = Math.max(0.7, Math.min(2.4, zoom)); }
-  function centralizar() { panX = 0; panY = 0; zoom = 1; aplicarTransform(); }
+  function limitarZoom() { zoom = limitar(zoom, 0.7, 2.4); }
+  function pararInercia() {
+    if (inerciaId) cancelAnimationFrame(inerciaId);
+    inerciaId = 0;
+    container.classList.remove('vr-girando');
+  }
+  /* Inércia: ao soltar com velocidade, o giro continua um pouco e
+     assenta com atrito; tocar de novo ou centralizar cancela. */
+  function iniciarInercia() {
+    if (reduzMovimento || !temGiro()) return;
+    velGiro = limitar(velGiro, -1, 1) * 0.5;
+    velVista = limitar(velVista, -0.8, 0.8) * 0.5;
+    if (Math.abs(velGiro) < 0.04 && Math.abs(velVista) < 0.03) return;
+    container.classList.add('vr-girando');
+    let anterior = performance.now();
+    const passo = (agora) => {
+      const dt = Math.min(50, agora - anterior);
+      anterior = agora;
+      giro += velGiro * dt;
+      vista = limitar(vista + velVista * dt, -80, 80);
+      if (vista <= -80 || vista >= 80) velVista = 0;
+      const atrito = Math.exp(-dt / 100);
+      velGiro *= atrito;
+      velVista *= atrito;
+      aplicarTransform();
+      if (Math.abs(velGiro) > 0.015 || Math.abs(velVista) > 0.012) {
+        inerciaId = requestAnimationFrame(passo);
+      } else {
+        inerciaId = 0;
+        container.classList.remove('vr-girando');
+        aplicarTransform();
+      }
+    };
+    inerciaId = requestAnimationFrame(passo);
+  }
+  function centralizar() { pararInercia(); panX = 0; panY = 0; zoom = 1; giro = 0; vista = 0; velGiro = 0; velVista = 0; aplicarTransform(); }
 
   container.addEventListener('pointerdown', (e) => {
     if (e.target.closest('button')) return;
+    pararInercia();
+    velGiro = 0; velVista = 0; ultimoMov = performance.now();
     ponteiros.set(e.pointerId, { x: e.clientX, y: e.clientY });
     container.setPointerCapture(e.pointerId);
     arrastando = true;
     container.classList.add('vr-mexeu');
+    if (temGiro()) container.classList.add('vr-girando');
     if (ponteiros.size === 2) {
       const [a, b] = [...ponteiros.values()];
       distanciaPinca = Math.hypot(a.x - b.x, a.y - b.y);
@@ -508,22 +630,44 @@ function mountVisualRealista(container, product, categoryName, segmento, chosen)
     const dx = e.clientX - anterior.x;
     const dy = e.clientY - anterior.y;
     ponteiros.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const agora = performance.now();
+    const dt = Math.max(1, agora - ultimoMov);
+    ultimoMov = agora;
     if (ponteiros.size === 2) {
       const [a, b] = [...ponteiros.values()];
       const distancia = Math.hypot(a.x - b.x, a.y - b.y);
       if (distanciaPinca > 0) zoom *= distancia / distanciaPinca;
       distanciaPinca = distancia;
       panX += dx / 2; panY += dy / 2;
+      velGiro = 0; velVista = 0;
       limitarZoom();
     } else {
-      panX += dx; panY += dy; /* movimentação livre: cima, baixo e lados */
+      /* Arrastar para os lados gira o produto; para baixo mostra o
+         topo, para cima mostra o fundo. O pan acompanha reduzido
+         quando há giro e livre quando é foto única. */
+      const dGiro = dx * 0.55;
+      const dVista = dy * 0.45;
+      giro += dGiro;
+      vista = limitar(vista + dVista, -80, 80);
+      if (temGiro()) { panX += dx * 0.3; panY += dy * 0.22; } else { panX += dx; panY += dy; }
+      if (dt < 100) {
+        velGiro = velGiro * 0.65 + (dGiro / dt) * 0.35;
+        velVista = velVista * 0.65 + (dVista / dt) * 0.35;
+      }
     }
     limitarPan();
     aplicarTransform();
   });
   const soltar = (e) => {
     ponteiros.delete(e.pointerId);
-    if (!ponteiros.size) { arrastando = false; aplicarTransform(); }
+    if (!ponteiros.size) {
+      arrastando = false;
+      container.classList.remove('vr-girando');
+      /* Parou o dedo antes de soltar: sem inércia. */
+      if (performance.now() - ultimoMov > 80) { velGiro = 0; velVista = 0; }
+      iniciarInercia();
+      aplicarTransform();
+    }
   };
   container.addEventListener('pointerup', soltar);
   container.addEventListener('pointercancel', soltar);
@@ -564,11 +708,29 @@ function mountVisualRealista(container, product, categoryName, segmento, chosen)
         selos.push(qty > 1 ? `${addon.name} ×${qty}` : addon.name);
       }
     }
+    /* Remover unidade: a camada sobe e sai com animação curta antes de
+       deixar o DOM; readicionar no meio da saída cancela e ela cai de
+       novo. Com movimento reduzido, troca direta. */
     for (const el of [...camadasEl.children]) {
-      if (!desejadas.has(el.dataset.chave)) el.remove();
+      if (desejadas.has(el.dataset.chave)) {
+        if (el.classList.contains('vr-sai')) {
+          el.classList.remove('vr-sai');
+          clearTimeout(el._vrTimer);
+        }
+      } else if (!el.classList.contains('vr-sai')) {
+        if (reduzMovimento) el.remove();
+        else {
+          el.style.animationDelay = '0s';
+          el.classList.add('vr-sai');
+          el._vrTimer = setTimeout(() => el.remove(), 300);
+        }
+      }
     }
-    const existentes = new Set([...camadasEl.children].map((el) => el.dataset.chave));
+    const existentes = new Set([...camadasEl.children]
+      .filter((el) => !el.classList.contains('vr-sai'))
+      .map((el) => el.dataset.chave));
     let ordem = 0;
+    let novas = 0;
     for (const [chave, { camada, indice }] of desejadas) {
       ordem++;
       if (existentes.has(chave)) continue;
@@ -583,31 +745,62 @@ function mountVisualRealista(container, product, categoryName, segmento, chosen)
       img.style.top = `${y + dy}%`;
       img.style.width = `${largura * Math.max(0.72, 1 - indice * 0.09)}%`;
       img.style.zIndex = String(ordem);
-      img.style.transform = `translate(-50%, -50%) rotate(${indice * 24 - 12}deg) translateZ(${8 + ordem * 7}px)`;
+      img.style.setProperty('--vr-rot', `${indice * 24 - 12}deg`);
+      img.style.setProperty('--vr-z', `${8 + ordem * 7}px`);
+      img.style.transform = 'translate(-50%, -50%) rotate(var(--vr-rot)) translateZ(var(--vr-z))';
+      /* Ingrediente caindo: cada unidade nova cai de cima sobre o
+         produto e pousa com quique; várias de uma vez caem
+         escalonadas (3 ovos = 3 quedas). */
+      if (!reduzMovimento) {
+        img.classList.add('vr-cai');
+        img.style.animationDelay = `${(novas * 0.13).toFixed(2)}s`;
+      }
+      novas++;
       camadasEl.appendChild(img);
     }
     selosEl.innerHTML = selos.map((texto) => `<span class="vr-selo">${esc(texto)}</span>`).join('');
   }
 
-  if (!fotoPropria) {
-    ensureVisualPack(segmento).then(() => {
-      if (!container.isConnected) return;
-      const pack = window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento];
-      if (pack && pack.base) {
+  function aoCarregarPack() {
+    if (!container.isConnected) return;
+    const pack = window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento];
+    if (pack) {
+      /* Pré-carrega ângulos e camadas (data URI: só decodifica) para o
+         giro não piscar e o ingrediente cair sem esperar. */
+      const urls = [
+        ...Object.values(pack.angulos || {}),
+        ...Object.values(pack.camadas || {}),
+      ];
+      for (const url of urls) {
+        if (url) { const pre = new Image(); pre.src = url; }
+      }
+      if (!fotoPropria) {
         const ehSobremesa = segmento === 'generico'
           && /sobremesa|doce|brownie|bolo|sorvete/.test(plainText(`${product.name} ${categoryName}`));
-        baseImg.src = ehSobremesa && pack.baseSobremesa ? pack.baseSobremesa : pack.base;
+        if (ehSobremesa && pack.baseSobremesa) {
+          /* Sobremesa usa a foto própria dela, sem os ângulos da base. */
+          baseImg.src = pack.baseSobremesa;
+        } else if (pack.angulos
+          && ['esquerda', 'direita', 'topo', 'fundo'].some((k) => pack.angulos[k])) {
+          angulos = { ...pack.angulos };
+          if (!angulos.frente && pack.base) angulos.frente = pack.base;
+          mostrarAngulo(true);
+        } else if (pack.base) {
+          /* Pack sem ângulos: base única, comportamento anterior. */
+          baseImg.src = pack.base;
+        }
       }
-      update();
-    });
-  } else if (product.addons.length) {
-    ensureVisualPack(segmento).then(() => { if (container.isConnected) update(); });
+    }
+    aplicarTransform();
+    update();
+  }
+  if (!fotoPropria || product.addons.length) {
+    ensureVisualPack(segmento).then(aoCarregarPack);
   }
   aplicarTransform();
   update();
-  return { update, dispose() { ponteiros.clear(); } };
+  return { update, dispose() { pararInercia(); ponteiros.clear(); } };
 }
-
 function openProduct(productId) {
   const product = findProduct(productId);
   if (!product) return;
@@ -622,10 +815,11 @@ function openProduct(productId) {
     <h2>${esc(product.name)}</h2>
     <p class="desc">${esc(product.description)}</p>
     ${mostrarVisual ? `
-    <div class="visual-realista" id="visualRealista" data-segmento="${segmento}" role="img" aria-label="Visual de ${esc(product.name)}: arraste para mover, pinça para zoom">
+    <div class="visual-realista" id="visualRealista" data-segmento="${segmento}" role="img" aria-label="Visual de ${esc(product.name)}: ${product.image ? 'arraste para mover' : 'arraste para girar o produto'}, pinça para zoom">
       <div class="vr-sombra" aria-hidden="true"></div>
       <div class="vr-palco">
         <img class="vr-base ${product.image ? 'vr-foto-propria' : 'vr-base-segmento'}" src="${esc(product.image ? imageUrl(product.image) : productImageUrl(product, categoryName))}" alt="${esc(product.name)}" draggable="false">
+        ${product.image ? '' : `<img class="vr-base vr-base-segmento vr-base-alt" src="${esc(productImageUrl(product, categoryName))}" alt="" aria-hidden="true" draggable="false">`}
         <div class="vr-camadas" aria-hidden="true"></div>
       </div>
       <div class="vr-selos" aria-hidden="true"></div>
@@ -634,7 +828,7 @@ function openProduct(productId) {
         <button type="button" data-vr-reset>Centralizar</button>
         <button type="button" data-vr-zoom="1" aria-label="Aumentar zoom">+</button>
       </div>
-      <div class="vr-dica">Arraste para mover · pinça ou rolagem para zoom · os adicionais aparecem no prato</div>
+      <div class="vr-dica">${product.image ? 'Arraste para mover' : 'Arraste para girar o produto · para cima/baixo vê o topo e o fundo'} · pinça ou rolagem para zoom · os adicionais caem no prato</div>
     </div>` : `<img class="product-photo" src="${esc(productImageUrl(product, categoryName))}" alt="${esc(product.name)}">`}
     <div id="addonList">
       ${product.addons.map((a) => `
