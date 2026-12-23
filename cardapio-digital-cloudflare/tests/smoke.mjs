@@ -1229,6 +1229,47 @@ try {
     && r.text.includes('ensurePizzaImages') && r.text.includes('menuNeedsPizzaImages')
     && !r.text.includes('pizza-generica.jpg')
     && r.text.includes('if (product && product.image) return imageUrl(product.image)'));
+  /* visual realista: foto fotorrealista por segmento (base + camadas de
+     adicionais) embutida em texto, carregada só ao abrir o produto;
+     o modelo desenhado antigo saiu do caminho do cliente. */
+  for (const [segmento, camadas] of Object.entries({
+    hamburgueria: ['ovo', 'bacon', 'queijo', 'alfaceTomate', 'cebola', 'molho'],
+    pizzaria: ['calabresa', 'queijo', 'borda', 'frango', 'milho', 'catupiry'],
+    acaiteria: ['morango', 'banana', 'granola', 'leite', 'chocolate'],
+    restaurante: ['fritas', 'ovo', 'salada', 'farofa', 'frango'],
+    generico: ['chocolate', 'queijo', 'fritas'],
+  })) {
+    r = await req('GET', `/cliente/visual-${segmento}.js`);
+    check(`visual realista ${segmento}: base e camadas embutidas em texto`,
+      r.status === 200 && r.text.includes(`window.VISUAL_REALISTA.${segmento}`)
+      && r.text.includes("base: 'data:image/jpeg;base64,")
+      && camadas.every((c) => r.text.includes(`${c}: 'data:image/jpeg;base64,`)));
+  }
+  r = await req('GET', '/cliente/app.js');
+  check('cliente sem modelo desenhado: nada de three/burger3d/viewer3d',
+    !/three|burger3d|viewer3d/i.test(r.text));
+  check('visual realista: segmento automático, foto própria é a base, carga preguiçosa por segmento',
+    r.text.includes('segmentoDoProduto') && r.text.includes('ensureVisualPack')
+    && r.text.includes('/cliente/visual-${segmento}.js')
+    && r.text.includes('vr-foto-propria') && r.text.includes('imageUrl(product.image)'));
+  check('visual realista: camadas por palavra-chave e quantidade (3 ovos = 3 camadas), selo sem camada',
+    r.text.includes('CAMADAS_POR_SEGMENTO') && r.text.includes('camadaDoAdicional')
+    && r.text.includes('DESLOCAMENTO_REPETICAO') && r.text.includes('vr-selo'));
+  check('visual realista: modelo aumenta/diminui por tamanho, ml, duplo e adicionais',
+    r.text.includes('escalaDoModelo') && r.text.includes('ehAdicionalDeTamanho')
+    && r.text.includes('escalaPorMl') && r.text.includes('adicionais * 0.02'));
+  check('visual realista: arrastar livre, pinça, rolagem, botões de zoom e centralizar',
+    r.text.includes('pointermove') && r.text.includes('distanciaPinca')
+    && r.text.includes("'wheel'") && r.text.includes('data-vr-zoom')
+    && r.text.includes('data-vr-reset') && r.text.includes('centralizar'));
+  r = await req('GET', '/cliente/style.css');
+  check('visual realista: fundo neutro cinza claro, sombra suave e máscara das camadas',
+    r.text.includes('.visual-realista') && r.text.includes('#e7e7ea')
+    && r.text.includes('.vr-sombra') && r.text.includes('mask-image')
+    && !r.text.includes('.viewer3d'));
+  r = await req('GET', '/cliente/burger3d.js');
+  check('arquivo do modelo desenhado não é mais servido ao cliente',
+    !r.text.includes('mountBurger3D'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 

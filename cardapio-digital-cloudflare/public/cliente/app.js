@@ -1,6 +1,7 @@
 'use strict';
-/* Cardápio do cliente: lojas, cardápio com 3D, carrinho, checkout com
-   pagamento, acompanhamento por código e avaliação pós-entrega. */
+/* Cardápio do cliente: lojas, cardápio com visual realista do produto,
+   carrinho, checkout com pagamento, acompanhamento por código e
+   avaliação pós-entrega. */
 
 const app = document.getElementById('app');
 const footer = document.getElementById('footer');
@@ -17,7 +18,7 @@ const state = {
   menu: null,
   cart: [], // {product, qty, addons:[{addon, qty}], note}
   search: '',
-  burgerView: null,
+  productView: null,
   trackTimer: null,
 };
 
@@ -54,7 +55,7 @@ function ensurePizzaImages() {
   if (!pizzaImagesPromise) {
     pizzaImagesPromise = new Promise((resolve) => {
       const script = document.createElement('script');
-      script.src = '/cliente/pizza-images.js?v=20261222j';
+      script.src = '/cliente/pizza-images.js?v=20261223a';
       script.onload = () => resolve();
       script.onerror = () => resolve();
       document.head.appendChild(script);
@@ -129,7 +130,7 @@ function openSheet(html) {
 function closeSheet() {
   sheetBackdrop.hidden = true;
   document.body.style.overflow = '';
-  if (state.burgerView) { state.burgerView.dispose(); state.burgerView = null; }
+  if (state.productView) { state.productView.dispose(); state.productView = null; }
   if (state.trackTimer) { clearInterval(state.trackTimer); state.trackTimer = null; }
 }
 document.getElementById('sheetClose').addEventListener('click', closeSheet);
@@ -326,22 +327,285 @@ function updateCartBar() {
   bar.onclick = openCheckout;
 }
 
-/* ---------- produto + 3D ---------- */
-function layersFromAddons(product, chosen) {
-  const layers = { egg: 0, bacon: 0, cheese: 0, lettuce: true, tomato: true, onion: false };
-  const byId = new Map(product.addons.map((a) => [a.id, a]));
-  for (const [addonId, qty] of Object.entries(chosen)) {
-    const addon = byId.get(Number(addonId));
-    if (!addon || !qty) continue;
-    const name = addon.name.toLowerCase();
-    if (name.includes('ovo')) layers.egg += qty;
-    else if (name.includes('bacon')) layers.bacon += qty;
-    else if (name.includes('queijo') || name.includes('cheddar')) layers.cheese += qty;
-    else if (name.includes('cebola')) layers.onion = true;
-    else if (name.includes('alface')) layers.lettuce = true;
-    else if (name.includes('tomate')) layers.tomato = true;
+/* ---------- produto + visual realista ----------
+   Foto fotorrealista flutuando em fundo neutro cinza claro (como a
+   referência da dona do produto), com profundidade: arrastar move e
+   inclina livremente em qualquer direção, pinça/rolagem/botões dão
+   zoom e há botão para voltar ao centro. As camadas fotorrealistas
+   dos adicionais empilham em tempo real conforme a quantidade (3 ovos
+   = 3 camadas visíveis) e o modelo aumenta/diminui com o tamanho
+   escolhido e com a quantidade de adicionais. O segmento é automático
+   (loja/produto/categoria); foto própria do produto é a base e tem
+   prioridade. As imagens de cada segmento vivem em
+   visual-<segmento>.js (texto, data URI) e só carregam ao abrir o
+   produto — a abertura do cardápio não paga esse peso. */
+const VISUAL_VERSION = '20261223a';
+function segmentoDoProduto(product, categoryName) {
+  const loja = state.store || {};
+  const prod = plainText(product && product.name);
+  const cat = plainText(categoryName);
+  const nomeLoja = plainText(loja.name);
+  const texto = `${prod} ${cat}`;
+  if (/acai/.test(texto) || /acai/.test(nomeLoja) || loja.theme === 'acai-roxo') return 'acaiteria';
+  if (/pizza/.test(texto)) return 'pizzaria';
+  if ((product && product.modelKind === 'burger') || /burger|hamburg|smash|lanche/.test(texto)) return 'hamburgueria';
+  if (/marmita|prato feito|almoco|refeicao|executivo/.test(texto)) return 'restaurante';
+  if (loja.kind === 'pizzaria' || /pizza/.test(nomeLoja)) return 'pizzaria';
+  if (loja.kind === 'hamburgueria') return 'hamburgueria';
+  if (loja.kind === 'restaurante') return 'restaurante';
+  return 'generico';
+}
+const CAMADAS_POR_SEGMENTO = {
+  hamburgueria: [
+    [/ovo/, 'ovo'], [/bacon/, 'bacon'],
+    [/queijo|cheddar|mussarela|catupiry|requeijao/, 'queijo'],
+    [/alface|tomate|salada/, 'alfaceTomate'], [/cebola/, 'cebola'],
+    [/molho|maionese|barbecue|ketchup|mostarda/, 'molho'],
+  ],
+  pizzaria: [
+    [/borda/, 'borda'], [/catupiry|requeijao|cream cheese/, 'catupiry'],
+    [/calabresa|pepperoni|bacon|presunto|lombo|salame/, 'calabresa'],
+    [/frango/, 'frango'], [/milho|ervilha/, 'milho'],
+    [/queijo|mussarela|parmesao|cheddar|gorgonzola|provolone/, 'queijo'],
+  ],
+  acaiteria: [
+    [/morango/, 'morango'], [/banana/, 'banana'],
+    [/granola|aveia|pacoca|castanha|amendoim/, 'granola'],
+    [/leite ninho|leite condensado|ninho|condensado/, 'leite'],
+    [/chocolate|nutella|brigadeiro|calda|ovomaltine/, 'chocolate'],
+  ],
+  restaurante: [
+    [/fritas|batata/, 'fritas'], [/ovo/, 'ovo'],
+    [/salada|alface|tomate|vinagrete/, 'salada'], [/farofa/, 'farofa'],
+    [/frango/, 'frango'],
+  ],
+  generico: [
+    [/chocolate|nutella|brigadeiro/, 'chocolate'],
+    [/fritas|batata/, 'fritas'], [/queijo|cheddar|mussarela/, 'queijo'],
+  ],
+};
+function camadaDoAdicional(segmento, nomeAdicional) {
+  const nome = plainText(nomeAdicional);
+  for (const [padrao, camada] of (CAMADAS_POR_SEGMENTO[segmento] || [])) {
+    if (padrao.test(nome)) return camada;
   }
-  return layers;
+  return null;
+}
+function ehAdicionalDeTamanho(nome) {
+  return /tamanho/.test(nome)
+    || /^(pequena|media|grande|familia|gigante|broto)\b/.test(nome)
+    || /\b(pizza|acai|copo|porcao)\s+(pequena|media|grande|familia|gigante)\b/.test(nome);
+}
+function escalaPorMl(ml) {
+  if (ml <= 300) return 0.86;
+  if (ml <= 400) return 0.95;
+  if (ml <= 500) return 1.04;
+  if (ml <= 700) return 1.14;
+  return 1.24;
+}
+/* O modelo aumenta ou diminui conforme a seleção: tamanho escolhido
+   (inclusive adicional "Tamanho Média/Grande"), volume em ml, lanche
+   simples/duplo/triplo e um crescimento suave por adicional empilhado. */
+function escalaDoModelo(product, chosen) {
+  let escala = 1;
+  let escalaMl = null;
+  let adicionais = 0;
+  const nomeProduto = plainText(product.name);
+  const mlProduto = /(\d{3,4})\s*ml/.exec(nomeProduto);
+  if (mlProduto) escalaMl = escalaPorMl(Number(mlProduto[1]));
+  if (/triplo/.test(nomeProduto)) escala *= 1.22;
+  else if (/duplo/.test(nomeProduto)) escala *= 1.12;
+  else if (/\bsimples\b/.test(nomeProduto)) escala *= 0.94;
+  for (const addon of product.addons) {
+    const qty = chosen[addon.id] || 0;
+    if (!qty) continue;
+    const nome = plainText(addon.name);
+    const ml = /(\d{3,4})\s*ml/.exec(nome);
+    if (ml) { escalaMl = escalaPorMl(Number(ml[1])); continue; }
+    if (ehAdicionalDeTamanho(nome)) {
+      if (/extra grande|gigante|familia/.test(nome)) escala *= 1.3;
+      else if (/grande/.test(nome)) escala *= 1.2;
+      else if (/media/.test(nome)) escala *= 1.02;
+      else if (/pequena|broto/.test(nome)) escala *= 0.84;
+      continue;
+    }
+    if (/carne extra|hamburguer extra|file extra|proteina extra/.test(nome)) escala *= 1 + 0.08 * qty;
+    adicionais += qty;
+  }
+  if (escalaMl !== null) escala *= escalaMl;
+  escala *= 1 + Math.min(0.14, adicionais * 0.02);
+  return Math.max(0.72, Math.min(1.45, escala));
+}
+const visualPackPromises = {};
+function ensureVisualPack(segmento) {
+  if (window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento]) return Promise.resolve();
+  if (!visualPackPromises[segmento]) {
+    visualPackPromises[segmento] = new Promise((resolve) => {
+      const script = document.createElement('script');
+      script.src = `/cliente/visual-${segmento}.js?v=${VISUAL_VERSION}`;
+      script.onload = () => resolve();
+      script.onerror = () => resolve();
+      document.head.appendChild(script);
+    });
+  }
+  return visualPackPromises[segmento];
+}
+/* Posição/tamanho de cada camada sobre a base (% do palco). Repetir a
+   quantidade desloca e gira a camada: 3 ovos = 3 ovos visíveis. */
+const POSICAO_CAMADA = {
+  ovo: [50, 36, 44], bacon: [50, 27, 62], queijo: [50, 45, 66],
+  alfaceTomate: [50, 61, 66], cebola: [40, 31, 40], molho: [61, 55, 42],
+  calabresa: [50, 42, 68], borda: [50, 87, 56], frango: [47, 41, 60],
+  milho: [57, 53, 56], catupiry: [50, 48, 62], morango: [37, 35, 50],
+  banana: [63, 37, 50], granola: [50, 59, 54], leite: [50, 44, 64],
+  chocolate: [52, 51, 60], fritas: [69, 63, 48], salada: [31, 33, 46],
+  farofa: [35, 65, 44],
+};
+const DESLOCAMENTO_REPETICAO = [[0, 0], [-15, 11], [15, 9], [-9, -13], [11, 15], [0, 18]];
+
+function mountVisualRealista(container, product, categoryName, segmento, chosen) {
+  const palco = container.querySelector('.vr-palco');
+  const baseImg = container.querySelector('.vr-base');
+  const camadasEl = container.querySelector('.vr-camadas');
+  const selosEl = container.querySelector('.vr-selos');
+  const sombra = container.querySelector('.vr-sombra');
+  const fotoPropria = !!(product && product.image);
+  let panX = 0; let panY = 0; let zoom = 1;
+  let escalaModelo = escalaDoModelo(product, chosen);
+  let arrastando = false;
+  const ponteiros = new Map();
+  let distanciaPinca = 0;
+
+  function aplicarTransform() {
+    const inclinacaoY = Math.max(-22, Math.min(22, panX * 0.14));
+    const inclinacaoX = Math.max(-16, Math.min(16, -panY * 0.11));
+    palco.style.transition = arrastando ? 'none' : 'transform 0.45s cubic-bezier(0.22, 1, 0.36, 1)';
+    palco.style.transform = `translate(${panX}px, ${panY}px) scale(${(zoom * escalaModelo).toFixed(3)}) rotateX(${inclinacaoX.toFixed(1)}deg) rotateY(${inclinacaoY.toFixed(1)}deg)`;
+    sombra.style.transform = `translate(calc(-50% + ${(-panX * 0.35).toFixed(1)}px), 0) scale(${(zoom * escalaModelo).toFixed(3)})`;
+    sombra.style.opacity = String(Math.max(0.35, 0.85 - Math.abs(panY) / 220));
+  }
+  function limitarPan() {
+    panX = Math.max(-110, Math.min(110, panX));
+    panY = Math.max(-85, Math.min(85, panY));
+  }
+  function limitarZoom() { zoom = Math.max(0.7, Math.min(2.4, zoom)); }
+  function centralizar() { panX = 0; panY = 0; zoom = 1; aplicarTransform(); }
+
+  container.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    ponteiros.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    container.setPointerCapture(e.pointerId);
+    arrastando = true;
+    container.classList.add('vr-mexeu');
+    if (ponteiros.size === 2) {
+      const [a, b] = [...ponteiros.values()];
+      distanciaPinca = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+  });
+  container.addEventListener('pointermove', (e) => {
+    const anterior = ponteiros.get(e.pointerId);
+    if (!anterior) return;
+    const dx = e.clientX - anterior.x;
+    const dy = e.clientY - anterior.y;
+    ponteiros.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (ponteiros.size === 2) {
+      const [a, b] = [...ponteiros.values()];
+      const distancia = Math.hypot(a.x - b.x, a.y - b.y);
+      if (distanciaPinca > 0) zoom *= distancia / distanciaPinca;
+      distanciaPinca = distancia;
+      panX += dx / 2; panY += dy / 2;
+      limitarZoom();
+    } else {
+      panX += dx; panY += dy; /* movimentação livre: cima, baixo e lados */
+    }
+    limitarPan();
+    aplicarTransform();
+  });
+  const soltar = (e) => {
+    ponteiros.delete(e.pointerId);
+    if (!ponteiros.size) { arrastando = false; aplicarTransform(); }
+  };
+  container.addEventListener('pointerup', soltar);
+  container.addEventListener('pointercancel', soltar);
+  container.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    zoom *= Math.exp(-e.deltaY * 0.0015);
+    limitarZoom();
+    aplicarTransform();
+  }, { passive: false });
+  container.addEventListener('dblclick', centralizar);
+  container.querySelector('[data-vr-reset]').addEventListener('click', centralizar);
+  container.querySelectorAll('[data-vr-zoom]').forEach((btn) => btn.addEventListener('click', () => {
+    zoom *= Number(btn.dataset.vrZoom) > 0 ? 1.2 : 1 / 1.2;
+    limitarZoom();
+    aplicarTransform();
+  }));
+
+  function update() {
+    escalaModelo = escalaDoModelo(product, chosen);
+    aplicarTransform();
+    const pack = window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento];
+    const desejadas = new Map();
+    const selos = [];
+    for (const addon of product.addons) {
+      const qty = chosen[addon.id] || 0;
+      if (!qty) continue;
+      const camada = camadaDoAdicional(segmento, addon.name);
+      const temImagem = camada && pack && pack.camadas && pack.camadas[camada];
+      if (temImagem) {
+        const visiveis = Math.min(qty, DESLOCAMENTO_REPETICAO.length);
+        for (let i = 0; i < visiveis; i++) {
+          desejadas.set(`${addon.id}:${i}`, { camada, indice: i });
+        }
+        if (qty > visiveis) selos.push(`${addon.name} ×${qty}`);
+      } else if (!camada || pack) {
+        /* Sem camada conhecida (ou pack já carregado sem ela): selo
+           discreto com nome e quantidade, nunca quebra o visual. */
+        selos.push(qty > 1 ? `${addon.name} ×${qty}` : addon.name);
+      }
+    }
+    for (const el of [...camadasEl.children]) {
+      if (!desejadas.has(el.dataset.chave)) el.remove();
+    }
+    const existentes = new Set([...camadasEl.children].map((el) => el.dataset.chave));
+    let ordem = 0;
+    for (const [chave, { camada, indice }] of desejadas) {
+      ordem++;
+      if (existentes.has(chave)) continue;
+      const [x, y, largura] = POSICAO_CAMADA[camada] || [50, 48, 56];
+      const [dx, dy] = DESLOCAMENTO_REPETICAO[indice];
+      const img = document.createElement('img');
+      img.className = 'vr-camada';
+      img.alt = '';
+      img.src = pack.camadas[camada];
+      img.dataset.chave = chave;
+      img.style.left = `${x + dx}%`;
+      img.style.top = `${y + dy}%`;
+      img.style.width = `${largura * Math.max(0.72, 1 - indice * 0.09)}%`;
+      img.style.zIndex = String(ordem);
+      img.style.transform = `translate(-50%, -50%) rotate(${indice * 24 - 12}deg) translateZ(${8 + ordem * 7}px)`;
+      camadasEl.appendChild(img);
+    }
+    selosEl.innerHTML = selos.map((texto) => `<span class="vr-selo">${esc(texto)}</span>`).join('');
+  }
+
+  if (!fotoPropria) {
+    ensureVisualPack(segmento).then(() => {
+      if (!container.isConnected) return;
+      const pack = window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento];
+      if (pack && pack.base) {
+        const ehSobremesa = segmento === 'generico'
+          && /sobremesa|doce|brownie|bolo|sorvete/.test(plainText(`${product.name} ${categoryName}`));
+        baseImg.src = ehSobremesa && pack.baseSobremesa ? pack.baseSobremesa : pack.base;
+      }
+      update();
+    });
+  } else if (product.addons.length) {
+    ensureVisualPack(segmento).then(() => { if (container.isConnected) update(); });
+  }
+  aplicarTransform();
+  update();
+  return { update, dispose() { ponteiros.clear(); } };
 }
 
 function openProduct(productId) {
@@ -349,13 +613,29 @@ function openProduct(productId) {
   if (!product) return;
   const chosen = {};
   let qty = 1;
-  const isBurger = product.modelKind === 'burger';
+  const categoryName = categoryNameOf(product.id);
+  const segmento = segmentoDoProduto(product, categoryName);
+  const ehBebida = /bebida|refrigerante|suco|agua|cerveja/.test(plainText(`${product.name} ${categoryName}`));
+  const mostrarVisual = !!product.image || !ehBebida;
 
   openSheet(`
     <h2>${esc(product.name)}</h2>
     <p class="desc">${esc(product.description)}</p>
-    <img class="product-photo" src="${esc(productImageUrl(product, categoryNameOf(product.id)))}" alt="${esc(product.name)}">
-    ${isBurger ? '<div class="viewer3d" id="viewer3d"><div class="hint">Arraste para girar · os adicionais aparecem no lanche</div></div>' : ''}
+    ${mostrarVisual ? `
+    <div class="visual-realista" id="visualRealista" data-segmento="${segmento}" role="img" aria-label="Visual de ${esc(product.name)}: arraste para mover, pinça para zoom">
+      <div class="vr-sombra" aria-hidden="true"></div>
+      <div class="vr-palco">
+        <img class="vr-base ${product.image ? 'vr-foto-propria' : 'vr-base-segmento'}" src="${esc(product.image ? imageUrl(product.image) : productImageUrl(product, categoryName))}" alt="${esc(product.name)}" draggable="false">
+        <div class="vr-camadas" aria-hidden="true"></div>
+      </div>
+      <div class="vr-selos" aria-hidden="true"></div>
+      <div class="vr-controles">
+        <button type="button" data-vr-zoom="-1" aria-label="Diminuir zoom">−</button>
+        <button type="button" data-vr-reset>Centralizar</button>
+        <button type="button" data-vr-zoom="1" aria-label="Aumentar zoom">+</button>
+      </div>
+      <div class="vr-dica">Arraste para mover · pinça ou rolagem para zoom · os adicionais aparecem no prato</div>
+    </div>` : `<img class="product-photo" src="${esc(productImageUrl(product, categoryName))}" alt="${esc(product.name)}">`}
     <div id="addonList">
       ${product.addons.map((a) => `
         <div class="addon-row">
@@ -398,7 +678,7 @@ function openProduct(productId) {
       addBtn.textContent = `Adicionar ao pedido · ${money(lineTotal())}`;
       addBtn.disabled = false;
     }
-    if (state.burgerView) state.burgerView.update(layersFromAddons(product, chosen));
+    if (state.productView) state.productView.update();
   }
   sheetContent.querySelectorAll('[data-inc]').forEach((btn) => btn.addEventListener('click', () => {
     const id = Number(btn.dataset.inc);
@@ -428,28 +708,10 @@ function openProduct(productId) {
   });
   refresh();
 
-  if (isBurger) {
-    const container = document.getElementById('viewer3d');
-    import('/cliente/burger3d.js').then((mod) => {
-      if (sheetBackdrop.hidden) return;
-      try {
-        state.burgerView = mod.mountBurger3D(container, layersFromAddons(product, chosen));
-      } catch { drawLayerFallback(container, layersFromAddons(product, chosen)); }
-    }).catch(() => drawLayerFallback(container, layersFromAddons(product, chosen)));
+  if (mostrarVisual) {
+    const container = document.getElementById('visualRealista');
+    if (container) state.productView = mountVisualRealista(container, product, categoryName, segmento, chosen);
   }
-}
-
-function drawLayerFallback(container, layers) {
-  const layer = (color, w, h) => `<div class="layer" style="background:${color};width:${w}px;height:${h}px"></div>`;
-  let html = layer('#dd943f', 150, 26);
-  for (let i = 0; i < (layers.bacon || 0); i++) html += layer('#a63a2e', 170, 8);
-  for (let i = 0; i < (layers.egg || 0); i++) html += layer('#fff6e8', 140, 10);
-  if (layers.tomato) html += layer('#d63c2a', 140, 10);
-  if (layers.lettuce) html += layer('#6abe30', 165, 8);
-  for (let i = 0; i < 1 + (layers.cheese || 0); i++) html += layer('#f5a623', 160, 7);
-  html += layer('#5a3320', 155, 22);
-  html += layer('#dd943f', 150, 16);
-  container.innerHTML = `<div class="layers-fallback">${html}</div>`;
 }
 
 /* ---------- checkout ---------- */

@@ -4,13 +4,14 @@
  *    texto — o repositório não carrega binários) para public/cliente/assets/.
  *    O arquivo é lido como TEXTO e interpretado por expressão regular;
  *    nenhum código dele é executado.
- * 2. Copia o three.module.min.js do pacote `three` (npm) para
- *    public/cliente/ (o 3D carrega sob demanda, só ao abrir um burger).
+ * O visual do produto é foto fotorrealista embutida em texto nos
+ * arquivos public/cliente/visual-<segmento>.js (carregados sob demanda
+ * ao abrir o produto); nenhum modelo desenhado é copiado no build.
  *
  * Procura o assets-data.js em: ./src/, ../src/ (mesmo repositório da versão
  * Node) e ../cardapio-digital-externo/src/ (workspace local).
  */
-import { readFile, writeFile, mkdir, copyFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,11 +54,3 @@ if (!count) {
   process.exit(1);
 }
 console.log(`${count} fotos extraídas (${totalBytes} bytes) de ${sourcePath}`);
-
-const threeSrc = path.join(root, 'node_modules', 'three', 'build', 'three.module.min.js');
-if (!existsSync(threeSrc)) {
-  console.error('three.module.min.js não encontrado. Rode `npm install` antes do build.');
-  process.exit(1);
-}
-await copyFile(threeSrc, path.join(root, 'public', 'cliente', 'three.module.min.js'));
-console.log('three.module.min.js copiado para public/cliente/');
