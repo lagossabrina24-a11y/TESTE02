@@ -55,7 +55,7 @@ function ensurePizzaImages() {
   if (!pizzaImagesPromise) {
     pizzaImagesPromise = new Promise((resolve) => {
       const script = document.createElement('script');
-      script.src = '/cliente/pizza-images.js?v=20261223z';
+      script.src = '/cliente/pizza-images.js?v=20261223aa';
       script.onload = () => resolve();
       script.onerror = () => resolve();
       document.head.appendChild(script);
@@ -92,7 +92,7 @@ function productImageUrl(product, categoryName) {
 }
 function categoryNameOf(productId) {
   for (const cat of (state.menu ? state.menu.categories : [])) {
-    if (cat.products.some((p) => p.id === productId)) return cat.name;
+    if (cat.products.some((p) => String(p.id) === String(productId))) return cat.name;
   }
   return '';
 }
@@ -224,10 +224,10 @@ function drawMenu() {
       <h2 class="cat-title">${esc(cat.name)}</h2>
       <div class="product-grid ${s.productLayout === 'grade' ? 'layout-grade' : 'layout-lista'}">
         ${cat.products.map((p) => `
-          <button class="product-card ${p.available ? '' : 'unavailable'}" type="button" data-product="${p.id}" ${p.available ? '' : 'disabled'}>
+          <button class="product-card ${p.builder ? 'monte-card' : ''} ${p.available ? '' : 'unavailable'}" type="button" data-product="${p.id}" ${p.available ? '' : 'disabled'}>
             <img src="${esc(productImageUrl(p, cat.name))}" alt="${esc(p.name)}" loading="lazy">
             <span class="info">
-              <h3>${esc(p.name)}</h3>
+              <h3>${esc(p.name)}${p.builder ? ' <span class="monte-selo">Monte do seu jeito</span>' : ''}</h3>
               <p>${esc(p.description)}</p>
               <div class="price">${money(p.priceCents)}${p.available ? '' : ' · indisponível'}</div>
             </span>
@@ -244,7 +244,7 @@ function drawMenu() {
     el.setSelectionRange(el.value.length, el.value.length);
   });
   app.querySelectorAll('[data-product]').forEach((btn) => {
-    btn.addEventListener('click', () => openProduct(Number(btn.dataset.product)));
+    btn.addEventListener('click', () => openProduct(btn.dataset.product));
   });
   updateCartBar();
 }
@@ -303,7 +303,7 @@ function storeHero(s) {
 
 function findProduct(id) {
   for (const cat of state.menu.categories) {
-    const p = cat.products.find((x) => x.id === id);
+    const p = cat.products.find((x) => String(x.id) === String(id));
     if (p) return p;
   }
   return null;
@@ -339,7 +339,7 @@ function updateCartBar() {
    (rejeitado no aparelho). Segmento automático (loja/produto/
    categoria); foto própria do dono é prioridade na lista e
    fallback enquanto as camadas carregam. */
-const VISUAL_VERSION = '20261223z';
+const VISUAL_VERSION = '20261223aa';
 function segmentoDoProduto(product, categoryName) {
   const loja = state.store || {};
   const prod = plainText(product && product.name);
@@ -911,7 +911,7 @@ function openProduct(productId) {
       return;
     }
     if (pilula) {
-      const id = Number(pilula.dataset.tamanho);
+      const id = pilula.dataset.tamanho;
       const jaEscolhido = !!chosen[id];
       for (const a of product.addons) {
         if (etapaDoAdicional(segmento, a.name) === 'tamanho') chosen[a.id] = 0;
@@ -941,8 +941,8 @@ function openProduct(productId) {
       return;
     }
     if (inc || dec) {
-      const id = Number((inc || dec).dataset.inc || (inc || dec).dataset.dec);
-      const addon = product.addons.find((a) => a.id === id);
+      const id = (inc || dec).dataset.inc || (inc || dec).dataset.dec;
+      const addon = product.addons.find((a) => String(a.id) === String(id));
       if (!addon) return;
       chosen[id] = inc
         ? Math.min(addon.maxQty, (chosen[id] || 0) + 1)

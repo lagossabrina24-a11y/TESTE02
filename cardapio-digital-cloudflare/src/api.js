@@ -204,7 +204,125 @@ function storeSuspended() {
   return fail(403, 'Esta loja está temporariamente indisponível na plataforma.', 'store_suspended');
 }
 
-async function menuFor(db, store) {
+
+/* ---------- montador automatico no cardapio do cliente ----------
+   Toda loja de pizzaria/hamburgueria/acaiteria/restaurante ganha a
+   entrada "Monte sua pizza/lanche/acai/prato" no topo do cardapio
+   publico, sem o dono precisar criar produto (era o defeito: loja
+   real sem produto "monte" nunca mostrava o fluxo). Preco base =
+   menor preco de produto do segmento (bebida/sobremesa fora) ou o
+   preco do produto monte cadastrado, se existir. Adicionais = os
+   REAIS da loja (uniao de todos os produtos, sem duplicar nome);
+   loja sem nenhum adicional usa as coberturas padrao do visual
+   como incluidas (preco 0, nunca preco inventado) e a escolha vai
+   nomeada no pedido/WhatsApp. O pedido do montador e validado e
+   recalculado aqui no servidor, igual ao resto. */
+const BUILDER_DEFS = {
+  pizzaria: {
+    name: 'Monte sua pizza',
+    description: 'Massa, molho e mussarela — coberturas do seu jeito',
+    baseIngredients: ['Massa', 'Molho de tomate', 'Mussarela'],
+    freeToppings: ['Calabresa', 'Cebola', 'Tomate', 'Manjericão', 'Azeitona', 'Presunto',
+      'Bacon', 'Frango', 'Milho', 'Catupiry', 'Orégano', 'Pimentão', 'Cogumelo', 'Ovo', 'Palmito'],
+  },
+  hamburgueria: {
+    name: 'Monte seu lanche',
+    description: 'Pão, carne e queijo — adicionais do seu jeito',
+    baseIngredients: ['Pão brioche', 'Carne', 'Queijo'],
+    freeToppings: ['Ovo', 'Bacon', 'Alface', 'Tomate', 'Cebola', 'Molho da casa', 'Batata frita'],
+  },
+  acaiteria: {
+    name: 'Monte seu açaí',
+    description: 'Açaí cremoso — coberturas do seu jeito',
+    baseIngredients: ['Açaí'],
+    freeToppings: ['Morango', 'Banana', 'Granola', 'Leite ninho', 'Leite condensado', 'Chocolate'],
+  },
+  restaurante: {
+    name: 'Monte seu prato',
+    description: 'Arroz e feijão — acompanhamentos do seu jeito',
+    baseIngredients: ['Arroz', 'Feijão'],
+    freeToppings: ['Carne', 'Frango', 'Ovo', 'Batata frita', 'Salada', 'Farofa'],
+  },
+};
+function plainKey(value) {
+  return String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+function builderSegment(store, products) {
+  const nomeLoja = plainKey(store.name);
+  if (store.theme === 'acai-roxo' || /acai/.test(nomeLoja)) return 'acaiteria';
+  if (BUILDER_DEFS[store.kind]) return store.kind;
+  if (/pizza/.test(nomeLoja)) return 'pizzaria';
+  if (products.some((p) => /acai/.test(plainKey(`${p.name} ${p.categoryName || ''}`)))) return 'acaiteria';
+  if (products.some((p) => /pizza/.test(plainKey(`${p.name} ${p.categoryName || ''}`)))) return 'pizzaria';
+  return null;
+}
+const BUILDER_EXCLUDE = /bebida|refrigerante|suco|agua|cerveja|sobremesa|doce|sorvete|milk/;
+function builderFromData(store, products) {
+  const segment = builderSegment(store, products);
+  if (!segment) return null;
+  const def = BUILDER_DEFS[segment];
+  const elegiveis = products.filter((p) => p.available && p.priceCents > 0
+    && !BUILDER_EXCLUDE.test(plainKey(`${p.categoryName || ''} ${p.name}`)));
+  if (!elegiveis.length) return null;
+  const existente = elegiveis.find((p) => /monte|montar|montagem|do seu jeito/.test(plainKey(p.name)));
+  const priceCents = existente ? existente.priceCents
+    : Math.min(...elegiveis.map((p) => p.priceCents));
+  const porNome = new Map();
+  for (const prod of elegiveis) {
+    for (const a of prod.addons || []) {
+      const chave = plainKey(a.name).trim();
+      if (!chave) continue;
+      const atual = porNome.get(chave);
+      if (!atual || a.priceCents < atual.priceCents) {
+        porNome.set(chave, {
+          id: a.id, name: a.name, priceCents: a.priceCents,
+          maxQty: Math.max(1, a.maxQty || 1),
+        });
+      } else if ((a.maxQty || 1) > atual.maxQty) {
+        atual.maxQty = a.maxQty;
+      }
+    }
+  }
+  let addons = [...porNome.values()];
+  if (!addons.length) {
+    addons = def.freeToppings.map((name) => ({
+      id: `livre:${slugify(name)}`, name, priceCents: 0, maxQty: 3,
+    }));
+  }
+  return {
+    segment, name: def.name, description: def.description, priceCents, addons,
+    existingId: existente ? existente.id : null,
+    baseIngredients: existente && existente.baseIngredients && existente.baseIngredients.length
+      ? existente.baseIngredients : def.baseIngredients,
+  };
+}
+async function builderForStore(db, store) {
+  const rows = await all(db, `
+    SELECT c.name AS cname, p.id AS pid, p.name AS pname, p.description,
+           p.price_cents, p.available, p.base_ingredients,
+           a.id AS aid, a.name AS aname, a.price_cents AS aprice, a.max_qty
+    FROM categories c
+    LEFT JOIN products p ON p.category_id = c.id
+    LEFT JOIN addons a ON a.product_id = p.id
+    WHERE c.establishment_id = ?`, store.id);
+  const byProd = new Map();
+  for (const r of rows) {
+    if (!r.pid) continue;
+    let prod = byProd.get(r.pid);
+    if (!prod) {
+      prod = {
+        id: r.pid, name: r.pname, description: r.description, priceCents: r.price_cents,
+        available: !!r.available, categoryName: r.cname, addons: [],
+        baseIngredients: baseIngredientsOf(r),
+      };
+      byProd.set(r.pid, prod);
+    }
+    if (r.aid) prod.addons.push({ id: r.aid, name: r.aname, priceCents: r.aprice, maxQty: r.max_qty });
+  }
+  return builderFromData(store, [...byProd.values()]);
+}
+
+async function menuFor(db, store, publico = false) {
   const rows = await all(db, `
     SELECT c.id AS cid, c.name AS cname,
            p.id AS pid, p.name AS pname, p.description, p.price_cents, p.image, p.model_kind, p.available, p.base_ingredients,
@@ -230,6 +348,27 @@ async function menuFor(db, store) {
       byProd.set(r.pid, prod); cat.products.push(prod);
     }
     if (r.aid) prod.addons.push({ id: r.aid, name: r.aname, priceCents: r.aprice, maxQty: r.max_qty });
+  }
+  if (publico) {
+    const flat = categories.flatMap((cat) => cat.products.map((p) => ({ ...p, categoryName: cat.name })));
+    const builder = builderFromData(store, flat);
+    if (builder) {
+      let entry;
+      if (builder.existingId) {
+        for (const cat of categories) {
+          const idx = cat.products.findIndex((p) => p.id === builder.existingId);
+          if (idx >= 0) { [entry] = cat.products.splice(idx, 1); break; }
+        }
+        entry = { ...entry, addons: builder.addons, baseIngredients: builder.baseIngredients, builder: true };
+      } else {
+        entry = {
+          id: 'monte', name: builder.name, description: builder.description,
+          priceCents: builder.priceCents, image: '', modelKind: 'plate', available: true,
+          addons: builder.addons, baseIngredients: builder.baseIngredients, builder: true,
+        };
+      }
+      categories.unshift({ id: 'monte', name: 'Monte do seu jeito', products: [entry] });
+    }
   }
   return { store: publicStore(store), categories };
 }
@@ -394,15 +533,56 @@ function defaultTableStatements(storeId) {
  */
 async function priceOrderLines(db, store, itemsIn) {
   const productIds = [...new Set(itemsIn.map((it) => Number(it.productId)).filter((n) => Number.isInteger(n) && n > 0))];
-  if (!productIds.length) return { error: fail(400, 'Um dos produtos não está disponível nesta loja.', 'product_unavailable') };
+  const temMonte = itemsIn.some((it) => String(it.productId) === 'monte');
+  if (!productIds.length && !temMonte) return { error: fail(400, 'Um dos produtos não está disponível nesta loja.', 'product_unavailable') };
   const marks = productIds.map(() => '?').join(',');
-  const productRows = await all(db, `SELECT * FROM products WHERE establishment_id = ? AND id IN (${marks})`, store.id, ...productIds);
-  const addonRows = await all(db, `SELECT * FROM addons WHERE product_id IN (${marks})`, ...productIds);
+  const productRows = productIds.length
+    ? await all(db, `SELECT * FROM products WHERE establishment_id = ? AND id IN (${marks})`, store.id, ...productIds) : [];
+  const addonRows = productIds.length
+    ? await all(db, `SELECT * FROM addons WHERE product_id IN (${marks})`, ...productIds) : [];
   const productById = new Map(productRows.map((p) => [p.id, p]));
   const addonById = new Map(addonRows.map((a) => [a.id, a]));
   const lines = [];
   let subtotal = 0;
+  let builderCache;
   for (const it of itemsIn) {
+    /* Montador automatico: preco base e adicionais (reais da loja ou
+       coberturas incluidas sem preco) recalculados/validados aqui. */
+    const produtoExistente = productById.get(Number(it.productId));
+    if (String(it.productId) === 'monte'
+      || (produtoExistente && /monte|montar|montagem|do seu jeito/.test(plainKey(produtoExistente.name)))) {
+      if (builderCache === undefined) builderCache = await builderForStore(db, store);
+      const builder = builderCache;
+      if (!builder || (builder.existingId && builder.existingId !== Number(it.productId))) {
+        return { error: fail(400, 'Um dos produtos não está disponível nesta loja.', 'product_unavailable') };
+      }
+      const qty = intIn(it.qty, 1, 50, 1);
+      const byId = new Map(builder.addons.map((a) => [String(a.id), a]));
+      const addons = [];
+      let addonsTotal = 0;
+      for (const ad of Array.isArray(it.addons) ? it.addons : []) {
+        const addon = byId.get(String(ad.addonId));
+        if (!addon) return { error: fail(400, 'Adicional inválido para este produto.', 'addon_invalid') };
+        if (Number(ad.qty) > addon.maxQty) return { error: fail(400, `Quantidade do adicional "${addon.name}" acima do máximo (${addon.maxQty}).`, 'addon_qty') };
+        const aq = intIn(ad.qty, 1, addon.maxQty, 1);
+        addons.push({ name: addon.name, priceCents: addon.priceCents, qty: aq });
+        addonsTotal += addon.priceCents * aq;
+      }
+      const removidos = parseBaseIngredients(it.removedIngredients)
+        .filter((nome) => builder.baseIngredients.some((b) => b.toLowerCase() === nome.toLowerCase()))
+        .map((nome) => builder.baseIngredients.find((b) => b.toLowerCase() === nome.toLowerCase()));
+      const lineTotal = (builder.priceCents + addonsTotal) * qty;
+      subtotal += lineTotal;
+      lines.push({
+        product: {
+          id: builder.existingId || null,
+          name: produtoExistente ? produtoExistente.name : builder.name,
+          price_cents: builder.priceCents,
+        },
+        qty, addons, lineTotal, note: str(it.note, 200), removedIngredients: removidos,
+      });
+      continue;
+    }
     const product = productById.get(Number(it.productId));
     if (!product || !product.available) return { error: fail(400, 'Um dos produtos não está disponível nesta loja.', 'product_unavailable') };
     const qty = intIn(it.qty, 1, 50, 1);
@@ -1306,7 +1486,7 @@ export async function handleApi(env, request, url) {
     const store = await getStoreBySlug(db, seg[2]);
     if (!store) return fail(404, 'Loja não encontrada.', 'not_found');
     if (store.suspended) return storeSuspended();
-    return json(200, await menuFor(db, store));
+    return json(200, await menuFor(db, store, true));
   }
 
   // --- avaliação pós-entrega (só quem comprou, uma vez, pelo código) ---

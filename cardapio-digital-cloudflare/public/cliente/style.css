@@ -85,6 +85,13 @@ body {
 .product-card p { margin: 0; color: var(--ink-dim); font-size: 13px; line-height: 1.35; }
 .price { color: var(--accent-2); font-weight: 800; margin-top: 8px; font-size: 16px; }
 .unavailable { opacity: 0.55; }
+/* Entrada automática do montador, em destaque no topo do cardápio */
+.monte-card { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.monte-selo {
+  display: inline-block; vertical-align: 2px; margin-left: 6px;
+  background: var(--accent); color: var(--on-accent);
+  font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px;
+}
 
 .store-list { display: grid; gap: 12px; }
 .store-card {

@@ -1270,7 +1270,7 @@ try {
     && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2);
   check('camadas: dica e aria de inclinar; versao atualizada',
     r.text.includes('Arraste para inclinar') && r.text.includes('Produto montado em camadas')
-    && r.text.includes("VISUAL_VERSION = '20261223z'"));
+    && r.text.includes("VISUAL_VERSION = '20261223aa'"));
   check('montador: etapas por nicho com adicionais reais mapeados por palavra-chave',
     r.text.includes('ETAPAS_POR_SEGMENTO') && r.text.includes('etapaDoAdicional')
     && r.text.includes("titulo: 'Pão'") && r.text.includes("titulo: 'Carne'")
@@ -1342,7 +1342,7 @@ try {
     && !r.text.includes('.vr-base-alt'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versao nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261223z') && r.text.includes('/cliente/style.css?v=20261223z'));
+    && r.text.includes('/cliente/app.js?v=20261223aa') && r.text.includes('/cliente/style.css?v=20261223aa'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 
@@ -1417,6 +1417,77 @@ try {
     check('camadas: ingredientes base montam e excluem no visual',
       r.text.includes('baseIngredients') && r.text.includes('removidos')
       && r.text.includes('ESTRUTURA'));
+  }
+
+
+  /* montador automatico: loja real sem produto "monte" ganha a entrada
+     no topo do cardapio publico, com adicionais reais da loja (uniao)
+     e preco base = menor produto do segmento; pedido recalculado. */
+  {
+    r = await req('GET', '/api/stores/brasa-burger/menu');
+    const monte = r.data.categories[0].products[0];
+    check('montador automatico no topo do cardapio (hamburgueria)',
+      r.data.categories[0].name === 'Monte do seu jeito' && monte.id === 'monte'
+      && monte.name === 'Monte seu lanche' && monte.builder === true
+      && monte.addons.length > 0 && monte.addons.every((a) => typeof a.id === 'number'),
+      JSON.stringify(r.data.categories[0]).slice(0, 300));
+    const monteAddon = monte.addons[0];
+    r = await req('POST', '/api/stores/brasa-burger/orders', {
+      body: {
+        customerName: 'Cliente Monte', customerWhatsapp: '11999998888', fulfillment: 'retirada',
+        paymentMethod: 'dinheiro',
+        items: [{ productId: 'monte', qty: 1, addons: [{ addonId: monteAddon.id, qty: 1 }] }],
+      },
+    });
+    check('pedido do montador recalcula base + adicional real + taxa',
+      r.status === 201 && r.data.order.items[0].productName === 'Monte seu lanche'
+      && r.data.order.totalCents === monte.priceCents + monteAddon.priceCents + 99,
+      JSON.stringify(r.data).slice(0, 300));
+    r = await req('POST', '/api/stores/brasa-burger/orders', {
+      body: {
+        customerName: 'Cliente Monte', customerWhatsapp: '11999998888', fulfillment: 'retirada',
+        paymentMethod: 'dinheiro',
+        items: [{ productId: 'monte', qty: 1, addons: [{ addonId: 'livre:calabresa', qty: 1 }] }],
+      },
+    });
+    check('montador com adicional inventado e recusado', r.status === 400 && r.data.code === 'addon_invalid');
+
+    /* pizzaria sem nenhum adicional: coberturas padrao incluidas (0),
+       escolha nomeada no pedido, sem preco inventado */
+    r = await req('POST', '/api/stores/register', {
+      body: { name: 'Pizza Sem Adicional', slug: 'pizza-sem-adicional', kind: 'pizzaria', whatsapp: '(11) 96666-1111', password: 'pizza123' },
+    });
+    const semCookie = cookieOf(r, 'session');
+    const semId = r.data.store.id;
+    r = await req('GET', `/api/owner/${semId}/categories`, { cookie: semCookie });
+    const semCat = r.data.categories[0].id;
+    await req('POST', `/api/owner/${semId}/products`, {
+      cookie: semCookie,
+      body: { categoryId: semCat, name: 'Mussarela', description: 'Mussarela, tomate e orégano', priceCents: 4500, addons: [] },
+    });
+    r = await req('GET', '/api/stores/pizza-sem-adicional/menu');
+    const montePizza = r.data.categories[0].products[0];
+    check('pizzaria sem adicionais ganha Monte sua pizza com coberturas incluidas',
+      montePizza.name === 'Monte sua pizza' && montePizza.priceCents === 4500
+      && montePizza.addons.length >= 10
+      && montePizza.addons.every((a) => a.priceCents === 0 && String(a.id).startsWith('livre:')),
+      JSON.stringify(montePizza).slice(0, 300));
+    const calabresaLivre = montePizza.addons.find((a) => a.name === 'Calabresa');
+    r = await req('POST', '/api/stores/pizza-sem-adicional/orders', {
+      body: {
+        customerName: 'Cliente Monte', customerWhatsapp: '11999998888', fulfillment: 'retirada',
+        paymentMethod: 'dinheiro',
+        items: [{ productId: 'monte', qty: 1, removedIngredients: ['Mussarela'], addons: [{ addonId: calabresaLivre.id, qty: 1 }] }],
+      },
+    });
+    check('pedido monte sem adicionais: cobertura incluida nomeada, total so base + taxa',
+      r.status === 201 && r.data.order.totalCents === 4500 + 99
+      && r.data.order.items[0].addons[0].name === 'Calabresa'
+      && r.data.order.items[0].removedIngredients.join('|') === 'Mussarela',
+      JSON.stringify(r.data).slice(0, 300));
+    r = await req('GET', `/api/owner/${semId}/products`, { cookie: semCookie });
+    check('montador automatico nao polui o painel do dono',
+      !r.data.categories.flatMap((c) => c.products).some((x) => x.id === 'monte'));
   }
 
   /* bootstrap completo: banco zerado (sem migrations) cria tabelas + lojas */
