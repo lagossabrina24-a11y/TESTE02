@@ -47,7 +47,7 @@ Nova versão (22/12/2026):
   recalculado no servidor e comanda sem taxa de R$ 0,99.
 - **Painel com menu lateral** (sidebar no computador, drawer no celular):
   Pedidos, Financeiro, Mesas e Comandas, Produtos, Categorias, Adicionais,
-  Estoque, Lista de Mercado, Avaliações, WhatsApp, Personalização,
+  Estoque, Lista de Mercado, Avaliações, Personalização,
   Importar Cardápio e Configurações. Toggle **abrir/fechar a loja** no
   topo, imposto no servidor: fechada, o cliente vê o aviso e o pedido dele
   é recusado (409); o lançamento manual do dono continua permitido.
@@ -132,9 +132,11 @@ Nova versão (22/12/2026):
 - **Financeiro**: informações em cima e, embaixo, o chat "Pergunte ao
   financeiro" num cartão bem delimitado (borda na cor de destaque, fundo
   próprio, histórico e campo dentro do cartão).
-- **IA do WhatsApp**: interruptor de preferência no painel, com status
-  honesto "não conectado — depende da API oficial do WhatsApp Business";
-  nada responde sozinho até a API oficial conectar.
+- **WhatsApp da loja**: número editável em Configurações; o pedido vai
+  pelo botão wa.me com o formulário completo. A preferência de IA do
+  WhatsApp (`whatsapp_ai_enabled`) continua guardada no servidor, sem
+  aba própria no painel; nada responde sozinho até a API oficial
+  conectar.
 - **Migrations 0005/0006** (`theme`, `product_layout`, `logo_upload_id`,
   `whatsapp_ai_enabled`, `dashboard_theme`, `dashboard_accent`): em banco
   já existente o bootstrap do Worker cria as colunas que faltarem (PRAGMA

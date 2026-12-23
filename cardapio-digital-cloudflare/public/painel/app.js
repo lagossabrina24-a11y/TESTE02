@@ -1,7 +1,7 @@
 'use strict';
 /* Painel do dono com menu lateral: pedidos (lançamento manual), financeiro
    com IA, mesas e comandas, produtos, categorias, adicionais, estoque,
-   lista de mercado, avaliações, WhatsApp, personalização (tema, layout,
+   lista de mercado, avaliações, personalização (tema, layout,
    logo e QR Code), importar cardápio por foto e configurações. */
 
 const app = document.getElementById('app');
@@ -165,12 +165,12 @@ const TABS = [
   ['inicio', 'Início'], ['pedidos', 'Pedidos'], ['financeiro', 'Financeiro'], ['salao', 'Mesas e Comandas'],
   ['produtos', 'Produtos'], ['categorias', 'Categorias'], ['adicionais', 'Adicionais'],
   ['estoque', 'Estoque'], ['mercado', 'Lista de Mercado'], ['avaliacoes', 'Avaliações'],
-  ['whatsapp', 'WhatsApp'], ['personalizacao', 'Personalização'],
+  ['personalizacao', 'Personalização'],
   ['importar', 'Importar Cardápio'], ['configuracoes', 'Configurações'],
 ];
 
-/* Salva configurações da loja (tema, layout, logo, abrir/fechar, IA do
-   WhatsApp) e atualiza o estado local com a resposta do servidor. */
+/* Salva configurações da loja (tema, layout, logo, abrir/fechar)
+   e atualiza o estado local com a resposta do servidor. */
 async function saveSettings(partial) {
   const data = await ownerApi('/store/settings', { method: 'PUT', body: partial });
   state.store = data.store;
@@ -322,7 +322,7 @@ function renderPanel() {
     inicio: renderHome, pedidos: renderOrders, financeiro: renderFinance, salao: renderSalao,
     produtos: renderProducts, categorias: renderCategories, adicionais: renderAddons,
     estoque: renderInventory, mercado: renderShopping, avaliacoes: renderReviews,
-    whatsapp: renderWhatsApp, personalizacao: renderPersonalizacao,
+    personalizacao: renderPersonalizacao,
     importar: renderImport, configuracoes: renderStoreSettings,
   };
   (renderers[state.tab] || renderHome)();
@@ -1610,65 +1610,6 @@ async function renderReviews() {
           ${r.comment ? `<div>${esc(r.comment)}</div>` : ''}
         </div>`).join('') || '<p><small class="dim">Nenhuma avaliação ainda. Elas chegam quando o cliente avalia após a entrega.</small></p>'}
       </div>`;
-  } catch (err) { tabError(err); }
-}
-
-/* ---------- WhatsApp, personalização e importação ---------- */
-async function renderWhatsApp() {
-  const box = document.getElementById('tabContent');
-  try {
-    const [{ store: s }, config] = await Promise.all([
-      ownerApi('/store'),
-      state.config ? Promise.resolve(state.config) : api('/api/config').catch(() => null),
-    ]);
-    state.store = s;
-    const apiConnected = !!(config && config.whatsapp && config.whatsapp.businessApiConfigured);
-    const digits = String(s.whatsapp || '').replace(/\D/g, '');
-    const waNumber = digits.length <= 11 ? `55${digits}` : digits;
-    box.innerHTML = `
-      <div class="card">
-        <h2>WhatsApp da loja</h2>
-        <p>Número que recebe os pedidos: <strong>${esc(s.whatsapp || 'não informado')}</strong></p>
-        <p><small class="dim">Para trocar o número, use a aba Configurações.</small></p>
-        ${digits ? `<div class="row-actions">
-          <a class="btn-whats" href="https://wa.me/${esc(waNumber)}?text=${encodeURIComponent(`Olá! Quero fazer um pedido na ${s.name}.`)}" target="_blank" rel="noopener">Testar conversa no WhatsApp</a>
-        </div>` : ''}
-      </div>
-      <div class="card">
-        <h2>Como os pedidos chegam hoje</h2>
-        ${apiConnected
-          ? '<div class="ok-box">API oficial do WhatsApp Business conectada: o pedido chega com botões de status (recebido, em preparação, saiu para entrega).</div>'
-          : `<div class="notice-box"><strong>Não conectado à API oficial do WhatsApp Business.</strong>
-             Hoje o pedido vai pelo botão que abre o WhatsApp com o formulário completo preenchido,
-             e as mensagens de status são enviadas manualmente pela aba Pedidos.
-             Os botões automáticos dependem da conexão oficial com a Meta.</div>`}
-      </div>
-      <div class="card">
-        <h2>IA do WhatsApp</h2>
-        <div id="waAiError"></div>
-        <label class="open-toggle">
-          <span>Responder clientes com IA no WhatsApp</span>
-          <input type="checkbox" id="waAiSwitch" ${s.whatsappAiEnabled ? 'checked' : ''}>
-          <span class="switch" aria-hidden="true"></span>
-        </label>
-        <p><small class="dim">Status: <strong>não conectado — depende da API oficial do WhatsApp Business</strong>.
-        ${apiConnected
-          ? 'A API está conectada; a preferência abaixo vale para o atendimento automático.'
-          : 'Este interruptor só guarda a sua preferência: quando a API oficial for conectada, a IA passa a responder se estiver ligado. Até lá, nada responde sozinho.'}</small></p>
-      </div>`;
-    document.getElementById('waAiSwitch').addEventListener('change', async (event) => {
-      const wanted = event.target.checked;
-      event.target.disabled = true;
-      try {
-        await saveSettings({ whatsappAiEnabled: wanted });
-        document.getElementById('waAiError').innerHTML = `<div class="ok-box">Preferência salva: IA do WhatsApp ${wanted ? 'ligada' : 'desligada'}${apiConnected ? '' : ' (vale quando a API oficial conectar)'}.</div>`;
-      } catch (err) {
-        event.target.checked = !wanted;
-        document.getElementById('waAiError').innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
-      } finally {
-        event.target.disabled = false;
-      }
-    });
   } catch (err) { tabError(err); }
 }
 

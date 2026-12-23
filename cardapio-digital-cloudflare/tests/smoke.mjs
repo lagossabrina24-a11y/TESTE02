@@ -1172,9 +1172,10 @@ try {
   check('painel com quadro de pedidos, lançamento manual e IA financeira',
     r.text.includes('Novos') && r.text.includes('Confirmados e preparando') && r.text.includes('Lançar pedido')
     && r.text.includes('Pergunte ao financeiro') && r.text.includes('Taxa de serviço'));
-  check('painel com menu lateral e abas novas (Personalização, Importar, WhatsApp)',
+  check('painel com menu lateral e abas novas (Personalização, Importar), sem aba WhatsApp',
     r.text.includes('sidebar') && r.text.includes('Personalização') && r.text.includes('Importar Cardápio')
-    && r.text.includes('Loja aberta') && r.text.includes('não conectado — depende da API oficial do WhatsApp Business'));
+    && r.text.includes('Loja aberta') && !r.text.includes("['whatsapp', 'WhatsApp']")
+    && !r.text.includes('renderWhatsApp'));
   check('OCR da importação com versão fixa, foto reduzida e limite de 90s por foto',
     r.text.includes('tesseract.js@5.1.0') && r.text.includes('tesseract.js-core@5.1.0')
     && r.text.includes('createWorker') && r.text.includes('OCR_TIMEOUT_MS = 90_000')
