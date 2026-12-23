@@ -189,27 +189,12 @@
       const ehEstrutura = (ESTRUTURA[segmento] || []).includes(item.chave)
         || item.chave === 'acai' || item.chave === '__base';
       const pose = { ...(ehEstrutura ? poses.padrao : (poses.cobertura || poses.padrao)) };
-      /* Pizza: mesmo centro, diâmetros concêntricos — massa maior,
-         molho dentro da borda, queijo e cobertura alinhados. */
+      /* Pizza mesma camera: todas as coberturas foram editadas sobre
+         a mesma base e recortadas no mesmo quadro -- mesma escala
+         (0,76) para empilhar como uma foto so, igual ao reel. */
       if (segmento === 'pizzaria' || segmento === 'generico') {
-        if (item.chave === 'massa') pose.w = 0.95;
-        else if (item.chave === 'molho') pose.w = 0.8;
-        else if (item.chave === 'queijo') pose.w = 0.79;
-        else if (item.chave === 'borda') pose.w = 0.94;
-        else if (item.chave === 'oregano') pose.w = 0.78;
-        else if (item.chave === 'manjericao') pose.w = 0.62;
-        else if (item.chave === 'azeitona') pose.w = 0.54;
-        else if (item.chave === 'milho') pose.w = 0.72;
-        else if (item.chave === 'cebola') pose.w = 0.64;
-        /* tomate em fatias de tamanho natural: mussarela visível ao
-           redor (reprovado 23/12: tomate gigante cobrindo tudo) */
-        else if (item.chave === 'tomate') pose.w = 0.6;
-        else if (item.chave === 'catupiry') pose.w = 0.56;
-        else if (item.chave === 'bacon') pose.w = 0.66;
-        else if (item.chave === 'ovo') pose.w = 0.7;
-        else if (['presunto', 'frango'].includes(item.chave)) pose.w = 0.72;
-        else if (['oregano', 'manjericao', 'azeitona', 'presunto',
-          'pimentao', 'cogumelo', 'carneMoida', 'palmito', 'presunto', 'frango', 'calabresa', 'bacon', 'ovo'].includes(item.chave)) pose.w = 0.78;
+        if (item.chave === 'massa' || item.chave === 'borda') pose.w = 0.95;
+        else if (item.chave === 'molho') pose.w = 0.78;
         else pose.w = 0.76;
         pose.x = 0.5; pose.y = 0.52;
       }
@@ -332,7 +317,9 @@
            nem de blend mode; ingrediente opaco de verdade */
         img.style.cssText += ';position:absolute;opacity:1;mix-blend-mode:normal;'
           + 'pointer-events:none;user-select:none;-webkit-user-drag:none;'
-          + 'filter:saturate(1.12) contrast(1.08) drop-shadow(2px 4px 3px rgba(20,8,0,0.35))';
+          + (['pizzaria', 'generico'].includes(segmento)
+            ? 'filter:none'
+            : 'filter:saturate(1.12) contrast(1.08) drop-shadow(2px 4px 3px rgba(20,8,0,0.35))');
         /* Mascara circular: some o halo quadrado claro das bordas da
            foto sobre o fundo escuro (a "folha de papel"). */
         if (segmento === 'hamburgueria') {
