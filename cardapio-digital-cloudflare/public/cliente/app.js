@@ -327,24 +327,19 @@ function updateCartBar() {
   bar.onclick = openCheckout;
 }
 
-/* ---------- produto + modelo 3D ----------
-   Modelo 3D de verdade (three.js em modelo3d.js, carregado sob
-   demanda só ao abrir o produto): objeto contínuo por segmento
-   (hambúrguer empilhado, pizza com borda, copo de açaí,
-   marmita/prato, genérico) com as fotos fotorrealistas do pack do
-   segmento como textura, em fundo neutro cinza claro. Arrastar gira
-   o objeto em qualquer direção (topo, fundo e bordas, sem troca de
-   foto), pinça/rolagem dá zoom, dois dedos movem e Centralizar
-   volta ao início. Os ingredientes adicionados CAEM de cima e
-   pousam empilhando no modelo (3 ovos = 3 quedas), sobem ao
-   remover, e o modelo aumenta/diminui com o tamanho escolhido e
-   com a quantidade de adicionais. O segmento é automático
-   (loja/produto/categoria). Foto própria do dono continua
-   prioridade na lista do cardápio; no visualizador 3D vale o
-   modelo do segmento (a foto própria aparece como fallback se o
-   3D não carregar). As texturas vivem em visual-<segmento>.js
-   (texto, data URI) e só carregam ao abrir o produto. */
-const VISUAL_VERSION = '20261223h';
+/* ---------- produto montado em camadas ----------
+   Composição fotorrealista em camadas (camadas.js, carregado sob
+   demanda só ao abrir o produto): cada ingrediente é uma foto com
+   transparência do pack do segmento (visual-<segmento>.js),
+   empilhada com profundidade em fundo neutro claro. Arrastar
+   inclina o conjunto com parallax, pinça/rolagem dá zoom e
+   Centralizar volta. Ingrediente adicionado CAI de cima e pousa
+   (3 ovos = 3 quedas), excluído sobe e sai, e o conjunto aumenta/
+   diminui com o tamanho escolhido. O 3D procedural foi abandonado
+   (rejeitado no aparelho). Segmento automático (loja/produto/
+   categoria); foto própria do dono é prioridade na lista e
+   fallback enquanto as camadas carregam. */
+const VISUAL_VERSION = '20261223i';
 function segmentoDoProduto(product, categoryName) {
   const loja = state.store || {};
   const prod = plainText(product && product.name);
@@ -557,28 +552,28 @@ function ensureVisualPack(segmento) {
   }
   return visualPackPromises[segmento];
 }
-let modelo3dPromise = null;
-function ensureModelo3D() {
-  if (window.mountModelo3D) return Promise.resolve();
-  if (!modelo3dPromise) {
-    modelo3dPromise = carregarScript(`/cliente/modelo3d.js?v=${VISUAL_VERSION}`);
+let camadasPromise = null;
+function ensureCamadas() {
+  if (window.mountCamadas) return Promise.resolve();
+  if (!camadasPromise) {
+    camadasPromise = carregarScript(`/cliente/camadas.js?v=${VISUAL_VERSION}`);
   }
-  return modelo3dPromise;
+  return camadasPromise;
 }
 function mountProduto3D(container, product, categoryName, segmento, chosen, removidos) {
   const selosEl = container.querySelector('.vr-selos');
   let view = null;
   let disposed = false;
-  Promise.all([ensureVisualPack(segmento), ensureModelo3D()]).then(() => {
+  Promise.all([ensureVisualPack(segmento), ensureCamadas()]).then(() => {
     if (disposed || !container.isConnected) return;
-    if (!window.mountModelo3D) {
+    if (!window.mountCamadas) {
       container.classList.add('vr-sem3d');
       const dica = container.querySelector('.vr-dica');
-      if (dica) dica.textContent = 'Modelo 3D não carregou agora — feche e abra o produto de novo.';
+      if (dica) dica.textContent = 'Visual não carregou agora — feche e abra o produto de novo.';
       return;
     }
     const pack = window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento];
-    view = window.mountModelo3D(container, {
+    view = window.mountCamadas(container, {
       segmento, pack, product, chosen, removidos: removidos || new Set(),
       fotoUrl: product.image ? imageUrl(product.image) : '',
       camadaDoAdicional, escalaDoModelo,
@@ -614,9 +609,9 @@ function openProduct(productId) {
     <h2>${esc(product.name)}</h2>
     <p class="desc">${esc(product.description)}</p>
     ${mostrarVisual ? `
-    <div class="visual-realista" id="visualRealista" data-segmento="${segmento}" role="img" aria-label="Modelo 3D de ${esc(product.name)}: arraste para girar o produto e ver topo, fundo e bordas, pinça para zoom">
+    <div class="visual-realista" id="visualRealista" data-segmento="${segmento}" role="img" aria-label="Produto montado em camadas: ${esc(product.name)}. Arraste para inclinar e ver as camadas, pinça para zoom">
       <div class="vr-canvas" aria-hidden="true"></div>
-      <div class="vr-carregando" aria-hidden="true">Carregando modelo 3D…</div>
+      <div class="vr-carregando" aria-hidden="true">Montando seu produto…</div>
       <img class="vr-fallback" src="${esc(product.image ? imageUrl(product.image) : productImageUrl(product, categoryName))}" alt="${esc(product.name)}" draggable="false">
       <div class="vr-selos" aria-hidden="true"></div>
       <div class="vr-controles">
@@ -624,7 +619,7 @@ function openProduct(productId) {
         <button type="button" data-vr-reset>Centralizar</button>
         <button type="button" data-vr-zoom="1" aria-label="Aumentar zoom">+</button>
       </div>
-      <div class="vr-dica">Arraste para girar o produto · pinça para zoom · os adicionais caem no modelo</div>
+      <div class="vr-dica">Arraste para inclinar · pinça para zoom · os ingredientes caem e empilham</div>
     </div>` : `<img class="product-photo" src="${esc(productImageUrl(product, categoryName))}" alt="${esc(product.name)}">`}
     ${ingredientesBase.length ? `
     <div class="base-ingredientes" id="baseIngredientes">

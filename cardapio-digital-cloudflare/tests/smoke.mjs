@@ -1234,41 +1234,43 @@ try {
     && r.text.includes('ensurePizzaImages') && r.text.includes('menuNeedsPizzaImages')
     && !r.text.includes('pizza-generica.jpg')
     && r.text.includes('if (product && product.image) return imageUrl(product.image)'));
-  /* modelo 3D: texturas fotorrealistas por segmento (base + camadas
-     de adicionais) embutidas em texto, carregadas só ao abrir o
-     produto junto do three.js. */
+  /* composicao fotorrealista em camadas: fotos de cada ingrediente
+     com transparencia embutidas em texto, carregadas so ao abrir o
+     produto. O 3D procedural foi abandonado (rejeitado no aparelho). */
   for (const [segmento, camadas] of Object.entries({
-    hamburgueria: ['ovo', 'bacon', 'queijo', 'alfaceTomate', 'cebola', 'molho', 'fritas', 'oregano'],
-    pizzaria: ['calabresa', 'queijo', 'borda', 'frango', 'milho', 'catupiry', 'fritas', 'oregano'],
-    acaiteria: ['morango', 'banana', 'granola', 'leite', 'chocolate'],
-    restaurante: ['fritas', 'ovo', 'salada', 'farofa', 'frango'],
-    generico: ['chocolate', 'queijo', 'fritas'],
+    hamburgueria: ['paoBaixo', 'paoTopo', 'carne', 'ovo', 'bacon', 'queijo', 'alface', 'tomate'],
+    pizzaria: ['massa', 'molho', 'queijo', 'calabresa', 'cebola', 'catupiry', 'frango', 'milho', 'oregano'],
+    acaiteria: ['acai', 'morango', 'banana', 'granola', 'leite', 'chocolate'],
+    restaurante: ['arroz', 'feijao', 'carne', 'salada', 'fritas', 'frango', 'farofa', 'ovo'],
+    generico: ['massa', 'queijo', 'calabresa', 'chocolate', 'fritas'],
   })) {
     r = await req('GET', `/cliente/visual-${segmento}.js`);
-    check(`visual realista ${segmento}: base e camadas embutidas em texto`,
+    check(`camadas fotorrealistas ${segmento}: base e ingredientes embutidos em texto`,
       r.status === 200 && r.text.includes(`window.VISUAL_REALISTA.${segmento}`)
-      && r.text.includes("base: 'data:image/jpeg;base64,")
-      && camadas.every((c) => r.text.includes(`${c}: 'data:image/jpeg;base64,`))
+      && r.text.includes("base: 'data:image/webp;base64,")
+      && camadas.every((c) => r.text.includes(`${c}:`))
+      && r.text.includes('data:image/webp;base64,')
       && !r.text.includes('angulos'));
   }
   r = await req('GET', '/cliente/app.js');
-  check('modelo 3D: segmento automático, carga preguiçosa do pack e do modelo, foto própria é fallback',
+  check('camadas: segmento automatico, carga preguicosa do pack e do visualizador, sem three.js',
     r.text.includes('segmentoDoProduto') && r.text.includes('ensureVisualPack')
     && r.text.includes('/cliente/visual-${segmento}.js')
-    && r.text.includes('ensureModelo3D') && r.text.includes('/cliente/modelo3d.js')
+    && r.text.includes('ensureCamadas') && r.text.includes('/cliente/camadas.js')
+    && !r.text.includes('modelo3d') && !r.text.includes('three')
     && r.text.includes('vr-fallback') && r.text.includes('imageUrl(product.image)'));
-  check('modelo 3D: ingredientes por palavra-chave, selo sem camada',
+  check('camadas: ingredientes por palavra-chave, selo sem camada',
     r.text.includes('CAMADAS_POR_SEGMENTO') && r.text.includes('camadaDoAdicional')
     && r.text.includes('vr-selo'));
-  check('modelo 3D: escala por tamanho, ml, duplo e adicionais',
+  check('camadas: escala por tamanho, ml, duplo e adicionais',
     r.text.includes('escalaDoModelo') && r.text.includes('ehAdicionalDeTamanho')
     && r.text.includes('escalaPorMl') && r.text.includes('adicionais * 0.02'));
-  check('modelo 3D: orégano e batata frita mapeados em pizzaria e hamburgueria',
+  check('camadas: oregano e batata frita mapeados em pizzaria e hamburgueria',
     (r.text.match(/\[\/oregano\/, 'oregano'\]/g) || []).length === 2
     && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2);
-  check('modelo 3D: dica e aria convidam a girar o produto; versão atualizada',
-    r.text.includes('Arraste para girar o produto') && r.text.includes('arraste para girar o produto')
-    && r.text.includes("VISUAL_VERSION = '20261223h'"));
+  check('camadas: dica e aria de inclinar; versao atualizada',
+    r.text.includes('Arraste para inclinar') && r.text.includes('Produto montado em camadas')
+    && r.text.includes("VISUAL_VERSION = '20261223i'"));
   check('montador: etapas por nicho com adicionais reais mapeados por palavra-chave',
     r.text.includes('ETAPAS_POR_SEGMENTO') && r.text.includes('etapaDoAdicional')
     && r.text.includes("titulo: 'Pão'") && r.text.includes("titulo: 'Carne'")
@@ -1278,57 +1280,32 @@ try {
     && r.text.includes("titulo: 'Coberturas'") && r.text.includes("titulo: 'Caldas'")
     && r.text.includes("titulo: 'Prato'") && r.text.includes("titulo: 'Acompanhamentos'")
     && r.text.includes('etapasDoProduto') && r.text.includes('montarPorEtapas'));
-  check('montador: navegar/voltar etapa, preço ao vivo, revisão e sugestões',
+  check('montador: navegar/voltar etapa, preco ao vivo, revisao e sugestoes',
     r.text.includes('data-etapa') && r.text.includes('data-nav')
     && r.text.includes('montador-total') && r.text.includes('Revisar montagem')
     && r.text.includes('sugestoesAcompanhamento') && r.text.includes('data-sugestao')
     && r.text.includes('Math.min(addon.maxQty'));
-  check('montador: ordem de empilhamento por etapa enviada ao modelo',
+  check('montador: ordem de empilhamento por etapa enviada ao visualizador',
     r.text.includes('ordemDeEmpilhamento') && r.text.includes('ordemDoAdicional'));
-  r = await req('GET', '/cliente/modelo3d.js');
-  check('modelo 3D: three.js preguiçoso, modelos por segmento com textura das fotos',
-    r.status === 200 && r.text.includes("import(THREE_URL)")
-    && r.text.includes('/cliente/three.module.min.js')
-    && ['hamburgueria()', 'pizzaria()', 'acaiteria()', 'restaurante()', 'generico()']
-      .every((m) => r.text.includes(m))
-    && r.text.includes('TextureLoader') && r.text.includes('pack.base'));
-  check('modelo 3D: giro contínuo em qualquer direção, zoom, pan e centralizar',
-    r.text.includes('rotY += dx * 0.011') && r.text.includes('rotX = limitar(rotX + dy * 0.011, -1.45, 1.45)')
-    && r.text.includes('distanciaPinca') && r.text.includes("'wheel'")
-    && r.text.includes('data-vr-zoom') && r.text.includes('data-vr-reset')
-    && r.text.includes('function centralizar()'));
-  check('modelo 3D: ingrediente cai, empilha e sai subindo; orégano é partículas',
-    r.text.includes("estado: reduzMovimento ? 'parado' : 'caindo'")
-    && r.text.includes('atraso: novas * 0.16') && r.text.includes("item.estado = 'saindo'")
-    && r.text.includes('THREE.Points') && r.text.includes("case 'oregano'"));
-  check('modelo 3D: sem troca/crossfade de foto de ângulo',
-    !r.text.includes('angulos') && !r.text.includes('crossfade'));
-  check('modelo 3D: produto inteiro com margem no fundo neutro claro, disco com relevo',
-    r.text.includes('DISTANCIA_CAMERA = 8.7') && r.text.includes('discoPolar')
-    && r.text.includes('scene.background'));
-  check('modelo 3D: falha de carga tenta de novo e nunca trava na foto',
-    r.text.includes('tentarCarregar') && r.text.includes('vr-sem3d')
-    && r.text.includes('vr-pronto') && r.text.includes('e.preventDefault()'));
-  check('modelo 3D: torre cresce por espessura e câmera enquadra a pilha',
-    r.text.includes('ESPESSURA') && r.text.includes('alturaTorre')
-    && r.text.includes("case 'pao'") && r.text.includes("case 'carne'")
-    && r.text.includes('ordemDoAdicional'));
-  r = await req('GET', '/cliente/three.module.min.js');
-  check('three.js servido como arquivo de texto para carga preguiçosa',
-    r.status === 200 && r.text.length > 200000);
-  /* Regressão 23/12: o three.module importa ./three.core.min.js; sem
-     esse arquivo o import() falha no celular e o 3D nunca carrega. */
-  const core = await req('GET', '/cliente/three.core.min.js');
-  check('three.core.min.js servido (import do three.module resolve)',
-    core.status === 200 && core.text.length > 200000
-    && r.text.includes('three.core.min.js'));
+  r = await req('GET', '/cliente/camadas.js');
+  check('camadas: estrutura sempre por baixo, ordem canonica de montagem',
+    r.status === 200 && r.text.includes('ESTRUTURA') && r.text.includes('ORDEM_CAMADA')
+    && r.text.includes('mountCamadas') && !r.text.includes('THREE'));
+  check('camadas: ingrediente cai e pousa, excluido sobe e sai',
+    r.text.includes("'cam-cai'") && r.text.includes("'cam-sai'")
+    && r.text.includes('animationDelay'));
+  check('camadas: arrastar inclina com parallax, pinca/rolagem zoom, centralizar',
+    r.text.includes('inclinacaoY') && r.text.includes('distanciaPinca')
+    && r.text.includes("'wheel'") && r.text.includes('data-vr-zoom')
+    && r.text.includes('data-vr-reset') && r.text.includes('function centralizar()'));
   r = await req('GET', '/cliente/style.css');
-  check('modelo 3D: fundo neutro cinza claro e canvas do visualizador',
+  check('camadas: fundo neutro claro, pilha de fotos e animacao de queda',
     r.text.includes('.visual-realista') && r.text.includes('#e7e7ea')
-    && r.text.includes('.vr-canvas') && !r.text.includes('.vr-base-alt'));
+    && r.text.includes('.cam-pilha') && r.text.includes('@keyframes cam-cai')
+    && !r.text.includes('.vr-base-alt'));
   r = await req('GET', '/cliente/index.html');
-  check('cliente: index referencia app/style na versão nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261223h') && r.text.includes('/cliente/style.css?v=20261223h'));
+  check('cliente: index referencia app/style na versao nova', r.status === 200
+    && r.text.includes('/cliente/app.js?v=20261223i') && r.text.includes('/cliente/style.css?v=20261223i'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 
@@ -1399,10 +1376,10 @@ try {
     r = await req('GET', '/painel/app.js');
     check('painel: campo o que ja vem no produto',
       r.text.includes('O que já vem no produto') && r.text.includes('pfBase'));
-    r = await req('GET', '/cliente/modelo3d.js');
-    check('modelo: fundo neutro claro, sem toro, camadas base',
-      r.text.includes('#f5f5f7') && !r.text.includes('TorusGeometry(1.92')
-      && r.text.includes('ingredientesBase') && r.text.includes('discoPolar'));
+    r = await req('GET', '/cliente/camadas.js');
+    check('camadas: ingredientes base montam e excluem no visual',
+      r.text.includes('baseIngredients') && r.text.includes('removidos')
+      && r.text.includes('ESTRUTURA'));
   }
 
   /* bootstrap completo: banco zerado (sem migrations) cria tabelas + lojas */

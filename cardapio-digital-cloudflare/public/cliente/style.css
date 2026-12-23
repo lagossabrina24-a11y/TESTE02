@@ -414,3 +414,40 @@ body {
 .base-chip-x { font-size: 16px; line-height: 1; opacity: 0.75; }
 .base-chip.removido { opacity: 0.55; text-decoration: line-through; }
 .base-chip.removido .base-chip-x { text-decoration: none; }
+
+/* Composição fotorrealista em camadas: fotos dos ingredientes
+   empilhadas com profundidade sobre fundo neutro claro. */
+.vr-canvas { perspective: 900px; }
+.cam-sombra {
+  position: absolute; left: 50%; top: 76%; width: 62%; height: 34px;
+  translate: -50% -50%; border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(40,32,24,0.32), transparent 68%);
+  filter: blur(6px); pointer-events: none;
+}
+.cam-pilha {
+  position: absolute; inset: 0; transform-style: preserve-3d;
+  transition: transform 0.18s ease-out; will-change: transform;
+}
+.cam-camada {
+  position: absolute; translate: -50% -50%;
+  transform: translate(var(--cam-px, 0), var(--cam-py, 0)) rotate(var(--cam-giro, 0deg));
+  pointer-events: none; user-select: none; -webkit-user-drag: none;
+  filter: drop-shadow(0 10px 14px rgba(50, 36, 22, 0.22));
+}
+@keyframes cam-cai {
+  0% { opacity: 0; margin-top: -46%; scale: 0.82; }
+  55% { opacity: 1; }
+  72% { margin-top: 1.6%; scale: 1.02 0.97; }
+  86% { margin-top: -0.8%; scale: 1; }
+  100% { opacity: 1; margin-top: 0; scale: 1; }
+}
+.cam-cai { animation: cam-cai 0.62s cubic-bezier(0.34, 0.9, 0.4, 1) both; }
+@keyframes cam-sai {
+  from { opacity: 1; margin-top: 0; }
+  to { opacity: 0; margin-top: -34%; }
+}
+.cam-sai { animation: cam-sai 0.3s ease-in both; }
+@media (prefers-reduced-motion: reduce) {
+  .cam-cai, .cam-sai { animation: none; }
+  .cam-pilha { transition: none; }
+}
