@@ -1078,8 +1078,8 @@ async function renderSalao() {
       </div>`).join('') : '<div class="card">Nenhuma comanda aberta. Abra uma comanda numa mesa ou no balcão.</div>'}
       <div class="card"><h2>Histórico de hoje</h2>
       ${salon.historyToday.length ? `<table><thead><tr><th>Comanda</th><th>Mesa</th><th>Cliente</th><th>Situação</th><th>Pagamento</th><th>Total</th></tr></thead>
-        <tbody>${salon.historyToday.map((t) => `<tr><td>#${t.id}</td><td>${esc(t.tableName || 'Balcão')}</td><td>${esc(t.customerName || '—')}</td>
-        <td>${t.status === 'fechada' ? 'Fechada' : 'Cancelada'}</td><td>${TAB_PAYMENT_LABEL[t.paymentMethod] || '—'}</td><td>${money(t.totalCents)}</td></tr>`).join('')}</tbody></table>`
+        <tbody>${salon.historyToday.map((t) => `<tr><td data-label="Comanda">#${t.id}</td><td data-label="Mesa">${esc(t.tableName || 'Balcão')}</td><td data-label="Cliente">${esc(t.customerName || '—')}</td>
+        <td data-label="Situação">${t.status === 'fechada' ? 'Fechada' : 'Cancelada'}</td><td data-label="Pagamento">${TAB_PAYMENT_LABEL[t.paymentMethod] || '—'}</td><td data-label="Total">${money(t.totalCents)}</td></tr>`).join('')}</tbody></table>`
         : '<p><small class="dim">Nenhuma comanda encerrada hoje.</small></p>'}
       </div>`;
     const guard = (fn) => async (e) => { try { await fn(e); } catch (err) { alert(err.message); } };
@@ -1272,13 +1272,13 @@ async function renderFinance() {
         <h2>Comparativo com o mês escolhido</h2>
         <table><thead><tr><th>Categoria</th><th>Mês comparado</th><th>Este mês</th><th>Diferença</th></tr></thead>
         <tbody>
-          ${cmp.categories.map((c) => `<tr><td>${esc(c.category)}</td><td>${money(c.compareCents)}</td>
-            <td>${money(c.currentCents)}</td><td>${diffLabel(c.diffCents)}</td></tr>`).join('')
+          ${cmp.categories.map((c) => `<tr><td data-label="Categoria">${esc(c.category)}</td><td data-label="Mês comparado">${money(c.compareCents)}</td>
+            <td data-label="Este mês">${money(c.currentCents)}</td><td data-label="Diferença">${diffLabel(c.diffCents)}</td></tr>`).join('')
             || '<tr><td colspan="4"><small class="dim">Sem despesas nos dois meses.</small></td></tr>'}
-          <tr><td><strong>Total de despesas</strong></td><td><strong>${money(cmp.summary.expensesCents)}</strong></td>
-            <td><strong>${money(s.expensesCents)}</strong></td><td><strong>${diffLabel(cmp.expensesDiffCents)}</strong></td></tr>
-          <tr><td><strong>Faturamento</strong></td><td><strong>${money(cmp.summary.revenueCents)}</strong></td>
-            <td><strong>${money(s.revenueCents)}</strong></td><td><strong>${diffLabel(cmp.revenueDiffCents)}</strong></td></tr>
+          <tr><td data-label="Categoria"><strong>Total de despesas</strong></td><td data-label="Mês comparado"><strong>${money(cmp.summary.expensesCents)}</strong></td>
+            <td data-label="Este mês"><strong>${money(s.expensesCents)}</strong></td><td data-label="Diferença"><strong>${diffLabel(cmp.expensesDiffCents)}</strong></td></tr>
+          <tr><td data-label="Categoria"><strong>Faturamento</strong></td><td data-label="Mês comparado"><strong>${money(cmp.summary.revenueCents)}</strong></td>
+            <td data-label="Este mês"><strong>${money(s.revenueCents)}</strong></td><td data-label="Diferença"><strong>${diffLabel(cmp.revenueDiffCents)}</strong></td></tr>
         </tbody></table>
       </div>
       <div class="card">
@@ -1304,11 +1304,11 @@ async function renderFinance() {
         <table><thead><tr><th>Data</th><th>Tipo</th><th>Categoria</th><th>Descrição</th><th>Valor</th><th></th></tr></thead>
         <tbody>
           ${entriesData.entries.map((e) => `<tr>
-            <td>${esc(e.entryDate.split('-').reverse().join('/'))}</td>
-            <td>${e.kind === 'receita' ? 'Receita' : 'Despesa'}</td>
-            <td>${esc(e.category)}</td>
-            <td>${esc(e.description)}${e.source === 'lista_mercado' ? ' <small class="dim">(lista de mercado)</small>' : ''}</td>
-            <td>${e.kind === 'receita' ? '+' : '−'}${money(e.amountCents)}</td>
+            <td data-label="Data">${esc(e.entryDate.split('-').reverse().join('/'))}</td>
+            <td data-label="Tipo">${e.kind === 'receita' ? 'Receita' : 'Despesa'}</td>
+            <td data-label="Categoria">${esc(e.category)}</td>
+            <td data-label="Descrição">${esc(e.description)}${e.source === 'lista_mercado' ? ' <small class="dim">(lista de mercado)</small>' : ''}</td>
+            <td data-label="Valor">${e.kind === 'receita' ? '+' : '−'}${money(e.amountCents)}</td>
             <td>
               <button class="icon-btn" type="button" data-edit-entry="${e.id}">Editar</button>
               <button class="icon-btn" type="button" data-del-entry="${e.id}">Excluir</button>
@@ -1329,7 +1329,7 @@ async function renderFinance() {
       <div class="card">
         <h2>Mais vendidos no mês</h2>
         ${s.topProducts.length ? `<table><thead><tr><th>Produto</th><th>Quantidade</th><th>Total</th></tr></thead><tbody>
-          ${s.topProducts.map((t) => `<tr><td>${esc(t.name)}</td><td>${t.qty}</td><td>${money(t.totalCents)}</td></tr>`).join('')}</tbody></table>`
+          ${s.topProducts.map((t) => `<tr><td data-label="Produto">${esc(t.name)}</td><td data-label="Quantidade">${t.qty}</td><td data-label="Total">${money(t.totalCents)}</td></tr>`).join('')}</tbody></table>`
           : '<p><small class="dim">Sem vendas neste mês.</small></p>'}
       </div>
       <div class="fin-chat-card">
@@ -1451,11 +1451,11 @@ async function renderInventory() {
         <div id="invError"></div>
         <table><thead><tr><th>Item</th><th>Quantidade</th><th>Mínimo</th><th>Custo unitário</th><th>Valor em estoque</th><th></th></tr></thead><tbody>
           ${items.map((i) => `<tr>
-            <td>${esc(i.name)}${i.low ? ' <span class="low">· em falta</span>' : ''}</td>
-            <td><button class="icon-btn" type="button" data-adjust="${i.id}:-1">−</button> <strong>${i.qty}</strong> ${esc(i.unit)} <button class="icon-btn" type="button" data-adjust="${i.id}:1">+</button></td>
-            <td>${i.minQty} ${esc(i.unit)}</td>
-            <td><input class="mini-input" type="text" inputmode="decimal" data-cost="${i.id}" value="${inputFromCents(i.costCents)}" style="width:90px"></td>
-            <td>${money(Math.round((i.costCents || 0) * i.qty))}</td>
+            <td data-label="Item" class="cell-title">${esc(i.name)}${i.low ? ' <span class="low">· em falta</span>' : ''}</td>
+            <td data-label="Quantidade"><button class="icon-btn" type="button" data-adjust="${i.id}:-1">−</button> <strong>${i.qty}</strong> ${esc(i.unit)} <button class="icon-btn" type="button" data-adjust="${i.id}:1">+</button></td>
+            <td data-label="Mínimo">${i.minQty} ${esc(i.unit)}</td>
+            <td data-label="Custo unitário"><input class="mini-input" type="text" inputmode="decimal" data-cost="${i.id}" value="${inputFromCents(i.costCents)}" style="width:90px"></td>
+            <td data-label="Valor em estoque">${money(Math.round((i.costCents || 0) * i.qty))}</td>
             <td><button class="icon-btn" type="button" data-del-inv="${i.id}">Excluir</button></td>
           </tr>`).join('') || '<tr><td colspan="6"><small class="dim">Nenhum item de estoque.</small></td></tr>'}
         </tbody></table>
@@ -1529,11 +1529,11 @@ async function renderShopping() {
         <div id="shopError"></div>
         <table><thead><tr><th>Item</th><th>Quantidade</th><th>Estimado</th><th>Pago / comprar</th><th></th></tr></thead><tbody>
           ${items.map((i) => `<tr>
-            <td style="${i.bought ? 'text-decoration:line-through;color:var(--ink-dim)' : ''}">${esc(i.name)}
+            <td data-label="Item" class="cell-title" style="${i.bought ? 'text-decoration:line-through;color:var(--ink-dim)' : ''}">${esc(i.name)}
               ${i.bought ? `<br><small class="dim">comprado${i.boughtAt ? ` em ${new Date(i.boughtAt).toLocaleDateString('pt-BR')}` : ''}</small>` : ''}</td>
-            <td>${i.qty} ${esc(i.unit)}</td>
-            <td>${i.estimatedPriceCents ? money(i.estimatedPriceCents) : '—'}</td>
-            <td>${i.bought
+            <td data-label="Quantidade">${i.qty} ${esc(i.unit)}</td>
+            <td data-label="Estimado">${i.estimatedPriceCents ? money(i.estimatedPriceCents) : '—'}</td>
+            <td data-label="Pago / comprar">${i.bought
               ? `<strong>${money(i.paidPriceCents)}</strong>
                  <button class="icon-btn" type="button" data-unbuy="${i.id}">Desfazer</button>`
               : `<input class="mini-input" type="text" inputmode="decimal" data-paid="${i.id}"

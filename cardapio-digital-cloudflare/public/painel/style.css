@@ -180,6 +180,30 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; ba
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--ink-dim); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+/* Celular: tabela vira cartões empilhados — nada estoura a largura nem pede rolagem lateral. */
+@media (max-width: 640px) {
+  table, tbody, tr, td { display: block; width: 100%; }
+  thead { display: none; }
+  tbody tr {
+    border: 1px solid var(--line); border-radius: 12px;
+    padding: 10px 12px; margin-bottom: 10px; background: var(--surface-soft);
+  }
+  td {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap; padding: 7px 0; border-bottom: none;
+    overflow-wrap: anywhere;
+  }
+  td::before {
+    content: attr(data-label); color: var(--ink-dim); font-size: 12px;
+    font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  td:not([data-label])::before, td[data-label=""]::before { content: none; }
+  td.cell-title { font-size: 16px; font-weight: 700; }
+  td.cell-title::before { content: none; }
+  td .mini-input { max-width: 130px; }
+  td[colspan] { display: block; }
+  td[colspan]::before { content: none; }
+}
 .low { color: var(--danger); font-weight: 700; }
 .mini-input { width: 76px; padding: 7px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-soft); color: var(--ink); }
 .icon-btn { background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
@@ -198,6 +222,7 @@ th { color: var(--ink-dim); font-weight: 600; font-size: 12px; text-transform: u
 .cat-head { display: flex; justify-content: space-between; align-items: center; margin: 20px 0 6px; }
 .cat-head h3 { margin: 0; }
 .addon-editor-row { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: 8px; margin-bottom: 8px; }
+@media (max-width: 640px) { .addon-editor-row { grid-template-columns: 1fr 1fr; } .product-row { flex-wrap: wrap; } }
 .addon-editor-row input { padding: 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-soft); color: var(--ink); width: 100%; }
 .photo-preview { width: 110px; height: 110px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); }
 .link-box { background: var(--surface-soft); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 14px; word-break: break-all; margin-bottom: 10px; }
