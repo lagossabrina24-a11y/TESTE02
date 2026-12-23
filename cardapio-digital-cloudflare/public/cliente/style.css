@@ -143,19 +143,20 @@ body {
   user-select: none; -webkit-user-select: none;
 }
 .visual-realista:active { cursor: grabbing; }
-.vr-canvas { position: absolute; inset: 0; touch-action: none; }
+.vr-canvas { position: absolute; inset: 0; touch-action: none; z-index: 2; }
 .vr-canvas canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 /* Enquanto o 3D carrega: foto pequena e redonda flutuando no fundo
    neutro com margem — nunca o quadrado inteiro cortado. */
 .vr-fallback {
   position: absolute; left: 50%; top: 44%; width: min(230px, 62%);
   aspect-ratio: 1; object-fit: cover; translate: -50% -50%;
-  border-radius: 50%; pointer-events: none;
+  border-radius: 50%; pointer-events: none; z-index: 1;
   box-shadow: 0 24px 34px rgba(30, 25, 20, 0.28);
   -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 78%, transparent 99%);
   mask-image: radial-gradient(circle at 50% 50%, #000 78%, transparent 99%);
 }
 .vr-carregando {
+  z-index: 5;
   position: absolute; left: 50%; bottom: 52px; translate: -50% 0;
   background: rgba(255, 255, 255, 0.88); color: #33302c;
   border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 999px;
@@ -164,7 +165,12 @@ body {
 }
 .visual-realista.vr-pronto .vr-carregando,
 .visual-realista.vr-sem3d .vr-carregando { opacity: 0; }
+/* Camadas montadas: a foto de espera some SEMPRE — nunca fica por
+   cima da montagem (defeito do print de 23/12 17:50). Ela só
+   aparece enquanto carrega ou se o visual falhar (vr-sem3d). */
+.visual-realista.vr-pronto .vr-fallback { display: none !important; }
 .vr-selos {
+  z-index: 5;
   position: absolute; left: 10px; bottom: 44px; display: flex;
   flex-direction: column; align-items: flex-start; gap: 5px;
   max-width: 62%; pointer-events: none;
@@ -176,6 +182,7 @@ body {
   box-shadow: 0 4px 12px rgba(30, 25, 20, 0.16);
 }
 .vr-controles {
+  z-index: 5;
   position: absolute; right: 10px; bottom: 10px; display: flex; gap: 6px;
 }
 .vr-controles button {
@@ -186,6 +193,7 @@ body {
   box-shadow: 0 4px 12px rgba(30, 25, 20, 0.14);
 }
 .vr-dica {
+  z-index: 5;
   position: absolute; left: 12px; bottom: 16px; max-width: 58%;
   font-size: 11.5px; line-height: 1.35; color: rgba(51, 48, 44, 0.62);
   pointer-events: none; transition: opacity 0.4s;
@@ -451,3 +459,21 @@ body {
   .cam-cai, .cam-sai { animation: none; }
   .cam-pilha { transition: none; }
 }
+
+/* Coberturas fotografadas em faixa (tomate fatiado, orégano solto)
+   entram recortadas em disco, alinhadas ao diâmetro da pizza. */
+.cam-camada[data-camada="oregano"],
+.cam-camada[data-camada="manjericao"], .cam-camada[data-camada="azeitona"] {
+  aspect-ratio: 1; object-fit: cover; border-radius: 50%;
+}
+/* Orégano/manjericão fotografados sobre fundo claro: multiply faz o
+   fundo sumir e só as folhinhas aparecerem sobre o queijo. */
+/* Coberturas esparsas fotografadas sobre branco: multiply faz o
+   fundo/respiro sumir sobre o queijo, sem halo retangular. */
+.cam-camada[data-camada="tomate"], .cam-camada[data-camada="oregano"],
+.cam-camada[data-camada="manjericao"], .cam-camada[data-camada="azeitona"],
+.cam-camada[data-camada="presunto"], .cam-camada[data-camada="pimentao"],
+.cam-camada[data-camada="cogumelo"], .cam-camada[data-camada="carneMoida"],
+.cam-camada[data-camada="calabresa"], .cam-camada[data-camada="cebola"],
+.cam-camada[data-camada="catupiry"], .cam-camada[data-camada="frango"],
+.cam-camada[data-camada="milho"] { mix-blend-mode: multiply; }

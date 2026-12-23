@@ -68,6 +68,10 @@
       return { update() {}, dispose() {} };
     }
     palco.innerHTML = '<div class="cam-sombra"></div><div class="cam-pilha"></div>';
+    /* A foto de espera sai do DOM assim que as camadas montam:
+       nunca sobrepõe a montagem, mesmo com CSS antigo em cache. */
+    const fotoEspera = container.querySelector('.vr-fallback');
+    if (fotoEspera) fotoEspera.remove();
     const pilha = palco.querySelector('.cam-pilha');
     const sombra = palco.querySelector('.cam-sombra');
     const elementos = new Map(); /* id -> {el, pose} */
@@ -129,8 +133,19 @@
       const ehEstrutura = (ESTRUTURA[segmento] || []).includes(item.chave)
         || item.chave === 'acai' || item.chave === '__base';
       const pose = { ...(ehEstrutura ? poses.padrao : (poses.cobertura || poses.padrao)) };
-      if (item.chave === 'molho') pose.w = 0.78;
-      if (item.chave === 'queijo' && segmento === 'pizzaria') pose.w = 0.8;
+      /* Pizza: mesmo centro, diâmetros concêntricos — massa maior,
+         molho dentro da borda, queijo e cobertura alinhados. */
+      if (segmento === 'pizzaria' || segmento === 'generico') {
+        if (item.chave === 'massa') pose.w = 0.78;
+        else if (item.chave === 'molho') pose.w = 0.69;
+        else if (item.chave === 'queijo') pose.w = 0.71;
+        else if (item.chave === 'borda') pose.w = 0.8;
+        else if (item.chave === 'tomate') pose.w = 0.62;
+        else if (['oregano', 'manjericao', 'azeitona', 'presunto',
+          'pimentao', 'cogumelo', 'carneMoida'].includes(item.chave)) pose.w = 0.67;
+        else pose.w = 0.64;
+        pose.x = 0.5; pose.y = 0.52;
+      }
       if (item.chave === 'granola') { pose.w = 0.44; pose.x = 0.58; pose.y = 0.46; }
       if (item.chave === 'morango') { pose.x = 0.42; pose.y = 0.56; }
       if (item.chave === 'banana') { pose.x = 0.6; pose.y = 0.58; }
@@ -193,6 +208,7 @@
         }
         const img = document.createElement('img');
         img.className = 'cam-camada';
+        img.dataset.camada = item.chave;
         img.alt = '';
         img.draggable = false;
         img.src = item.chave === '__base' ? pack.base : pack.camadas[item.chave];

@@ -55,7 +55,7 @@ function ensurePizzaImages() {
   if (!pizzaImagesPromise) {
     pizzaImagesPromise = new Promise((resolve) => {
       const script = document.createElement('script');
-      script.src = '/cliente/pizza-images.js?v=20261223a';
+      script.src = '/cliente/pizza-images.js?v=20261223l';
       script.onload = () => resolve();
       script.onerror = () => resolve();
       document.head.appendChild(script);
@@ -339,7 +339,7 @@ function updateCartBar() {
    (rejeitado no aparelho). Segmento automático (loja/produto/
    categoria); foto própria do dono é prioridade na lista e
    fallback enquanto as camadas carregam. */
-const VISUAL_VERSION = '20261223i';
+const VISUAL_VERSION = '20261223l';
 function segmentoDoProduto(product, categoryName) {
   const loja = state.store || {};
   const prod = plainText(product && product.name);
@@ -368,7 +368,8 @@ const CAMADAS_POR_SEGMENTO = {
   pizzaria: [
     [/massa/, 'massa'], [/molho/, 'molho'],
     [/cebola/, 'cebola'], [/azeitona/, 'azeitona'], [/presunto/, 'presunto'],
-    [/tomate/, 'tomate'], [/manjericao/, 'manjericao'], [/pimenta/, 'oregano'],
+    [/tomate/, 'tomate'], [/manjericao/, 'manjericao'], [/pimentao/, 'pimentao'],
+    [/cogumelo|champignon/, 'cogumelo'], [/pimenta/, 'oregano'],
     [/borda/, 'borda'], [/catupiry|requeijao|cream cheese/, 'catupiry'],
     [/calabresa|pepperoni|bacon|presunto|lombo|salame/, 'calabresa'],
     [/frango/, 'frango'], [/milho|ervilha/, 'milho'],

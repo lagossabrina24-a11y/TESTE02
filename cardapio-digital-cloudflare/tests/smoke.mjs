@@ -1270,7 +1270,7 @@ try {
     && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2);
   check('camadas: dica e aria de inclinar; versao atualizada',
     r.text.includes('Arraste para inclinar') && r.text.includes('Produto montado em camadas')
-    && r.text.includes("VISUAL_VERSION = '20261223i'"));
+    && r.text.includes("VISUAL_VERSION = '20261223l'"));
   check('montador: etapas por nicho com adicionais reais mapeados por palavra-chave',
     r.text.includes('ETAPAS_POR_SEGMENTO') && r.text.includes('etapaDoAdicional')
     && r.text.includes("titulo: 'Pão'") && r.text.includes("titulo: 'Carne'")
@@ -1298,14 +1298,20 @@ try {
     r.text.includes('inclinacaoY') && r.text.includes('distanciaPinca')
     && r.text.includes("'wheel'") && r.text.includes('data-vr-zoom')
     && r.text.includes('data-vr-reset') && r.text.includes('function centralizar()'));
+  check('camadas: foto de espera some ao montar, nunca sobrepoe a montagem',
+    r.text.includes("querySelector('.vr-fallback')") && r.text.includes('fotoEspera.remove()')
+    && r.text.includes('dataset.camada'));
   r = await req('GET', '/cliente/style.css');
+  check('camadas: fallback escondido no vr-pronto e canvas acima dele',
+    r.text.includes('.visual-realista.vr-pronto .vr-fallback { display: none !important; }')
+    && r.text.includes('.vr-canvas { position: absolute; inset: 0; touch-action: none; z-index: 2; }'));
   check('camadas: fundo neutro claro, pilha de fotos e animacao de queda',
     r.text.includes('.visual-realista') && r.text.includes('#e7e7ea')
     && r.text.includes('.cam-pilha') && r.text.includes('@keyframes cam-cai')
     && !r.text.includes('.vr-base-alt'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versao nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261223i') && r.text.includes('/cliente/style.css?v=20261223i'));
+    && r.text.includes('/cliente/app.js?v=20261223l') && r.text.includes('/cliente/style.css?v=20261223l'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 
