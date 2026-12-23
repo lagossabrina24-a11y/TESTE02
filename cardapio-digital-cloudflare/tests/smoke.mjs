@@ -1270,7 +1270,7 @@ try {
     && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2);
   check('camadas: dica e aria de inclinar; versao atualizada',
     r.text.includes('Arraste para inclinar') && r.text.includes('Produto montado em camadas')
-    && r.text.includes("VISUAL_VERSION = '20261223w'"));
+    && r.text.includes("VISUAL_VERSION = '20261223x'"));
   check('montador: etapas por nicho com adicionais reais mapeados por palavra-chave',
     r.text.includes('ETAPAS_POR_SEGMENTO') && r.text.includes('etapaDoAdicional')
     && r.text.includes("titulo: 'Pão'") && r.text.includes("titulo: 'Carne'")
@@ -1337,7 +1337,7 @@ try {
     && !r.text.includes('.vr-base-alt'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versao nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261223w') && r.text.includes('/cliente/style.css?v=20261223w'));
+    && r.text.includes('/cliente/app.js?v=20261223x') && r.text.includes('/cliente/style.css?v=20261223x'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 

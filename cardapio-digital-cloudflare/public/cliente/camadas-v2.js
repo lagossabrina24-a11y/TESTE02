@@ -112,9 +112,9 @@
       + 'translate:-50% -50%;border-radius:50%;pointer-events:none;z-index:3;opacity:0.5;'
       + 'background:radial-gradient(ellipse at 38% 30%,rgba(255,255,255,0.34),rgba(255,255,255,0) 58%);'
       + 'will-change:transform,opacity';
-    sombra.style.cssText += ';position:absolute;left:50%;top:76%;width:62%;height:34px;'
+    sombra.style.cssText += ';position:absolute;left:50%;top:80%;width:78%;height:46px;'
       + 'translate:-50% -50%;border-radius:50%;pointer-events:none;'
-      + 'background:radial-gradient(ellipse at center,rgba(0,0,0,0.62),transparent 68%);'
+      + 'background:radial-gradient(ellipse at center,rgba(0,0,0,0.74),transparent 68%);'
       + 'filter:blur(6px)';
     const elementos = new Map(); /* id -> {el, pose} */
     let disposed = false;
@@ -332,15 +332,15 @@
            nem de blend mode; ingrediente opaco de verdade */
         img.style.cssText += ';position:absolute;opacity:1;mix-blend-mode:normal;'
           + 'pointer-events:none;user-select:none;-webkit-user-drag:none;'
-          + 'filter:saturate(1.1) contrast(1.05)';
+          + 'filter:saturate(1.12) contrast(1.08) drop-shadow(2px 4px 3px rgba(20,8,0,0.35))';
         /* Mascara circular: some o halo quadrado claro das bordas da
            foto sobre o fundo escuro (a "folha de papel"). */
         if (segmento === 'hamburgueria') {
           img.style.cssText += ';-webkit-mask-image:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent);'
             + 'mask-image:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent)';
         } else if (['pizzaria', 'generico', 'acaiteria'].includes(segmento)) {
-          img.style.cssText += ';-webkit-mask-image:radial-gradient(circle at 50% 50%,#000 60%,transparent 67%);'
-            + 'mask-image:radial-gradient(circle at 50% 50%,#000 60%,transparent 67%)';
+          img.style.cssText += ';-webkit-mask-image:radial-gradient(ellipse closest-side at 50% 50%,#000 90%,transparent 99%);'
+            + 'mask-image:radial-gradient(ellipse closest-side at 50% 50%,#000 90%,transparent 99%)';
         }
         img.dataset.camada = item.chave;
         img.alt = '';
