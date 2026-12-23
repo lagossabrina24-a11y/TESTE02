@@ -56,10 +56,17 @@
     return text.toLowerCase().replace(/(^|\s)([a-zà-ÿ])/g, function (_, sp, ch) { return sp + ch.toUpperCase(); });
   }
 
+  /* Titulo de categoria pode trazer parenteses com tamanho/detalhe:
+     "PIZZAS TRADICIONAIS (MEDIA 6 FATIAS)" e categoria (o numero do
+     parenteses nao e preco nem impede o reconhecimento). */
+  function categoryTitle(line) {
+    return cleanName(String(line || '').replace(/\([^)]*\)\s*:?\s*$/, '').replace(/:\s*$/, ''));
+  }
   function isCategoryLine(line) {
     if (findPrice(line)) return false;
-    var letters = line.replace(/[^A-Za-zÀ-ÿ]/g, '');
-    if (letters.length >= 3 && line === line.toUpperCase() && !/\d/.test(line)) return true;
+    var titulo = categoryTitle(line);
+    var letters = titulo.replace(/[^A-Za-zÀ-ÿ]/g, '');
+    if (letters.length >= 3 && titulo === titulo.toUpperCase() && !/\d/.test(titulo)) return true;
     if (/:\s*$/.test(line) && line.length <= 40 && !line.includes(',')) return true;
     return false;
   }
@@ -124,7 +131,7 @@
       }
 
       if (isCategoryLine(line)) {
-        var catName = cleanName(line.replace(/:\s*$/, ''));
+        var catName = categoryTitle(line);
         if (catName === catName.toUpperCase()) catName = titleCase(catName);
         if (catName) ensureCategory(catName);
         continue;

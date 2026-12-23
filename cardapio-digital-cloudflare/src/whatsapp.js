@@ -83,7 +83,7 @@ export function reviewMessage(env, origin, order, store) {
 /** Formulário completo do pedido em texto, pronto para o WhatsApp da loja. */
 export async function buildOrderForm(db, order, store) {
   const rows = await all(db, `
-    SELECT i.id AS item_id, i.product_name, i.qty, i.line_total_cents, i.note,
+    SELECT i.id AS item_id, i.product_name, i.qty, i.line_total_cents, i.note, i.removed_ingredients,
            a.addon_name, a.price_cents AS addon_price, a.qty AS addon_qty
     FROM order_items i LEFT JOIN order_item_addons a ON a.order_item_id = i.id
     WHERE i.order_id = ? ORDER BY i.id, a.id`, order.id);
@@ -97,6 +97,9 @@ export async function buildOrderForm(db, order, store) {
     if (r.item_id !== currentItem) {
       currentItem = r.item_id;
       lines.push(`${r.qty}x ${r.product_name} — ${money(r.line_total_cents)}`);
+      let removidos = [];
+      try { removidos = JSON.parse(r.removed_ingredients || '[]'); } catch { removidos = []; }
+      if (Array.isArray(removidos) && removidos.length) lines.push(`   sem: ${removidos.join(', ')}`);
       if (r.note) lines.push(`   obs.: ${r.note}`);
     }
     if (r.addon_name) lines.push(`   + ${r.addon_qty}x ${r.addon_name} — ${money(r.addon_price * r.addon_qty)}`);

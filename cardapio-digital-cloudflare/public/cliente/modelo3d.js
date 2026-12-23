@@ -8,7 +8,7 @@
    movem, e os ingredientes adicionados CAEM de cima e pousam
    empilhando no modelo; remover faz subir e sair. */
 (function () {
-  const THREE_URL = '/cliente/three.module.min.js?v=20261223g';
+  const THREE_URL = '/cliente/three.module.min.js?v=20261223h';
   let threePromise = null;
   function loadThree() {
     if (!threePromise) threePromise = import(THREE_URL);
@@ -16,7 +16,7 @@
   }
 
   window.mountModelo3D = function mountModelo3D(container, opts) {
-    const { segmento, pack, camadaDoAdicional, escalaDoModelo, ordemDoAdicional, product, chosen, onSelos } = opts;
+    const { segmento, pack, camadaDoAdicional, escalaDoModelo, ordemDoAdicional, product, chosen, onSelos, removidos, fotoUrl } = opts;
     const reduzMovimento = !!(window.matchMedia
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     let disposed = false;
@@ -53,24 +53,38 @@
 
     function build(THREE) {
       const wrap = container.querySelector('.vr-canvas');
-      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
       wrap.appendChild(renderer.domElement);
 
       const scene = new THREE.Scene();
+      /* Fundo NEUTRO CLARO de verdade (referência da Sabrina): o
+         canvas pinta o cinza claro, nunca escuro. */
+      {
+        const c = document.createElement('canvas'); c.width = 16; c.height = 256;
+        const ctx = c.getContext('2d');
+        const grad = ctx.createLinearGradient(0, 0, 0, 256);
+        grad.addColorStop(0, '#f5f5f7'); grad.addColorStop(0.55, '#e9e9ec'); grad.addColorStop(1, '#dbdbdf');
+        ctx.fillStyle = grad; ctx.fillRect(0, 0, 16, 256);
+        const fundoTex = new THREE.CanvasTexture(c);
+        fundoTex.colorSpace = THREE.SRGBColorSpace;
+        scene.background = fundoTex;
+      }
       /* Câmera afastada: produto INTEIRO flutuando no fundo neutro,
          com margem em todos os segmentos (pizza Ø4,32 a 10,6 de
          distância com fov 38 ocupa ~57% da altura visível). */
-      const DISTANCIA_CAMERA = 10.6;
+      const DISTANCIA_CAMERA = 8.7;
       const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
       camera.position.set(0, 3.0, DISTANCIA_CAMERA);
       camera.lookAt(0, 0.2, 0);
 
-      scene.add(new THREE.HemisphereLight(0xffffff, 0xcfc8bd, 1.15));
-      const sol = new THREE.DirectionalLight(0xfff2e0, 2.4);
+      scene.add(new THREE.HemisphereLight(0xffffff, 0xd8cfc0, 1.35));
+      const sol = new THREE.DirectionalLight(0xfff1dd, 2.6);
       sol.position.set(4, 7, 5);
       sol.castShadow = true;
       sol.shadow.mapSize.set(1024, 1024);
@@ -101,11 +115,60 @@
         return texCache[dataUri];
       }
       const baseTex = textura(pack && pack.base);
+      const fotoTex = fotoUrl ? textura(fotoUrl) : null;
       const camadaTex = (nome) => textura(pack && pack.camadas && pack.camadas[nome]);
+      const texReal = (nome) => textura(pack && pack.texturas && pack.texturas[nome]);
       const mat = (cor, extra) => new THREE.MeshStandardMaterial(
         Object.assign({ color: cor, roughness: 0.72, metalness: 0 }, extra || {}));
+      /* Textura de foto com relevo (bump da própria foto): a superfície
+         deixa de ser chapada e parece comida de verdade. */
       const matTex = (tex, cor, extra) => new THREE.MeshStandardMaterial(
-        Object.assign({ map: tex || null, color: tex ? 0xffffff : cor, roughness: 0.68, metalness: 0 }, extra || {}));
+        Object.assign({
+          map: tex || null, color: tex ? 0xffffff : cor,
+          bumpMap: tex || null, bumpScale: tex ? 0.6 : 0,
+          roughness: 0.62, metalness: 0,
+        }, extra || {}));
+      /* Ruído determinístico para bordas irregulares (nada de toro liso). */
+      const ruido = (a, f) => Math.sin(a * f) * 0.5 + Math.sin(a * (f * 2.7) + 1.3) * 0.32 + Math.sin(a * (f * 5.1) + 4.1) * 0.18;
+      function irregular(geo, amp, freq) {
+        const pos = geo.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i); const z = pos.getZ(i);
+          const r = Math.hypot(x, z);
+          if (r < 0.05) continue;
+          const a = Math.atan2(z, x);
+          const f = 1 + ruido(a, freq || 7) * (amp || 0.03);
+          pos.setX(i, x * f); pos.setZ(i, z * f);
+        }
+        geo.computeVertexNormals();
+        return geo;
+      }
+      /* Disco polar com relevo: anéis concêntricos permitem levantar a
+         borda da pizza e ondular a superfície como comida real. */
+      function discoPolar(raio, aneis, setores, relevo) {
+        const posicoes = []; const uvs = []; const indices = [];
+        for (let i = 0; i <= aneis; i++) {
+          const r = (i / aneis) * raio;
+          for (let j = 0; j <= setores; j++) {
+            const a = (j / setores) * Math.PI * 2;
+            const x = Math.cos(a) * r; const z = Math.sin(a) * r;
+            posicoes.push(x, relevo ? relevo(r / raio, a) : 0, z);
+            uvs.push(0.5 + x / (raio * 2), 0.5 + z / (raio * 2));
+          }
+        }
+        for (let i = 0; i < aneis; i++) {
+          for (let j = 0; j < setores; j++) {
+            const a = i * (setores + 1) + j; const b = a + setores + 1;
+            indices.push(a, b, a + 1, b, b + 1, a + 1);
+          }
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(posicoes, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        geo.setIndex(indices);
+        geo.computeVertexNormals();
+        return geo;
+      }
 
       function mesh(geo, material, x, y, z) {
         const m = new THREE.Mesh(geo, material);
@@ -117,136 +180,317 @@
       const cil = (rt, rb, h, seg) => new THREE.CylinderGeometry(rt, rb, h, seg || 48);
       const esfera = (r) => new THREE.SphereGeometry(r, 36, 24);
 
+      const ingredientesBase = Array.isArray(product.baseIngredients) ? product.baseIngredients : [];
+      const temBase = ingredientesBase.length > 0;
+      /* Camada visual de um ingrediente (base ou adicional) com
+         textura fotorrealista e relevo. `raio` adapta ao nicho. */
+      function camadaVisual(camada, raio) {
+        const g = new THREE.Group();
+        const R = raio || 1.6;
+        const disco = (r, tex, cor, extra, relevo) => {
+          const m = mesh(discoPolar(r, 14, 72, relevo || ((t, a) => ruido(a, 9) * 0.02 * t)),
+            matTex(tex, cor, extra || {}));
+          m.material.side = THREE.DoubleSide;
+          return m;
+        };
+        switch (camada) {
+          case 'massa': {
+            const lado = mesh(irregular(cil(R, R * 0.97, 0.2, 72), 0.02, 7),
+              [matTex(texReal('massaBorda') || camadaTex('borda'), 0xdca968, { roughness: 0.9 }),
+               matTex(texReal('massaBorda') || camadaTex('borda'), 0xdca968, { roughness: 0.9 }),
+               matTex(texReal('massaFundo'), 0xc98f4e, { roughness: 0.95 })]);
+            g.add(lado);
+            /* Borda levantada e irregular com textura de massa assada. */
+            const borda = disco(R, texReal('massaBorda') || camadaTex('borda'), 0xdca968,
+              { roughness: 0.88 }, (t, a) => (t > 0.8 ? Math.pow((t - 0.8) / 0.2, 1.6) * (0.3 + ruido(a, 11) * 0.07) : 0.02));
+            borda.position.y = 0.1;
+            g.add(borda);
+            break;
+          }
+          case 'molho': {
+            const molho = disco(R * 0.86, null, 0xb23a1e, { roughness: 0.28 },
+              (t, a) => 0.03 + ruido(a, 13) * 0.015 * t);
+            molho.position.y = 0.12;
+            g.add(molho);
+            break;
+          }
+          case 'queijo': case 'catupiry': {
+            const queijo = disco(R * 0.88, camadaTex('queijo') || texReal('queijo'), 0xf5b921,
+              { roughness: 0.3 }, (t, a) => 0.05 + ruido(a, 15) * 0.03 * t + (t > 0.92 ? -0.05 : 0));
+            queijo.position.y = 0.13;
+            g.add(queijo);
+            for (let i = 0; i < 8; i++) {
+              const a = (i / 8) * Math.PI * 2 + 0.4;
+              const gota = mesh(esfera(0.11), queijo.material,
+                Math.cos(a) * R * 0.87, 0.06 - (i % 3) * 0.05, Math.sin(a) * R * 0.87);
+              gota.scale.set(1, 1.8, 1);
+              g.add(gota);
+            }
+            break;
+          }
+          case 'calabresa': case 'presunto': {
+            const tex = camada === 'presunto' ? texReal('bacon') : (camadaTex('calabresa') || texReal('bacon'));
+            for (let i = 0; i < 9; i++) {
+              const a = (i / 9) * Math.PI * 2;
+              const r = i === 8 ? 0 : R * 0.55;
+              const fatia = mesh(irregular(cil(R * 0.21, R * 0.21, 0.07, 32), 0.05, 9),
+                matTex(tex, 0xa83226, { roughness: 0.45 }),
+                Math.cos(a) * r, 0.16 + (i % 2) * 0.02, Math.sin(a) * r);
+              fatia.rotation.y = a;
+              g.add(fatia);
+            }
+            break;
+          }
+          case 'cebola': {
+            for (let i = 0; i < 10; i++) {
+              const a = (i / 10) * Math.PI * 2 + 0.3;
+              const anel = mesh(new THREE.TorusGeometry(R * 0.16, 0.035, 10, 32),
+                matTex(camadaTex('cebola'), 0xf3e6d4, { roughness: 0.4 }),
+                Math.cos(a) * R * 0.5, 0.2, Math.sin(a) * R * 0.5);
+              anel.rotation.x = Math.PI / 2;
+              anel.rotation.z = a;
+              g.add(anel);
+            }
+            break;
+          }
+          case 'azeitona': {
+            for (let i = 0; i < 8; i++) {
+              const a = (i / 8) * Math.PI * 2;
+              const o = mesh(esfera(0.13), mat(0x3a4028, { roughness: 0.3 }),
+                Math.cos(a) * R * 0.62, 0.2, Math.sin(a) * R * 0.62);
+              o.scale.set(1, 0.75, 1);
+              g.add(o);
+            }
+            break;
+          }
+          case 'tomate': {
+            for (let i = 0; i < 6; i++) {
+              const a = (i / 6) * Math.PI * 2;
+              g.add(mesh(cil(R * 0.26, R * 0.26, 0.09, 36),
+                matTex(texReal('tomate'), 0xd63a26, { roughness: 0.35 }),
+                Math.cos(a) * R * 0.48, 0.16, Math.sin(a) * R * 0.48));
+            }
+            break;
+          }
+          case 'manjericao': case 'alfaceTomate': case 'salada': {
+            const folha = disco(R * 0.95, texReal('alface') || camadaTex('alfaceTomate') || camadaTex('salada'),
+              0x63b23e, { roughness: 0.65 }, (t, a) => Math.sin(a * 9) * 0.07 * t * t);
+            folha.position.y = 0.14;
+            g.add(folha);
+            break;
+          }
+          case 'pao': {
+            const topo = mesh(esfera(R), matTex(texReal('pao'), 0xe0a458, { roughness: 0.75 }), 0, 0, 0);
+            topo.scale.set(1, 0.58, 1);
+            g.add(topo);
+            break;
+          }
+          case 'carne': {
+            const carne = mesh(irregular(cil(R * 0.98, R * 0.98, 0.42, 64), 0.035, 8),
+              matTex(texReal('carne'), 0x5a3420, { roughness: 0.85 }));
+            g.add(carne);
+            break;
+          }
+          case 'bacon': {
+            for (let i = 0; i < 3; i++) {
+              const tira = mesh(new THREE.BoxGeometry(R * 1.7, 0.07, R * 0.34),
+                matTex(texReal('bacon') || camadaTex('bacon'), 0xb23a2a, { roughness: 0.45 }),
+                0, i * 0.05, -R * 0.36 + i * R * 0.36);
+              tira.rotation.y = (i - 1) * 0.22;
+              g.add(tira);
+            }
+            break;
+          }
+          case 'ovo': {
+            const clara = disco(R * 0.55, texReal('ovo') || camadaTex('ovo'), 0xfffaf0,
+              { roughness: 0.4 }, (t, a) => ruido(a, 6) * 0.03);
+            clara.position.y = 0.1;
+            const gema = mesh(esfera(R * 0.24), mat(0xf59b12, { roughness: 0.25 }), 0, 0.16, 0);
+            gema.scale.set(1, 0.6, 1);
+            g.add(clara, gema);
+            break;
+          }
+          case 'frango': {
+            for (let i = 0; i < 9; i++) {
+              const a = (i / 9) * Math.PI * 2;
+              const pedaco = mesh(esfera(R * 0.2), matTex(camadaTex('frango'), 0xd9a05e, { roughness: 0.8 }),
+                Math.cos(a) * R * 0.5, 0.16, Math.sin(a) * R * 0.5);
+              pedaco.scale.set(1.5, 0.55, 0.85);
+              pedaco.rotation.y = a;
+              g.add(pedaco);
+            }
+            break;
+          }
+          case 'milho': case 'granola': case 'farofa': {
+            const tex = camada === 'granola' ? (texReal('granola') || camadaTex('granola')) : camadaTex(camada);
+            const monte = disco(R * 0.8, tex, 0xf6c93c, { roughness: 0.85 },
+              (t, a) => 0.1 * (1 - t) + ruido(a, 17) * 0.03);
+            monte.position.y = 0.12;
+            g.add(monte);
+            break;
+          }
+          case 'morango': {
+            const monte = disco(R * 0.85, texReal('morango') || camadaTex('morango'), 0xd92b3a,
+              { roughness: 0.35 }, (t, a) => 0.08 * (1 - t) + ruido(a, 12) * 0.02);
+            monte.position.y = 0.12;
+            g.add(monte);
+            break;
+          }
+          case 'banana': {
+            for (let i = 0; i < 7; i++) {
+              const a = (i / 7) * Math.PI * 2;
+              g.add(mesh(cil(R * 0.2, R * 0.2, 0.1, 28),
+                matTex(camadaTex('banana'), 0xf7e3a1, { roughness: 0.55 }),
+                Math.cos(a) * R * 0.52, 0.16, Math.sin(a) * R * 0.52));
+            }
+            break;
+          }
+          case 'acai': {
+            const superficie = disco(R * 0.92, texReal('acai'), 0x43165e,
+              { roughness: 0.42 }, (t, a) => 0.06 * (1 - t) + ruido(a, 10) * 0.015);
+            superficie.position.y = 0.1;
+            g.add(superficie);
+            break;
+          }
+          case 'arroz': case 'feijao': {
+            const monte = mesh(esfera(R * 0.62), matTex(texReal(camada), camada === 'arroz' ? 0xf7f3e8 : 0x4a2c1a,
+              { roughness: 0.8 }), 0, 0, 0);
+            monte.scale.set(1, 0.42, 0.9);
+            g.add(monte);
+            break;
+          }
+          case 'fritas': {
+            for (let i = 0; i < 14; i++) {
+              const f = mesh(new THREE.BoxGeometry(0.15, 0.15, R * 0.95),
+                matTex(texReal('fritas') || camadaTex('fritas'), 0xf2c14e, { roughness: 0.65 }),
+                (Math.sin(i * 12.9) * R * 0.4), 0.1 + i * 0.04, (Math.cos(i * 7.7) * R * 0.35));
+              f.rotation.y = Math.sin(i * 3.3) * 0.7;
+              g.add(f);
+            }
+            break;
+          }
+          case 'chocolate': case 'leite': case 'molhoDoce': {
+            const calda = disco(R * 0.9, camadaTex(camada === 'molhoDoce' ? 'chocolate' : camada),
+              camada === 'leite' ? 0xfff6e6 : 0x4a2712, { roughness: 0.25 },
+              (t, a) => 0.07 * (1 - t) + ruido(a, 8) * 0.02);
+            calda.position.y = 0.12;
+            g.add(calda);
+            break;
+          }
+          case 'oregano': {
+            const geo = new THREE.BufferGeometry();
+            const pts = [];
+            for (let i = 0; i < 320; i++) {
+              const a = Math.random() * Math.PI * 2;
+              const r = Math.sqrt(Math.random()) * R * 0.85;
+              pts.push(Math.cos(a) * r, 0.2 + Math.random() * 0.05, Math.sin(a) * r);
+            }
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+            g.add(new THREE.Points(geo, new THREE.PointsMaterial(
+              { color: 0x3f6b2a, size: 0.06, sizeAttenuation: true })));
+            break;
+          }
+          case 'borda': {
+            const anel = disco(R, texReal('massaBorda') || camadaTex('borda'), 0xdca968,
+              { roughness: 0.88 }, (t, a) => (t > 0.78 ? Math.pow((t - 0.78) / 0.22, 1.5) * (0.42 + ruido(a, 11) * 0.08) : 0));
+            anel.position.y = 0.1;
+            g.add(anel);
+            break;
+          }
+          default: {
+            const generica = disco(R * 0.8, camadaTex(camada), 0xd9c9a8, { roughness: 0.7 },
+              (t, a) => 0.06 * (1 - t) + ruido(a, 9) * 0.02);
+            generica.position.y = 0.12;
+            g.add(generica);
+          }
+        }
+        return g;
+      }
+
       /* ---------- modelos por segmento ---------- */
       const modelos = {
         hamburgueria() {
           const g = new THREE.Group();
-          const pao = matTex(baseTex, 0xe0a458, { roughness: 0.85 });
-          const paoSimples = mat(0xe3a75c, { roughness: 0.85 });
-          const base = mesh(esfera(1.55), paoSimples, 0, -0.78, 0);
-          base.scale.set(1, 0.34, 1);
-          g.add(base);
-          const carne = mesh(cil(1.5, 1.5, 0.42), mat(0x5a3420, { roughness: 0.95 }), 0, -0.42, 0);
-          g.add(carne);
-          const queijo = mesh(cil(1.62, 1.62, 0.09), matTex(camadaTex('queijo'), 0xf5b921, { roughness: 0.35 }), 0, -0.17, 0);
-          g.add(queijo);
-          for (let i = 0; i < 7; i++) {
-            const a = (i / 7) * Math.PI * 2;
-            const gota = mesh(esfera(0.13), queijo.material, Math.cos(a) * 1.55, -0.3 - (i % 3) * 0.07, Math.sin(a) * 1.55);
-            gota.scale.set(1, 1.7, 1);
-            g.add(gota);
+          if (!temBase) {
+            const base = mesh(esfera(1.55), matTex(texReal('pao'), 0xe3a75c, { roughness: 0.8 }), 0, -0.72, 0);
+            base.scale.set(1, 0.32, 1);
+            g.add(base);
+            const carne = camadaVisual('carne', 1.55); carne.position.y = -0.4; g.add(carne);
+            const queijo = camadaVisual('queijo', 1.62); queijo.position.y = -0.16; g.add(queijo);
+            const alface = camadaVisual('alfaceTomate', 1.66); alface.position.y = 0.02; g.add(alface);
+            const topo = camadaVisual('pao', 1.58); topo.position.y = 0.34; g.add(topo);
           }
-          const tomate = mesh(cil(1.42, 1.42, 0.14), mat(0xd63a26, { roughness: 0.4 }), 0, -0.02, 0);
-          g.add(tomate);
-          const alface = mesh(cil(1.72, 1.72, 0.07, 64), matTex(camadaTex('alfaceTomate'), 0x63b23e, { roughness: 0.8 }), 0, 0.1, 0);
-          const pos = alface.geometry.attributes.position;
-          for (let i = 0; i < pos.count; i++) {
-            const x = pos.getX(i); const z = pos.getZ(i);
-            const r = Math.hypot(x, z);
-            if (r > 1.2) pos.setY(i, pos.getY(i) + Math.sin(Math.atan2(z, x) * 9) * 0.09);
-          }
-          alface.geometry.computeVertexNormals();
-          g.add(alface);
-          const topo = mesh(esfera(1.58), pao, 0, 0.32, 0);
-          topo.scale.set(1, 0.62, 1);
-          g.add(topo);
-          const gergelim = mat(0xfff3d6, { roughness: 0.6 });
-          for (let i = 0; i < 42; i++) {
-            const a = Math.random() * Math.PI * 2;
-            const r = Math.sqrt(Math.random()) * 1.25;
-            const y = 0.32 + Math.sqrt(Math.max(0, 1 - (r / 1.58) ** 2)) * 1.58 * 0.62;
-            const s = mesh(esfera(0.055), gergelim, Math.cos(a) * r, y + 0.01, Math.sin(a) * r);
-            s.scale.set(1.6, 0.55, 1);
-            s.rotation.y = a;
-            g.add(s);
-          }
-          return { grupo: g, topoY: 0.55 };
+          return { grupo: g, topoY: temBase ? -0.85 : 0.62, raioBase: 1.58 };
         },
         pizzaria() {
           const g = new THREE.Group();
-          const massa = mat(0xe8bd7d, { roughness: 0.9 });
-          const fundo = mat(0xc98f4e, { roughness: 0.95 });
-          const disco = new THREE.Mesh(cil(2.05, 2.05, 0.16, 64),
-            [massa, massa, fundo]);
-          disco.castShadow = true; disco.receiveShadow = true;
-          g.add(disco);
-          /* Topo circular: a foto entra recortada no círculo do disco
-             (repeat/offset cortam os cantos escuros da foto quadrada),
-             nunca vazando como quadrado; a borda em toro emoldura. */
-          let topoTex = baseTex;
-          if (baseTex) {
-            topoTex = baseTex.clone();
-            topoTex.repeat.set(0.92, 0.92);
-            topoTex.offset.set(0.04, 0.04);
-            topoTex.needsUpdate = true;
+          if (!temBase) {
+            /* Foto realista da pizza inteira (ou foto do dono) como
+               topo com relevo — borda da foto, nada de toro liso. */
+            const lado = mesh(irregular(cil(2.05, 2.0, 0.2, 80), 0.018, 7),
+              [matTex(texReal('massaBorda'), 0xdca968, { roughness: 0.9 }),
+               matTex(texReal('massaBorda'), 0xdca968, { roughness: 0.9 }),
+               matTex(texReal('massaFundo'), 0xc98f4e, { roughness: 0.95 })], 0, -0.05, 0);
+            g.add(lado);
+            const topo = mesh(discoPolar(2.05, 22, 96, (t, a) =>
+              (t > 0.82 ? Math.pow((t - 0.82) / 0.18, 1.7) * (0.3 + ruido(a, 11) * 0.06) : 0.03 + ruido(a, 14) * 0.02 * t)),
+            matTex(fotoTex || baseTex, 0xf2c14e, { roughness: 0.38 }), 0, 0.06, 0);
+            topo.material.side = THREE.DoubleSide;
+            g.add(topo);
           }
-          const topo = mesh(new THREE.CircleGeometry(1.94, 64),
-            matTex(topoTex, 0xf2c14e, { roughness: 0.45 }), 0, 0.085, 0);
-          topo.rotation.x = -Math.PI / 2;
-          g.add(topo);
-          const borda = mesh(new THREE.TorusGeometry(1.92, 0.24, 20, 72), massa, 0, 0.1, 0);
-          borda.rotation.x = Math.PI / 2;
-          g.add(borda);
-          const queijo = mesh(new THREE.CircleGeometry(1.8, 64),
-            matTex(camadaTex('queijo'), 0xf6c453, { roughness: 0.32, transparent: true, opacity: 0.35 }), 0, 0.1, 0);
-          queijo.rotation.x = -Math.PI / 2;
-          g.add(queijo);
-          return { grupo: g, topoY: 0.22 };
+          return { grupo: g, topoY: temBase ? -0.32 : 0.3, raioBase: 2.05 };
         },
         acaiteria() {
           const g = new THREE.Group();
-          const copo = mesh(cil(1.25, 0.92, 2.1, 48),
-            mat(0xffffff, { transparent: true, opacity: 0.28, roughness: 0.15 }), 0, -0.25, 0);
-          g.add(copo);
-          const camadas = [0x3d1454, 0xf3ead8, 0x4a1a66, 0xf3ead8, 0x38104e];
-          camadas.forEach((cor, i) => {
-            const r = 0.98 + i * 0.055;
-            g.add(mesh(cil(r, r - 0.05, 0.4, 48), mat(cor, { roughness: 0.55 }), 0, -1.05 + i * 0.4, 0));
-          });
-          const cobertura = mesh(esfera(1.22), matTex(baseTex, 0x43165e, { roughness: 0.5 }), 0, 0.85, 0);
-          cobertura.scale.set(1, 0.38, 1);
-          g.add(cobertura);
-          return { grupo: g, topoY: 1.18 };
+          const pontos = [];
+          for (let i = 0; i <= 12; i++) {
+            const t = i / 12;
+            pontos.push(new THREE.Vector2(0.55 + Math.pow(t, 0.7) * 0.85, -1.25 + t * 1.95));
+          }
+          const tigela = mesh(new THREE.LatheGeometry(pontos, 64),
+            mat(0xf4f1ec, { roughness: 0.32, side: THREE.DoubleSide }));
+          g.add(tigela);
+          if (!temBase) {
+            const topo = mesh(discoPolar(1.34, 18, 80, (t, a) => 0.1 * (1 - t) + ruido(a, 10) * 0.02),
+              matTex(fotoTex || baseTex, 0x43165e, { roughness: 0.42 }), 0, 0.68, 0);
+            topo.material.side = THREE.DoubleSide;
+            g.add(topo);
+          }
+          return { grupo: g, topoY: temBase ? 0.42 : 0.88, raioBase: 1.34 };
         },
         restaurante() {
           const g = new THREE.Group();
-          const bandeja = mesh(new THREE.BoxGeometry(3.6, 0.32, 2.7), mat(0xf2f0eb, { roughness: 0.5 }), 0, -0.75, 0);
-          g.add(bandeja);
-          const borda = mesh(new THREE.BoxGeometry(3.85, 0.14, 2.95), mat(0xe6e2d9, { roughness: 0.5 }), 0, -0.58, 0);
-          g.add(borda);
-          const monte = (x, z, cor, tex, escala) => {
-            const m = mesh(esfera(0.78), matTex(tex, cor, { roughness: 0.9 }), x, -0.42, z);
-            m.scale.set(escala || 1, 0.42, 0.85);
-            g.add(m);
-          };
-          monte(-1.05, -0.55, 0xf7f3e8, null, 1); /* arroz */
-          monte(-1.1, 0.62, 0x7a4a26, null, 0.95); /* feijão */
-          monte(0.95, -0.5, 0x5e3a22, camadaTex('frango'), 1.1); /* carne/frango */
-          monte(1.0, 0.65, 0x6fae3f, camadaTex('salada'), 0.9); /* salada */
-          for (let i = 0; i < 9; i++) {
-            const f = mesh(new THREE.BoxGeometry(0.13, 0.13, 1.05),
-              matTex(camadaTex('fritas'), 0xf2c14e, { roughness: 0.7 }),
-              -0.15 + (Math.random() - 0.5) * 0.5, -0.28 + i * 0.035, 0.15 + (Math.random() - 0.5) * 0.5);
-            f.rotation.y = Math.random() * 0.9 - 0.45;
-            g.add(f);
+          const pontos = [new THREE.Vector2(0.4, -0.85), new THREE.Vector2(1.5, -0.82),
+            new THREE.Vector2(2.0, -0.62), new THREE.Vector2(2.18, -0.42)];
+          const prato = mesh(new THREE.LatheGeometry(pontos, 72),
+            mat(0xf6f4f0, { roughness: 0.3, side: THREE.DoubleSide }));
+          g.add(prato);
+          if (!temBase) {
+            const arroz = camadaVisual('arroz', 1.15); arroz.position.set(-0.95, -0.45, -0.5); g.add(arroz);
+            const feijao = camadaVisual('feijao', 1.05); feijao.position.set(-1.0, -0.45, 0.62); g.add(feijao);
+            const carne = mesh(esfera(0.85), matTex(texReal('carne'), 0x5e3a22, { roughness: 0.8 }), 0.9, -0.42, -0.45);
+            carne.scale.set(1.15, 0.42, 0.9); g.add(carne);
+            const salada = camadaVisual('salada', 1.0); salada.position.set(0.95, -0.5, 0.62); g.add(salada);
+            const fritas = camadaVisual('fritas', 1.1); fritas.position.set(0.05, -0.55, 0.1); g.add(fritas);
           }
-          return { grupo: g, topoY: 0.05 };
+          return { grupo: g, topoY: temBase ? -0.45 : 0.05, raioBase: 1.5 };
         },
         generico() {
           const g = new THREE.Group();
-          const prato = mesh(cil(1.95, 1.45, 0.16, 56), mat(0xf2f0eb, { roughness: 0.4 }), 0, -0.72, 0);
-          g.add(prato);
-          const bolo = mesh(cil(1.5, 1.5, 1.05, 56),
-            [mat(0x8a5a34, { roughness: 0.85 }), matTex(baseTex, 0x6b3d22, { roughness: 0.5 }), mat(0x8a5a34)],
-            0, -0.12, 0);
-          g.add(bolo);
-          const calda = mesh(cil(1.54, 1.54, 0.16, 56),
-            matTex(camadaTex('chocolate'), 0x4a2712, { roughness: 0.3 }), 0, 0.46, 0);
-          g.add(calda);
-          return { grupo: g, topoY: 0.62 };
+          const pontos = [new THREE.Vector2(0.4, -0.85), new THREE.Vector2(1.45, -0.82),
+            new THREE.Vector2(1.95, -0.6), new THREE.Vector2(2.12, -0.4)];
+          g.add(mesh(new THREE.LatheGeometry(pontos, 72),
+            mat(0xf6f4f0, { roughness: 0.3, side: THREE.DoubleSide })));
+          if (!temBase) {
+            const monte = mesh(esfera(1.45), matTex(fotoTex || texReal('massa') || baseTex, 0xe8d9b8,
+              { roughness: 0.55 }), 0, -0.35, 0);
+            monte.scale.set(1, 0.45, 1);
+            g.add(monte);
+          }
+          return { grupo: g, topoY: temBase ? -0.45 : 0.35, raioBase: 1.5 };
         },
       };
-      const { grupo, topoY } = (modelos[segmento] || modelos.generico)();
+      const { grupo, topoY, raioBase } = (modelos[segmento] || modelos.generico)();
       const produto = new THREE.Group();
       produto.add(grupo);
       scene.add(produto);
@@ -255,150 +499,7 @@
 
       /* ---------- ingredientes 3D que caem ---------- */
       function ingrediente3D(camada) {
-        const g = new THREE.Group();
-        const tex = camadaTex(camada);
-        const discoTex = (r, cor) => mesh(cil(r, r, 0.09, 40), matTex(tex, cor, { roughness: 0.5 }));
-        switch (camada) {
-          case 'pao': {
-            const paoTopo = mesh(esfera(1.58), matTex(tex, 0xe0a458, { roughness: 0.85 }), 0, 0.05, 0);
-            paoTopo.scale.set(1, 0.5, 1);
-            g.add(paoTopo);
-            break;
-          }
-          case 'carne': {
-            g.add(mesh(cil(1.52, 1.52, 0.42), matTex(tex, 0x5a3420, { roughness: 0.95 })));
-            break;
-          }
-          case 'ovo': {
-            const clara = mesh(esfera(0.62), mat(0xfffaf0, { roughness: 0.45 }));
-            clara.scale.set(1, 0.16, 1);
-            const gema = mesh(esfera(0.3), mat(0xf59b12, { roughness: 0.3 }), 0, 0.1, 0);
-            gema.scale.set(1, 0.62, 1);
-            g.add(clara, gema);
-            break;
-          }
-          case 'bacon': case 'calabresa': {
-            if (camada === 'calabresa') {
-              for (let i = 0; i < 6; i++) {
-                const a = (i / 6) * Math.PI * 2;
-                g.add(mesh(cil(0.34, 0.34, 0.08, 28), matTex(tex, 0xa83226, { roughness: 0.55 }),
-                  Math.cos(a) * 0.95, 0, Math.sin(a) * 0.95));
-              }
-              g.add(mesh(cil(0.34, 0.34, 0.08, 28), matTex(tex, 0xa83226), 0, 0.02, 0));
-            } else {
-              for (let i = 0; i < 3; i++) {
-                const tira = mesh(new THREE.BoxGeometry(2.3, 0.07, 0.42),
-                  matTex(tex, 0xb23a2a, { roughness: 0.6 }), 0, i * 0.05, -0.5 + i * 0.5);
-                tira.rotation.y = (i - 1) * 0.22;
-                g.add(tira);
-              }
-            }
-            break;
-          }
-          case 'queijo': {
-            const fatia = mesh(new THREE.BoxGeometry(2.15, 0.07, 2.15),
-              matTex(tex, 0xf5b921, { roughness: 0.32 }), 0, 0, 0);
-            fatia.rotation.y = Math.PI / 4;
-            g.add(fatia);
-            break;
-          }
-          case 'oregano': {
-            const geo = new THREE.BufferGeometry();
-            const pts = [];
-            for (let i = 0; i < 260; i++) {
-              const a = Math.random() * Math.PI * 2;
-              const r = Math.sqrt(Math.random()) * 1.65;
-              pts.push(Math.cos(a) * r, Math.random() * 0.08, Math.sin(a) * r);
-            }
-            geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-            const pontos = new THREE.Points(geo, new THREE.PointsMaterial(
-              { color: 0x3f6b2a, size: 0.055, sizeAttenuation: true }));
-            g.add(pontos);
-            break;
-          }
-          case 'fritas': {
-            for (let i = 0; i < 12; i++) {
-              const f = mesh(new THREE.BoxGeometry(0.15, 0.15, 1.35),
-                matTex(tex, 0xf2c14e, { roughness: 0.7 }),
-                (Math.random() - 0.5) * 1.1, i * 0.045, (Math.random() - 0.5) * 0.8);
-              f.rotation.y = Math.random() * 1.2 - 0.6;
-              g.add(f);
-            }
-            break;
-          }
-          case 'morango': {
-            for (let i = 0; i < 5; i++) {
-              const a = (i / 5) * Math.PI * 2;
-              const m = mesh(new THREE.ConeGeometry(0.26, 0.55, 24),
-                matTex(tex, 0xd92b3a, { roughness: 0.35 }),
-                Math.cos(a) * 0.62, 0.18, Math.sin(a) * 0.62);
-              m.rotation.x = Math.PI;
-              g.add(m);
-            }
-            break;
-          }
-          case 'banana': {
-            for (let i = 0; i < 5; i++) {
-              const a = (i / 5) * Math.PI * 2 + 0.4;
-              g.add(mesh(cil(0.27, 0.27, 0.1, 24), matTex(tex, 0xf7e3a1, { roughness: 0.6 }),
-                Math.cos(a) * 0.66, 0.05, Math.sin(a) * 0.66));
-            }
-            break;
-          }
-          case 'granola': case 'farofa': case 'milho': {
-            const cor = camada === 'milho' ? 0xf6c93c : 0xb07a3e;
-            for (let i = 0; i < 46; i++) {
-              const a = Math.random() * Math.PI * 2;
-              const r = Math.sqrt(Math.random()) * 0.95;
-              const s = mesh(esfera(0.09 + Math.random() * 0.05),
-                matTex(tex, cor, { roughness: 0.9 }), Math.cos(a) * r, Math.random() * 0.12, Math.sin(a) * r);
-              g.add(s);
-            }
-            break;
-          }
-          case 'chocolate': case 'leite': case 'molho': case 'catupiry': {
-            const cor = camada === 'chocolate' ? 0x4a2712 : 0xfff6e6;
-            const calda = mesh(esfera(1.05), matTex(tex, cor, { roughness: 0.28 }));
-            calda.scale.set(1, 0.22, 1);
-            g.add(calda);
-            break;
-          }
-          case 'alfaceTomate': case 'salada': {
-            const folha = mesh(cil(1.55, 1.55, 0.08, 56), matTex(tex, 0x63b23e, { roughness: 0.8 }));
-            g.add(folha);
-            break;
-          }
-          case 'cebola': {
-            for (let i = 0; i < 6; i++) {
-              const anel = mesh(new THREE.TorusGeometry(0.3, 0.055, 10, 28),
-                matTex(tex, 0xe8d8c8, { roughness: 0.5 }),
-                (Math.random() - 0.5) * 1.4, i * 0.03, (Math.random() - 0.5) * 1.4);
-              anel.rotation.x = Math.PI / 2;
-              g.add(anel);
-            }
-            break;
-          }
-          case 'frango': {
-            for (let i = 0; i < 7; i++) {
-              const pedaco = mesh(esfera(0.34), matTex(tex, 0xd9a05e, { roughness: 0.85 }),
-                (Math.random() - 0.5) * 1.7, 0.08, (Math.random() - 0.5) * 1.7);
-              pedaco.scale.set(1.4, 0.55, 0.8);
-              pedaco.rotation.y = Math.random() * 3;
-              g.add(pedaco);
-            }
-            break;
-          }
-          case 'borda': {
-            const anel = mesh(new THREE.TorusGeometry(1.92, 0.3, 20, 72),
-              matTex(tex, 0xe8bd7d, { roughness: 0.85 }));
-            anel.rotation.x = Math.PI / 2;
-            g.add(anel);
-            break;
-          }
-          default:
-            g.add(discoTex(0.95, 0xd9c9a8));
-        }
-        return g;
+        return camadaVisual(camada, raioBase * 0.96);
       }
 
       /* ---------- interação: órbita contínua ---------- */
@@ -485,11 +586,13 @@
       /* Espessura de cada camada: a torre cresce de verdade conforme
          monta (pão e carne altos, molho e orégano finos). */
       const ESPESSURA = {
-        pao: 0.55, carne: 0.46, queijo: 0.13, ovo: 0.2, bacon: 0.18,
-        alfaceTomate: 0.12, salada: 0.14, cebola: 0.12, molho: 0.13,
-        oregano: 0.06, fritas: 0.38, calabresa: 0.12, frango: 0.22,
-        milho: 0.14, catupiry: 0.16, borda: 0.12, morango: 0.34,
-        banana: 0.16, granola: 0.2, farofa: 0.18, leite: 0.16, chocolate: 0.18,
+        pao: 0.5, carne: 0.42, queijo: 0.08, ovo: 0.16, bacon: 0.14,
+        alfaceTomate: 0.1, salada: 0.1, cebola: 0.07, molho: 0.05,
+        oregano: 0.05, fritas: 0.3, calabresa: 0.09, frango: 0.16,
+        milho: 0.1, catupiry: 0.1, borda: 0.1, morango: 0.1,
+        banana: 0.1, granola: 0.1, farofa: 0.12, leite: 0.1, chocolate: 0.12,
+        massa: 0.16, presunto: 0.09, azeitona: 0.1, tomate: 0.1,
+        manjericao: 0.08, acai: 0.12, arroz: 0.16, feijao: 0.14,
       };
       let alturaTorre = 0; /* quanto a pilha passou do topo base */
       function update() {
@@ -497,6 +600,18 @@
         const desejadas = new Map();
         const selos = [];
         let ordem = 0;
+        /* Ingredientes base que o dono cadastrou: o produto abre
+           MONTADO camada a camada (massa, molho, mussarela,
+           calabresa, cebola); excluir tira a camada do modelo. */
+        ingredientesBase.forEach((nome, i) => {
+          if (removidos && removidos.has(nome)) return;
+          const camada = camadaDoAdicional(segmento, nome);
+          if (camada) desejadas.set(`base:${i}`, { camada, ordem: ordem++ });
+        });
+        if (segmento === 'hamburgueria' && ingredientesBase.some((n) => camadaDoAdicional(segmento, n) === 'pao')
+          && !ingredientesBase.some((n) => removidos && removidos.has(n) && camadaDoAdicional(segmento, n) === 'pao')) {
+          desejadas.set('base:topo-pao', { camada: 'pao', ordem: 900 });
+        }
         /* Empilha na ordem das etapas do montador (pão embaixo, molho
            por cima), não na ordem crua da lista da loja. */
         const ordenados = [...product.addons].sort((a, b) =>
@@ -526,7 +641,9 @@
         const alvoPorChave = new Map();
         for (const [chave, { camada }] of desejadas) {
           alvoPorChave.set(chave, yPilha);
-          yPilha += ESPESSURA[camada] || 0.16;
+          if (!(segmento === 'restaurante' && chave.startsWith('base:'))) {
+            yPilha += ESPESSURA[camada] || 0.16;
+          }
         }
         alturaTorre = Math.max(0, yPilha - topoY);
         for (const [chave, { camada, ordem: ord }] of desejadas) {
@@ -538,6 +655,13 @@
             continue;
           }
           const obj = ingrediente3D(camada);
+          if (segmento === 'restaurante' && chave.startsWith('base:')) {
+            const idx = Number(chave.split(':')[1]);
+            const posicoes = [[-0.9, -0.45], [-0.95, 0.55], [0.85, -0.4], [0.9, 0.58], [0, 0.05], [0, -0.7]];
+            const [px, pz] = posicoes[idx % posicoes.length];
+            obj.position.x = px; obj.position.z = pz;
+            obj.scale.setScalar(0.72);
+          }
           obj.position.y = reduzMovimento ? alvoY : alvoY + 3.4;
           obj.rotation.y = (ord % 5) * 0.5;
           ingredientes.add(obj);

@@ -1268,7 +1268,7 @@ try {
     && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2);
   check('modelo 3D: dica e aria convidam a girar o produto; versão atualizada',
     r.text.includes('Arraste para girar o produto') && r.text.includes('arraste para girar o produto')
-    && r.text.includes("VISUAL_VERSION = '20261223g'"));
+    && r.text.includes("VISUAL_VERSION = '20261223h'"));
   check('montador: etapas por nicho com adicionais reais mapeados por palavra-chave',
     r.text.includes('ETAPAS_POR_SEGMENTO') && r.text.includes('etapaDoAdicional')
     && r.text.includes("titulo: 'Pão'") && r.text.includes("titulo: 'Carne'")
@@ -1303,9 +1303,9 @@ try {
     && r.text.includes('THREE.Points') && r.text.includes("case 'oregano'"));
   check('modelo 3D: sem troca/crossfade de foto de ângulo',
     !r.text.includes('angulos') && !r.text.includes('crossfade'));
-  check('modelo 3D: câmera afastada, produto inteiro com margem no fundo neutro',
-    r.text.includes('DISTANCIA_CAMERA = 10.6') && r.text.includes('CircleGeometry(1.94, 64)')
-    && r.text.includes('topoTex.repeat.set(0.92, 0.92)'));
+  check('modelo 3D: produto inteiro com margem no fundo neutro claro, disco com relevo',
+    r.text.includes('DISTANCIA_CAMERA = 8.7') && r.text.includes('discoPolar')
+    && r.text.includes('scene.background'));
   check('modelo 3D: falha de carga tenta de novo e nunca trava na foto',
     r.text.includes('tentarCarregar') && r.text.includes('vr-sem3d')
     && r.text.includes('vr-pronto') && r.text.includes('e.preventDefault()'));
@@ -1328,9 +1328,82 @@ try {
     && r.text.includes('.vr-canvas') && !r.text.includes('.vr-base-alt'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versão nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261223g') && r.text.includes('/cliente/style.css?v=20261223g'));
+    && r.text.includes('/cliente/app.js?v=20261223h') && r.text.includes('/cliente/style.css?v=20261223h'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
+
+
+  /* ingredientes base: dono cadastra o que ja vem, cliente exclui e
+     adiciona, pedido e WhatsApp levam remocoes + adicionais */
+  {
+    const parserSandbox2 = {};
+    vm.runInNewContext(readFileSync(path.join(root, 'public', 'painel', 'menu-parser.js'), 'utf8'), parserSandbox2);
+    const parsed = parserSandbox2.MenuParser.parseMenuText([
+      'PIZZAS TRADICIONAIS (MÉDIA 6 FATIAS)',
+      'Calabresa - Calabresa, cebola e mussarela R$ 45,00',
+      'PIZZAS ESPECIAIS (MÉDIA 6 FATIAS)',
+      '4 Queijos - Mussarela e provolone R$ 52,00',
+      'PIZZAS DOCES (MÉDIA 6 FATIAS)',
+      'Chocolate - Chocolate e granulado R$ 48,00',
+      'BEBIDAS',
+      'Refrigerante lata 350 ml R$ 6,00',
+    ].join('\n'));
+    check('parser: titulo de categoria com parenteses vira categoria sem o parenteses',
+      parsed.categories.map((c) => c.name).join('|') === 'Pizzas Tradicionais|Pizzas Especiais|Pizzas Doces|Bebidas',
+      JSON.stringify(parsed.categories.map((c) => c.name)));
+
+    r = await req('GET', `/api/owner/${testeId}/products`, { cookie: ownerCookie });
+    const catTeste = r.data.categories[0];
+    r = await req('POST', `/api/owner/${testeId}/products`, {
+      cookie: ownerCookie,
+      body: {
+        categoryId: catTeste.id, name: 'Pizza de Calabresa', description: 'Calabresa, cebola e mussarela',
+        priceCents: 4500, image: '', modelKind: 'plate', available: true,
+        baseIngredients: ['Massa', 'Molho de tomate', 'Mussarela', 'Calabresa', 'Cebola'],
+        addons: [{ name: 'Catupiry', priceCents: 600, maxQty: 5 }],
+      },
+    });
+    check('dono cadastra produto com o que ja vem', r.status === 201, JSON.stringify(r.data));
+    const pizzaId = r.data.id;
+    r = await req('GET', '/api/stores/teste-01/menu');
+    const pizza = r.data.categories.flatMap((c) => c.products).find((x) => x.id === pizzaId);
+    check('cardapio do cliente recebe ingredientes base',
+      !!pizza && pizza.baseIngredients.join('|') === 'Massa|Molho de tomate|Mussarela|Calabresa|Cebola',
+      JSON.stringify(pizza && pizza.baseIngredients));
+    const catupiry = pizza.addons.find((a) => a.name === 'Catupiry');
+    const callsAntes = metaCalls.length;
+    r = await req('POST', '/api/stores/teste-01/orders', {
+      body: {
+        customerName: 'Cliente Base', customerWhatsapp: '11999998888', fulfillment: 'retirada',
+        paymentMethod: 'dinheiro', note: 'capricha no catupiry',
+        items: [{
+          productId: pizzaId, qty: 1, note: 'ponto da massa crocante',
+          removedIngredients: ['Cebola', 'IngredienteInventado'],
+          addons: [{ addonId: catupiry.id, qty: 1 }],
+        }],
+      },
+    });
+    check('pedido com remocao + adicional recalcula preco e taxa R$ 0,99',
+      r.status === 201 && r.data.order.totalCents === 4500 + 600 + 99
+      && r.data.order.items[0].removedIngredients.join('|') === 'Cebola',
+      JSON.stringify(r.data.order && r.data.order.items));
+    const formNovo = metaCalls.slice(callsAntes)
+      .map((c) => JSON.stringify(c.body)).join(' ');
+    check('WhatsApp leva sem cebola, adicional e observacao',
+      formNovo.includes('sem: Cebola') && formNovo.includes('Catupiry')
+      && formNovo.includes('ponto da massa crocante'), formNovo.slice(0, 300));
+    r = await req('GET', '/cliente/app.js');
+    check('cliente: o que ja vem com excluir e remocoes no pedido',
+      r.text.includes('O que já vem') && r.text.includes('data-base-ingrediente')
+      && r.text.includes('removedIngredients'));
+    r = await req('GET', '/painel/app.js');
+    check('painel: campo o que ja vem no produto',
+      r.text.includes('O que já vem no produto') && r.text.includes('pfBase'));
+    r = await req('GET', '/cliente/modelo3d.js');
+    check('modelo: fundo neutro claro, sem toro, camadas base',
+      r.text.includes('#f5f5f7') && !r.text.includes('TorusGeometry(1.92')
+      && r.text.includes('ingredientesBase') && r.text.includes('discoPolar'));
+  }
 
   /* bootstrap completo: banco zerado (sem migrations) cria tabelas + lojas */
   await stopWorker();

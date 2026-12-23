@@ -344,7 +344,7 @@ function updateCartBar() {
    modelo do segmento (a foto própria aparece como fallback se o
    3D não carregar). As texturas vivem em visual-<segmento>.js
    (texto, data URI) e só carregam ao abrir o produto. */
-const VISUAL_VERSION = '20261223g';
+const VISUAL_VERSION = '20261223h';
 function segmentoDoProduto(product, categoryName) {
   const loja = state.store || {};
   const prod = plainText(product && product.name);
@@ -366,11 +366,14 @@ const CAMADAS_POR_SEGMENTO = {
     [/carne|hamburguer|blend|file/, 'carne'],
     [/ovo/, 'ovo'], [/bacon/, 'bacon'],
     [/queijo|cheddar|mussarela|catupiry|requeijao/, 'queijo'],
-    [/alface|tomate|salada/, 'alfaceTomate'], [/cebola/, 'cebola'],
+    [/tomate/, 'tomate'], [/alface|salada/, 'alfaceTomate'], [/cebola/, 'cebola'],
     [/molho|maionese|barbecue|ketchup|mostarda/, 'molho'],
     [/oregano/, 'oregano'], [/batata frita|fritas|batata/, 'fritas'],
   ],
   pizzaria: [
+    [/massa/, 'massa'], [/molho/, 'molho'],
+    [/cebola/, 'cebola'], [/azeitona/, 'azeitona'], [/presunto/, 'presunto'],
+    [/tomate/, 'tomate'], [/manjericao/, 'manjericao'], [/pimenta/, 'oregano'],
     [/borda/, 'borda'], [/catupiry|requeijao|cream cheese/, 'catupiry'],
     [/calabresa|pepperoni|bacon|presunto|lombo|salame/, 'calabresa'],
     [/frango/, 'frango'], [/milho|ervilha/, 'milho'],
@@ -378,17 +381,21 @@ const CAMADAS_POR_SEGMENTO = {
     [/oregano/, 'oregano'], [/batata frita|fritas|batata/, 'fritas'],
   ],
   acaiteria: [
+    [/acai/, 'acai'],
     [/morango/, 'morango'], [/banana/, 'banana'],
     [/granola|aveia|pacoca|castanha|amendoim/, 'granola'],
     [/leite ninho|leite condensado|ninho|condensado/, 'leite'],
     [/chocolate|nutella|brigadeiro|calda|ovomaltine/, 'chocolate'],
   ],
   restaurante: [
+    [/arroz/, 'arroz'], [/feijao/, 'feijao'], [/carne|bife|file|linguica/, 'carne'],
     [/fritas|batata/, 'fritas'], [/ovo/, 'ovo'],
     [/salada|alface|tomate|vinagrete/, 'salada'], [/farofa/, 'farofa'],
     [/frango/, 'frango'],
   ],
   generico: [
+    [/massa/, 'massa'], [/molho/, 'molho'], [/cebola/, 'cebola'],
+    [/calabresa|bacon|presunto/, 'calabresa'], [/frango/, 'frango'],
     [/chocolate|nutella|brigadeiro/, 'chocolate'],
     [/fritas|batata/, 'fritas'], [/queijo|cheddar|mussarela/, 'queijo'],
   ],
@@ -558,7 +565,7 @@ function ensureModelo3D() {
   }
   return modelo3dPromise;
 }
-function mountProduto3D(container, product, categoryName, segmento, chosen) {
+function mountProduto3D(container, product, categoryName, segmento, chosen, removidos) {
   const selosEl = container.querySelector('.vr-selos');
   let view = null;
   let disposed = false;
@@ -572,7 +579,8 @@ function mountProduto3D(container, product, categoryName, segmento, chosen) {
     }
     const pack = window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento];
     view = window.mountModelo3D(container, {
-      segmento, pack, product, chosen,
+      segmento, pack, product, chosen, removidos: removidos || new Set(),
+      fotoUrl: product.image ? imageUrl(product.image) : '',
       camadaDoAdicional, escalaDoModelo,
       ordemDoAdicional: ordemDeEmpilhamento(segmento, product),
       onSelos(selos) {
@@ -589,6 +597,8 @@ function openProduct(productId) {
   const product = findProduct(productId);
   if (!product) return;
   const chosen = {};
+  const removidos = new Set();
+  const ingredientesBase = Array.isArray(product.baseIngredients) ? product.baseIngredients : [];
   let qty = 1;
   const categoryName = categoryNameOf(product.id);
   const segmento = segmentoDoProduto(product, categoryName);
@@ -616,6 +626,17 @@ function openProduct(productId) {
       </div>
       <div class="vr-dica">Arraste para girar o produto · pinça para zoom · os adicionais caem no modelo</div>
     </div>` : `<img class="product-photo" src="${esc(productImageUrl(product, categoryName))}" alt="${esc(product.name)}">`}
+    ${ingredientesBase.length ? `
+    <div class="base-ingredientes" id="baseIngredientes">
+      <div class="montador-titulo">O que já vem</div>
+      <div class="montador-dica">Toque no × para excluir o que você não quer</div>
+      <div class="base-chips">
+        ${ingredientesBase.map((nome) => `
+          <button type="button" class="base-chip" data-base-ingrediente="${esc(nome)}" aria-pressed="false">
+            <span>${esc(nome)}</span><span class="base-chip-x" aria-hidden="true">×</span>
+          </button>`).join('')}
+      </div>
+    </div>` : ''}
     ${montarPorEtapas ? '<div class="montador" id="montador"></div>' : `
     <div id="addonList">
       ${product.addons.map((a) => `
@@ -745,6 +766,17 @@ function openProduct(productId) {
     const chip = e.target.closest('[data-etapa]');
     const nav = e.target.closest('[data-nav]');
     const sugestao = e.target.closest('[data-sugestao]');
+    const chipBase = e.target.closest('[data-base-ingrediente]');
+    if (chipBase) {
+      const nome = chipBase.dataset.baseIngrediente;
+      if (removidos.has(nome)) removidos.delete(nome); else removidos.add(nome);
+      const fora = removidos.has(nome);
+      chipBase.classList.toggle('removido', fora);
+      chipBase.setAttribute('aria-pressed', String(fora));
+      chipBase.querySelector('.base-chip-x').textContent = fora ? '↩' : '×';
+      refresh();
+      return;
+    }
     if (inc || dec) {
       const id = Number((inc || dec).dataset.inc || (inc || dec).dataset.dec);
       const addon = product.addons.find((a) => a.id === id);
@@ -785,6 +817,7 @@ function openProduct(productId) {
       product: { id: product.id, name: product.name, priceCents: product.priceCents },
       qty,
       addons: product.addons.filter((a) => chosen[a.id]).map((a) => ({ addon: { id: a.id, name: a.name, priceCents: a.priceCents }, qty: chosen[a.id] })),
+      removedIngredients: [...removidos],
       note: document.getElementById('itemNote').value.trim(),
     });
     saveCart();
@@ -795,7 +828,7 @@ function openProduct(productId) {
 
   if (mostrarVisual) {
     const container = document.getElementById('visualRealista');
-    if (container) state.productView = mountProduto3D(container, product, categoryName, segmento, chosen);
+    if (container) state.productView = mountProduto3D(container, product, categoryName, segmento, chosen, removidos);
   }
 }
 
@@ -826,6 +859,7 @@ function openCheckout() {
             <span>${money((item.product.priceCents + item.addons.reduce((a, x) => a + x.addon.priceCents * x.qty, 0)) * item.qty)}</span>
           </div>
           ${item.addons.length ? `<div class="addons">${item.addons.map((x) => `+ ${x.qty}x ${esc(x.addon.name)}`).join('<br>')}</div>` : ''}
+          ${(item.removedIngredients || []).length ? `<div class="addons">Sem: ${item.removedIngredients.map(esc).join(', ')}</div>` : ''}
           ${item.note ? `<div class="addons">Obs.: ${esc(item.note)}</div>` : ''}
           <button class="remove" type="button" data-remove="${idx}">Remover</button>
         </div>`).join('')}
@@ -908,6 +942,7 @@ function openCheckout() {
             productId: item.product.id,
             qty: item.qty,
             note: item.note || '',
+            removedIngredients: item.removedIngredients || [],
             addons: item.addons.map((x) => ({ addonId: x.addon.id, qty: x.qty })),
           })),
         },

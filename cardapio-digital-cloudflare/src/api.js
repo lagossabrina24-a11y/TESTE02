@@ -58,6 +58,39 @@ function normalizeDashboardAccent(value) {
   return `#${hex.toLowerCase()}`;
 }
 
+/* Ingredientes base: o que ja vem no produto, cadastrado pelo dono
+   (um por linha ou separados por virgula). Guardado como JSON. */
+export function parseBaseIngredients(value) {
+  let list = [];
+  if (Array.isArray(value)) list = value;
+  else if (typeof value === 'string') {
+    const texto = value.trim();
+    if (texto.startsWith('[')) { try { list = JSON.parse(texto); } catch { list = []; } }
+    else list = texto.split(/[\n,;]+/);
+  }
+  const vistos = new Set();
+  const limpos = [];
+  for (const item of list) {
+    const nome = str(item, 60).replace(/\s+/g, ' ').trim();
+    const chave = nome.toLowerCase();
+    if (!nome || vistos.has(chave)) continue;
+    vistos.add(chave);
+    limpos.push(nome);
+    if (limpos.length >= 20) break;
+  }
+  return limpos;
+}
+/* Sem cadastro explicito, a descricao em lista vira ingredientes base
+   (ex.: "Calabresa, cebola e mussarela"), para o produto ja aparecer
+   montado e o cliente poder excluir. */
+export function baseIngredientsOf(product) {
+  const cadastrados = parseBaseIngredients(product.base_ingredients);
+  if (cadastrados.length) return cadastrados;
+  const descricao = String(product.description || '');
+  if (!descricao.includes(',')) return [];
+  return parseBaseIngredients(descricao.replace(/\s+e\s+/gi, ', '));
+}
+
 /* Fotos do dono: D1 gratuito aceita linha/BLOB de até 2 MB; limitamos a
    1,5 MB para caber com folga (o painel reduz para no máximo 1200 px). */
 const MAX_PHOTO_BYTES = 1_500_000;
@@ -174,7 +207,7 @@ function storeSuspended() {
 async function menuFor(db, store) {
   const rows = await all(db, `
     SELECT c.id AS cid, c.name AS cname,
-           p.id AS pid, p.name AS pname, p.description, p.price_cents, p.image, p.model_kind, p.available,
+           p.id AS pid, p.name AS pname, p.description, p.price_cents, p.image, p.model_kind, p.available, p.base_ingredients,
            a.id AS aid, a.name AS aname, a.price_cents AS aprice, a.max_qty
     FROM categories c
     LEFT JOIN products p ON p.category_id = c.id
@@ -192,6 +225,7 @@ async function menuFor(db, store) {
       prod = {
         id: r.pid, name: r.pname, description: r.description, priceCents: r.price_cents,
         image: r.image, modelKind: r.model_kind, available: !!r.available, addons: [],
+        baseIngredients: baseIngredientsOf(r),
       };
       byProd.set(r.pid, prod); cat.products.push(prod);
     }
@@ -209,7 +243,7 @@ function assembleOrder(o, itemRows, review) {
       item = {
         id: r.item_id, productId: r.product_id, productName: r.product_name,
         unitPriceCents: r.unit_price_cents, qty: r.qty, lineTotalCents: r.line_total_cents,
-        note: r.note, addons: [],
+        note: r.note, removedIngredients: parseBaseIngredients(r.removed_ingredients), addons: [],
       };
       byItem.set(r.item_id, item); items.push(item);
     }
@@ -229,7 +263,7 @@ function assembleOrder(o, itemRows, review) {
 }
 async function orderView(db, o, opts = {}) {
   const itemRows = await all(db, `
-    SELECT i.id AS item_id, i.product_id, i.product_name, i.unit_price_cents, i.qty, i.line_total_cents, i.note,
+    SELECT i.id AS item_id, i.product_id, i.product_name, i.unit_price_cents, i.qty, i.line_total_cents, i.note, i.removed_ingredients,
            a.addon_name, a.price_cents AS addon_price, a.qty AS addon_qty
     FROM order_items i LEFT JOIN order_item_addons a ON a.order_item_id = i.id
     WHERE i.order_id = ? ORDER BY i.id, a.id`, o.id);
@@ -285,7 +319,7 @@ async function tabViews(db, tabs) {
       item = {
         id: r.item_id, productId: r.product_id, productName: r.product_name,
         unitPriceCents: r.unit_price_cents, qty: r.qty, lineTotalCents: r.line_total_cents,
-        note: r.note, addons: [],
+        note: r.note, removedIngredients: parseBaseIngredients(r.removed_ingredients), addons: [],
       };
       byItem.set(r.item_id, item);
     }
@@ -384,7 +418,13 @@ async function priceOrderLines(db, store, itemsIn) {
     }
     const lineTotal = (product.price_cents + addonsTotal) * qty;
     subtotal += lineTotal;
-    lines.push({ product, qty, addons, lineTotal, note: str(it.note, 200) });
+    /* Remocoes validadas contra os ingredientes base do produto:
+       o cliente so exclui o que realmente vem no produto. */
+    const baseDoProduto = baseIngredientsOf(product);
+    const removidos = parseBaseIngredients(it.removedIngredients)
+      .filter((nome) => baseDoProduto.some((b) => b.toLowerCase() === nome.toLowerCase()))
+      .map((nome) => baseDoProduto.find((b) => b.toLowerCase() === nome.toLowerCase()));
+    lines.push({ product, qty, addons, lineTotal, note: str(it.note, 200), removedIngredients: removidos });
   }
   return { lines, subtotal };
 }
@@ -406,8 +446,9 @@ async function insertOrder(db, store, fields) {
     fields.subtotal + fields.deliveryFee + fields.serviceFee, fields.note || '', nowIso());
   const orderId = lastId(info);
   const itemResults = await batch(db, fields.lines.map((line) => [
-    'INSERT INTO order_items (order_id, product_id, product_name, unit_price_cents, qty, line_total_cents, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO order_items (order_id, product_id, product_name, unit_price_cents, qty, line_total_cents, note, removed_ingredients) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     orderId, line.product.id, line.product.name, line.product.price_cents, line.qty, line.lineTotal, line.note,
+    JSON.stringify(line.removedIngredients || []),
   ]));
   const addonStmts = [];
   fields.lines.forEach((line, i) => {
@@ -875,8 +916,9 @@ async function importMenu(db, store, categories, skippedNoPrice = [], skippedSus
     byCategory.get(importNameKey(cat.name)).id = lastId(catResults[i]);
   });
   const prodResults = await batch(db, productRows.map((p) => [
-    'INSERT INTO products (establishment_id, category_id, name, description, price_cents, image, model_kind, available) VALUES (?, ?, ?, ?, ?, ?, ?, 1)',
+    'INSERT INTO products (establishment_id, category_id, name, description, price_cents, image, model_kind, available, base_ingredients) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)',
     store.id, p.categoryEntry.id, p.name, p.description, p.priceCents, '', 'plate',
+    JSON.stringify(baseIngredientsOf({ description: p.description })),
   ]));
   const addonStmts = [];
   productRows.forEach((p, i) => {
@@ -1682,8 +1724,9 @@ export async function handleApi(env, request, url) {
         if (!cat) return fail(400, 'Categoria inválida para esta loja.');
         const image = await validProductImage(db, store.id, body.image);
         if (!image.ok) return fail(400, 'Foto inválida para esta loja. Envie a foto pelo painel antes de salvar o produto.', 'photo_invalid');
-        const info = await run(db, 'INSERT INTO products (establishment_id, category_id, name, description, price_cents, image, model_kind, available) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-          store.id, cat.id, str(body.name, 80), str(body.description, 300), intIn(body.priceCents, 0, 10000000, 0), image.value, str(body.modelKind, 20) || 'plate', body.available === false ? 0 : 1);
+        const info = await run(db, 'INSERT INTO products (establishment_id, category_id, name, description, price_cents, image, model_kind, available, base_ingredients) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          store.id, cat.id, str(body.name, 80), str(body.description, 300), intIn(body.priceCents, 0, 10000000, 0), image.value, str(body.modelKind, 20) || 'plate', body.available === false ? 0 : 1,
+          JSON.stringify(parseBaseIngredients(body.baseIngredients)));
         const productId = lastId(info);
         await saveAddons(productId);
         await auth.audit(db, store.id, 'product_created', str(body.name, 80));
@@ -1695,8 +1738,9 @@ export async function handleApi(env, request, url) {
         const newPrice = intIn(body.priceCents, 0, 10000000, product.price_cents);
         const image = await validProductImage(db, store.id, body.image === undefined ? product.image : body.image);
         if (!image.ok) return fail(400, 'Foto inválida para esta loja. Envie a foto pelo painel antes de salvar o produto.', 'photo_invalid');
-        await run(db, 'UPDATE products SET name = ?, description = ?, price_cents = ?, image = ?, model_kind = ?, available = ? WHERE id = ?',
-          str(body.name, 80) || product.name, str(body.description, 300), newPrice, image.value || product.image, str(body.modelKind, 20) || product.model_kind, body.available === false ? 0 : 1, product.id);
+        await run(db, 'UPDATE products SET name = ?, description = ?, price_cents = ?, image = ?, model_kind = ?, available = ?, base_ingredients = ? WHERE id = ?',
+          str(body.name, 80) || product.name, str(body.description, 300), newPrice, image.value || product.image, str(body.modelKind, 20) || product.model_kind, body.available === false ? 0 : 1,
+          JSON.stringify(parseBaseIngredients(body.baseIngredients === undefined ? product.base_ingredients : body.baseIngredients)), product.id);
         await saveAddons(product.id);
         if (image.value && image.value !== product.image) await deleteUploadIfOwned(db, store.id, product.image);
         if (newPrice !== product.price_cents) await auth.audit(db, store.id, 'price_changed', `${product.name}: ${product.price_cents} -> ${newPrice}`);

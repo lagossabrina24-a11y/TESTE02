@@ -916,6 +916,10 @@ function renderProductForm(categories, product, categoryId) {
         <div class="field"><label>Preço (R$)</label><input id="pfPrice" type="text" inputmode="decimal" value="${product ? inputFromCents(product.priceCents) : ''}" placeholder="24,90"></div>
       </div>
       <div class="field"><label>Descrição</label><textarea id="pfDesc" maxlength="300">${esc(product?.description || '')}</textarea></div>
+      <div class="field"><label>O que já vem no produto</label>
+        <textarea id="pfBase" maxlength="600" placeholder="Um ingrediente por linha. Ex.:&#10;Massa&#10;Molho de tomate&#10;Mussarela&#10;Calabresa&#10;Cebola">${esc((product?.baseIngredients || []).join('\n'))}</textarea>
+        <small class="dim">O cliente vê o produto montado com esses ingredientes e pode excluir o que não quiser. A foto acima é a referência visual.</small>
+      </div>
       <div class="grid-2">
         <div class="field"><label>Categoria</label>
           <select id="pfCategory">${categories.map((c) => `<option value="${c.id}" ${c.id === categoryId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
@@ -998,6 +1002,7 @@ function renderProductForm(categories, product, categoryId) {
       image: imageValue,
       modelKind: document.getElementById('pfModel').value,
       available: document.getElementById('pfAvailable').checked,
+      baseIngredients: document.getElementById('pfBase').value.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean),
       addons: addons.filter((a) => a.name).map((a) => ({ name: a.name, priceCents: a.priceCents, maxQty: a.maxQty })),
     };
     try {

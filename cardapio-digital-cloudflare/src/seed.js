@@ -14,7 +14,7 @@
  * Upgrade de schema (dez/2026 — taxa de serviço, financeiro, lista com
  * preços): bancos já existentes ganham as colunas/tabela novas aqui, de
  * forma idempotente (PRAGMA table_info), sem precisar rodar migration.
- * As migrations 0004/0005/0006/0007/0008 fazem o mesmo para quem usa o wrangler no D1
+ * As migrations 0004/0005/0006/0007/0008/0009 fazem o mesmo para quem usa o wrangler no D1
  * remoto (não aplicar a 0005/0006 depois que este bootstrap já criou as
  * colunas: o SQLite não tem ADD COLUMN IF NOT EXISTS).
  * Os dados [demo] do financeiro/pedidos da teste.01 também são garantidos
@@ -60,6 +60,12 @@ const COLUMN_UPGRADES = {
   ],
   dining_tables: [
     ['occupied', 'INTEGER NOT NULL DEFAULT 0'],
+  ],
+  products: [
+    ['base_ingredients', "TEXT NOT NULL DEFAULT '[]'"],
+  ],
+  order_items: [
+    ['removed_ingredients', "TEXT NOT NULL DEFAULT '[]'"],
   ],
 };
 const FINANCE_TABLE_SQL = `CREATE TABLE IF NOT EXISTS finance_entries (
