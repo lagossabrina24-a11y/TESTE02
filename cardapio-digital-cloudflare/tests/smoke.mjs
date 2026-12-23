@@ -1256,7 +1256,7 @@ try {
   check('camadas: segmento automatico, carga preguicosa do pack e do visualizador, sem three.js',
     r.text.includes('segmentoDoProduto') && r.text.includes('ensureVisualPack')
     && r.text.includes('/cliente/visual-${segmento}.js')
-    && r.text.includes('ensureCamadas') && r.text.includes('/cliente/camadas.js')
+    && r.text.includes('ensureCamadas') && r.text.includes('/cliente/camadas-v2.js')
     && !r.text.includes('modelo3d') && !r.text.includes('three')
     && r.text.includes('vr-fallback') && r.text.includes('imageUrl(product.image)'));
   check('camadas: ingredientes por palavra-chave, selo sem camada',
@@ -1270,7 +1270,7 @@ try {
     && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2);
   check('camadas: dica e aria de inclinar; versao atualizada',
     r.text.includes('Arraste para inclinar') && r.text.includes('Produto montado em camadas')
-    && r.text.includes("VISUAL_VERSION = '20261223n'"));
+    && r.text.includes("VISUAL_VERSION = '20261223q'"));
   check('montador: etapas por nicho com adicionais reais mapeados por palavra-chave',
     r.text.includes('ETAPAS_POR_SEGMENTO') && r.text.includes('etapaDoAdicional')
     && r.text.includes("titulo: 'Pão'") && r.text.includes("titulo: 'Carne'")
@@ -1287,7 +1287,7 @@ try {
     && r.text.includes('Math.min(addon.maxQty'));
   check('montador: ordem de empilhamento por etapa enviada ao visualizador',
     r.text.includes('ordemDeEmpilhamento') && r.text.includes('ordemDoAdicional'));
-  r = await req('GET', '/cliente/camadas.js');
+  r = await req('GET', '/cliente/camadas-v2.js');
   check('camadas: estrutura sempre por baixo, ordem canonica de montagem',
     r.status === 200 && r.text.includes('ESTRUTURA') && r.text.includes('ORDEM_CAMADA')
     && r.text.includes('mountCamadas') && !r.text.includes('THREE'));
@@ -1295,14 +1295,26 @@ try {
     r.text.includes("'cam-cai'") && r.text.includes("'cam-sai'")
     && r.text.includes('animationDelay'));
   check('camadas: arrastar inclina o conjunto sem separar ingredientes, pinca/rolagem zoom, centralizar',
-    r.text.includes('inclinacaoY') && r.text.includes('fracao * 1.5')
+    r.text.includes('inclinacaoY') && r.text.includes('* 1.5')
     && r.text.includes('distanciaPinca')
     && r.text.includes("'wheel'") && r.text.includes('data-vr-zoom')
     && r.text.includes('data-vr-reset') && r.text.includes('function centralizar()'));
+  check('camadas: gesto fisico 1:1 com inercia e retorno elastico, sem transition travando',
+    r.text.includes('MAX_Y = 30') && r.text.includes('passoFisica')
+    && r.text.includes('requestAnimationFrame(passoFisica)')
+    && r.text.includes('limiteSuave') && r.text.includes('velY')
+    && r.text.includes('transition:none')
+    && !r.text.includes('transition:transform 0.18s')
+    && r.text.includes('cam-brilho') && r.text.includes('function renderizar()'));
   check('camadas: foto de espera some ao montar, nunca sobrepoe a montagem',
     r.text.includes("querySelector('.vr-fallback')") && r.text.includes('fotoEspera.remove()')
     && r.text.includes('dataset.camada'));
+  check('camadas: fundo neutro e geometria inline, imune a CSS antigo em cache',
+    r.text.includes('radial-gradient(circle at 50% 38%,#f4f4f6')
+    && r.text.includes('mix-blend-mode:normal') && r.text.includes('opacity:1'));
   r = await req('GET', '/cliente/style.css');
+  check('camadas: nenhum mix-blend-mode no visualizador (Samsung Internet)',
+    !r.text.includes('mix-blend-mode: multiply') && !r.text.includes('mix-blend-mode:multiply'));
   check('camadas: fallback escondido no vr-pronto e canvas acima dele',
     r.text.includes('.visual-realista.vr-pronto .vr-fallback { display: none !important; }')
     && r.text.includes('.vr-canvas { position: absolute; inset: 0; touch-action: none; z-index: 2; }'));
@@ -1312,7 +1324,7 @@ try {
     && !r.text.includes('.vr-base-alt'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versao nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261223n') && r.text.includes('/cliente/style.css?v=20261223n'));
+    && r.text.includes('/cliente/app.js?v=20261223q') && r.text.includes('/cliente/style.css?v=20261223q'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 
@@ -1383,7 +1395,7 @@ try {
     r = await req('GET', '/painel/app.js');
     check('painel: campo o que ja vem no produto',
       r.text.includes('O que já vem no produto') && r.text.includes('pfBase'));
-    r = await req('GET', '/cliente/camadas.js');
+    r = await req('GET', '/cliente/camadas-v2.js');
     check('camadas: ingredientes base montam e excluem no visual',
       r.text.includes('baseIngredients') && r.text.includes('removidos')
       && r.text.includes('ESTRUTURA'));

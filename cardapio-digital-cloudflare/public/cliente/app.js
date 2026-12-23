@@ -55,7 +55,7 @@ function ensurePizzaImages() {
   if (!pizzaImagesPromise) {
     pizzaImagesPromise = new Promise((resolve) => {
       const script = document.createElement('script');
-      script.src = '/cliente/pizza-images.js?v=20261223n';
+      script.src = '/cliente/pizza-images.js?v=20261223q';
       script.onload = () => resolve();
       script.onerror = () => resolve();
       document.head.appendChild(script);
@@ -339,7 +339,7 @@ function updateCartBar() {
    (rejeitado no aparelho). Segmento automático (loja/produto/
    categoria); foto própria do dono é prioridade na lista e
    fallback enquanto as camadas carregam. */
-const VISUAL_VERSION = '20261223n';
+const VISUAL_VERSION = '20261223q';
 function segmentoDoProduto(product, categoryName) {
   const loja = state.store || {};
   const prod = plainText(product && product.name);
@@ -557,7 +557,7 @@ let camadasPromise = null;
 function ensureCamadas() {
   if (window.mountCamadas) return Promise.resolve();
   if (!camadasPromise) {
-    camadasPromise = carregarScript(`/cliente/camadas.js?v=${VISUAL_VERSION}`);
+    camadasPromise = carregarScript(`/cliente/camadas-v2.js?v=${VISUAL_VERSION}`);
   }
   return camadasPromise;
 }
