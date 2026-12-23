@@ -48,6 +48,53 @@ async function api(path, opts = {}) {
 }
 function ownerApi(path, opts) { return api(`/api/owner/${state.store.id}${path}`, opts); }
 
+/* ---------- modal próprio (sem confirm/alert/prompt nativos) ----------
+   A confirmação nativa do navegador não aparece para automação e
+   trava fluxos como a limpeza de itens; este modal vive dentro do
+   painel, é tocável no celular e mantém a proteção contra exclusão
+   acidental (foco inicial no botão de voltar nas ações destrutivas). */
+function painelModal({ message, confirmLabel = 'Confirmar', cancelLabel = 'Voltar', danger = false, okOnly = false, input = null }) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal-box" role="dialog" aria-modal="true" aria-label="${esc(message)}">
+        <p class="modal-message">${esc(message)}</p>
+        ${input ? `<input class="modal-input" type="text" value="${esc(input.value || '')}" ${input.readonly ? 'readonly' : ''} aria-label="${esc(message)}">` : ''}
+        <div class="modal-actions">
+          ${okOnly ? '' : `<button type="button" class="btn-ghost modal-cancel">${esc(cancelLabel)}</button>`}
+          <button type="button" class="${danger ? 'btn-danger modal-danger' : 'btn'} modal-confirm">${esc(confirmLabel)}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const inputEl = overlay.querySelector('.modal-input');
+    const confirmBtn = overlay.querySelector('.modal-confirm');
+    const cancelBtn = overlay.querySelector('.modal-cancel');
+    const done = (value) => { overlay.remove(); document.removeEventListener('keydown', onKey); resolve(value); };
+    const cancelValue = input ? null : false;
+    const onKey = (e) => {
+      if (e.key === 'Escape') done(cancelValue);
+      if (e.key === 'Enter' && inputEl && document.activeElement === inputEl) done(inputEl.value);
+    };
+    document.addEventListener('keydown', onKey);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) done(cancelValue); });
+    if (cancelBtn) cancelBtn.addEventListener('click', () => done(cancelValue));
+    confirmBtn.addEventListener('click', () => done(input ? inputEl.value : true));
+    if (inputEl) { inputEl.focus(); inputEl.select(); }
+    else if (danger && cancelBtn) cancelBtn.focus();
+    else confirmBtn.focus();
+  });
+}
+function confirmarModal(message, confirmLabel = 'Confirmar', danger = false) {
+  return painelModal({ message, confirmLabel, danger });
+}
+function avisoModal(message) {
+  return painelModal({ message, confirmLabel: 'Entendi', okOnly: true });
+}
+function entradaModal(message, value = '', readonly = false) {
+  return painelModal({ message, confirmLabel: readonly ? 'Fechar' : 'Confirmar', input: { value, readonly } });
+}
+
 /* ---------- autenticação ---------- */
 function renderAuth(mode = 'login') {
   clearInterval(state.ordersTimer);
@@ -312,7 +359,7 @@ function renderPanel() {
     } catch (err) {
       event.target.checked = !wanted;
       event.target.disabled = false;
-      alert(err.message);
+      await avisoModal(err.message);
     }
   });
   clearInterval(state.ordersTimer);
@@ -566,7 +613,7 @@ async function renderOrders() {
             area.innerHTML = `<div class="notif-box">${esc(result.whatsapp.message)}\n\n<a class="btn-whats" href="${esc(result.whatsapp.waLink)}" target="_blank" rel="noopener">Enviar no WhatsApp do cliente</a></div>`;
           }
           setTimeout(renderOrders, 600);
-        } catch (err) { alert(err.message); btn.disabled = false; }
+        } catch (err) { btn.disabled = false; await avisoModal(err.message); }
       }));
       card.querySelector('[data-notifs]').addEventListener('click', async () => {
         const area = card.querySelector('.notif-area');
@@ -714,7 +761,7 @@ async function renderProducts() {
     const errBox = document.getElementById('menuError');
     const failMsg = (err) => { errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`; };
     box.querySelectorAll('[data-delete-product]').forEach((btn) => btn.addEventListener('click', async () => {
-      if (!confirm('Excluir este produto?')) return;
+      if (!await confirmarModal('Excluir este produto?', 'Excluir', true)) return;
       try { await ownerApi(`/products/${btn.dataset.deleteProduct}`, { method: 'DELETE' }); renderProducts(); } catch (err) { failMsg(err); }
     }));
     box.querySelectorAll('[data-new-product]').forEach((btn) => btn.addEventListener('click', () => {
@@ -765,12 +812,12 @@ async function renderCategories() {
       } catch (err) { failMsg(err); }
     });
     box.querySelectorAll('[data-rename-cat]').forEach((btn) => btn.addEventListener('click', async () => {
-      const name = prompt('Novo nome da categoria:');
+      const name = await entradaModal('Novo nome da categoria:');
       if (!name) return;
       try { await ownerApi(`/categories/${btn.dataset.renameCat}`, { method: 'PUT', body: { name } }); renderCategories(); } catch (err) { failMsg(err); }
     }));
     box.querySelectorAll('[data-delete-cat]').forEach((btn) => btn.addEventListener('click', async () => {
-      if (!confirm('Excluir esta categoria e todos os produtos dela?')) return;
+      if (!await confirmarModal('Excluir esta categoria e todos os produtos dela?', 'Excluir', true)) return;
       try { await ownerApi(`/categories/${btn.dataset.deleteCat}`, { method: 'DELETE' }); renderCategories(); } catch (err) { failMsg(err); }
     }));
   } catch (err) { tabError(err); }
@@ -838,7 +885,7 @@ async function renderAddons() {
     box.querySelectorAll('[data-remove-addon]').forEach((btn) => btn.addEventListener('click', async () => {
       const [productId, addonId] = btn.dataset.removeAddon.split(':').map(Number);
       const product = products.find((p) => p.id === productId);
-      if (!confirm('Excluir este adicional?')) return;
+      if (!await confirmarModal('Excluir este adicional?', 'Excluir', true)) return;
       try {
         await saveProductAddons(product, product.addons
           .filter((a) => a.id !== addonId)
@@ -1082,21 +1129,21 @@ async function renderSalao() {
         <td data-label="Situação">${t.status === 'fechada' ? 'Fechada' : 'Cancelada'}</td><td data-label="Pagamento">${TAB_PAYMENT_LABEL[t.paymentMethod] || '—'}</td><td data-label="Total">${money(t.totalCents)}</td></tr>`).join('')}</tbody></table>`
         : '<p><small class="dim">Nenhuma comanda encerrada hoje.</small></p>'}
       </div>`;
-    const guard = (fn) => async (e) => { try { await fn(e); } catch (err) { alert(err.message); } };
+    const guard = (fn) => async (e) => { try { await fn(e); } catch (err) { await avisoModal(err.message); } };
     document.getElementById('refreshSalao').addEventListener('click', renderSalao);
     const setupBtn = document.getElementById('setupTables');
     if (setupBtn) setupBtn.addEventListener('click', guard(async () => {
       await ownerApi('/tables/setup', { method: 'POST', body: { count: 8 } }); renderSalao();
     }));
     const openTab = async (tableId) => {
-      const customerName = prompt('Nome do cliente (opcional):', '') || '';
+      const customerName = await entradaModal('Nome do cliente (opcional):') || '';
       await ownerApi('/tabs', { method: 'POST', body: { tableId, customerName } });
       renderSalao();
     };
     document.getElementById('tabBalcao').addEventListener('click', guard(() => openTab(null)));
     box.querySelectorAll('[data-open-tab]').forEach((b) => b.addEventListener('click', guard(() => openTab(Number(b.dataset.openTab)))));
     box.querySelectorAll('[data-del-table]').forEach((b) => b.addEventListener('click', guard(async () => {
-      if (!confirm('Excluir esta mesa?')) return;
+      if (!await confirmarModal('Excluir esta mesa?', 'Excluir', true)) return;
       await ownerApi(`/tables/${b.dataset.delTable}`, { method: 'DELETE' }); renderSalao();
     })));
     box.querySelectorAll('[data-occupied-toggle]').forEach((input) => input.addEventListener('change', guard(async () => {
@@ -1107,7 +1154,7 @@ async function renderSalao() {
       } catch (err) {
         // Ex.: desocupar com comanda aberta com itens — o servidor recusa
         // sem perder nada e a tela volta ao estado real.
-        alert(err.message);
+        await avisoModal(err.message);
       }
       renderSalao();
     })));
@@ -1123,7 +1170,7 @@ async function renderSalao() {
         }
         return;
       }
-      if (confirm('Esta mesa ainda não tem comanda aberta. Abrir uma comanda agora?')) await openTab(tableId);
+      if (await confirmarModal('Esta mesa ainda não tem comanda aberta. Abrir uma comanda agora?', 'Abrir comanda')) await openTab(tableId);
     })));
     box.querySelectorAll('[data-item-qty]').forEach((b) => b.addEventListener('click', guard(async () => {
       const [tabId, itemId, qty] = b.dataset.itemQty.split(':');
@@ -1177,12 +1224,12 @@ async function renderSalao() {
     })));
     box.querySelectorAll('[data-close-tab]').forEach((b) => b.addEventListener('click', guard(async () => {
       const paymentMethod = box.querySelector(`[data-payment="${b.dataset.closeTab}"]`).value;
-      if (!confirm(`Fechar a comanda em ${money(Number(b.dataset.total))} no ${TAB_PAYMENT_LABEL[paymentMethod]}?`)) return;
+      if (!await confirmarModal(`Fechar a comanda em ${money(Number(b.dataset.total))} no ${TAB_PAYMENT_LABEL[paymentMethod]}?`, 'Fechar comanda')) return;
       await ownerApi(`/tabs/${b.dataset.closeTab}/close`, { method: 'POST', body: { paymentMethod } });
       renderSalao();
     })));
     box.querySelectorAll('[data-cancel-tab]').forEach((b) => b.addEventListener('click', guard(async () => {
-      if (!confirm('Cancelar esta comanda? Ela não entra no financeiro.')) return;
+      if (!await confirmarModal('Cancelar esta comanda? Ela não entra no financeiro.', 'Cancelar comanda', true)) return;
       await ownerApi(`/tabs/${b.dataset.cancelTab}/cancel`, { method: 'POST', body: {} });
       renderSalao();
     })));
@@ -1421,7 +1468,7 @@ async function renderFinance() {
       entryForm.scrollIntoView({ behavior: 'smooth' });
     }));
     box.querySelectorAll('[data-del-entry]').forEach((btn) => btn.addEventListener('click', async () => {
-      if (!confirm('Excluir este lançamento?')) return;
+      if (!await confirmarModal('Excluir este lançamento?', 'Excluir', true)) return;
       await ownerApi(`/finance/entries/${btn.dataset.delEntry}`, { method: 'DELETE' });
       renderFinance();
     }));
@@ -1480,7 +1527,7 @@ async function renderInventory() {
     const toList = document.getElementById('invToList');
     if (toList) toList.addEventListener('click', async () => {
       const result = await ownerApi('/shopping/from-low-stock', { method: 'POST' });
-      alert(result.added ? `${result.added} item(ns) adicionado(s) à lista de mercado.` : 'Os itens em falta já estão na lista.');
+      await avisoModal(result.added ? `${result.added} item(ns) adicionado(s) à lista de mercado.` : 'Os itens em falta já estão na lista.');
     });
     box.querySelectorAll('[data-adjust]').forEach((btn) => btn.addEventListener('click', async () => {
       const [id, delta] = btn.dataset.adjust.split(':');
@@ -1564,7 +1611,7 @@ async function renderShopping() {
     });
     document.getElementById('shopFromStock').addEventListener('click', async () => {
       const result = await ownerApi('/shopping/from-low-stock', { method: 'POST' });
-      alert(result.added ? `${result.added} item(ns) adicionado(s) à lista.` : 'Nenhum item em falta no estoque.');
+      await avisoModal(result.added ? `${result.added} item(ns) adicionado(s) à lista.` : 'Nenhum item em falta no estoque.');
       renderShopping();
     });
     box.querySelectorAll('[data-buy]').forEach((btn) => btn.addEventListener('click', async () => {
@@ -1788,7 +1835,7 @@ async function renderPersonalizacao() {
       try {
         await navigator.clipboard.writeText(menuUrl);
         event.target.textContent = 'Link copiado';
-      } catch { prompt('Copie o link do cardápio:', menuUrl); }
+      } catch { await entradaModal('Copie o link do cardápio:', menuUrl, true); }
     });
     document.getElementById('qrDownload').addEventListener('click', () => {
       const canvas = document.getElementById('qrCanvas');
@@ -2648,7 +2695,7 @@ async function renderStoreSettings() {
       } catch (err) { msg.innerHTML = `<div class="error-box">${esc(err.message)}</div>`; }
     });
     document.getElementById('deleteStore').addEventListener('click', async () => {
-      if (!confirm('Excluir a loja definitivamente?')) return;
+      if (!await confirmarModal('Excluir a loja definitivamente?', 'Excluir loja', true)) return;
       try {
         await ownerApi('/store', { method: 'DELETE', body: { password: document.getElementById('delPassword').value } });
         state.store = null;

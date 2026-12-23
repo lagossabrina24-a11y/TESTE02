@@ -1169,6 +1169,11 @@ try {
     `painel=${cspPainel} cliente=${cspCliente}`);
   r = await req('GET', '/painel/app.js');
   check('painel com aba Salão (mesas e comandas)', r.status === 200 && r.text.includes('Salão') && r.text.includes('renderSalao'));
+  check('painel sem confirm/alert/prompt nativos, com modal próprio tocável',
+    !/\b(confirm|alert|prompt)\s*\(/.test(r.text)
+    && r.text.includes('confirmarModal') && r.text.includes('avisoModal') && r.text.includes('entradaModal')
+    && r.text.includes("confirmarModal('Excluir este produto?', 'Excluir', true)")
+    && r.text.includes("confirmarModal('Excluir esta categoria e todos os produtos dela?', 'Excluir', true)"));
   check('painel com quadro de pedidos, lançamento manual e IA financeira',
     r.text.includes('Novos') && r.text.includes('Confirmados e preparando') && r.text.includes('Lançar pedido')
     && r.text.includes('Pergunte ao financeiro') && r.text.includes('Taxa de serviço'));
