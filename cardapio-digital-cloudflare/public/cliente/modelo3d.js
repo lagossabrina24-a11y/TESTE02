@@ -8,7 +8,7 @@
    movem, e os ingredientes adicionados CAEM de cima e pousam
    empilhando no modelo; remover faz subir e sair. */
 (function () {
-  const THREE_URL = '/cliente/three.module.min.js?v=20261223f';
+  const THREE_URL = '/cliente/three.module.min.js?v=20261223g';
   let threePromise = null;
   function loadThree() {
     if (!threePromise) threePromise = import(THREE_URL);
@@ -16,7 +16,7 @@
   }
 
   window.mountModelo3D = function mountModelo3D(container, opts) {
-    const { segmento, pack, camadaDoAdicional, escalaDoModelo, product, chosen, onSelos } = opts;
+    const { segmento, pack, camadaDoAdicional, escalaDoModelo, ordemDoAdicional, product, chosen, onSelos } = opts;
     const reduzMovimento = !!(window.matchMedia
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     let disposed = false;
@@ -259,6 +259,16 @@
         const tex = camadaTex(camada);
         const discoTex = (r, cor) => mesh(cil(r, r, 0.09, 40), matTex(tex, cor, { roughness: 0.5 }));
         switch (camada) {
+          case 'pao': {
+            const paoTopo = mesh(esfera(1.58), matTex(tex, 0xe0a458, { roughness: 0.85 }), 0, 0.05, 0);
+            paoTopo.scale.set(1, 0.5, 1);
+            g.add(paoTopo);
+            break;
+          }
+          case 'carne': {
+            g.add(mesh(cil(1.52, 1.52, 0.42), matTex(tex, 0x5a3420, { roughness: 0.95 })));
+            break;
+          }
           case 'ovo': {
             const clara = mesh(esfera(0.62), mat(0xfffaf0, { roughness: 0.45 }));
             clara.scale.set(1, 0.16, 1);
@@ -399,13 +409,21 @@
       let distanciaPinca = 0;
       const limitar = (v, a, b) => Math.max(a, Math.min(b, v));
 
+      let camDistancia = DISTANCIA_CAMERA;
+      let camOlharY = 0.2;
       function aplicar() {
         produto.rotation.set(rotX, rotY, 0);
-        produto.position.set(panX, panY, 0);
+        /* Torre alta desce um pouco e a câmera afasta/sobe para
+           enquadrar o lanche inteiro, sem cortar o topo. */
+        produto.position.set(panX, panY - alturaTorre * 0.22, 0);
         const escala = escalaDoModelo(product, chosen);
         produto.scale.setScalar(escala);
-        camera.position.set(0, 3.0 / zoom, DISTANCIA_CAMERA / zoom);
-        camera.lookAt(0, 0.2, 0);
+        const distanciaAlvo = (DISTANCIA_CAMERA * (1 + Math.min(0.6, alturaTorre * 0.17))) / zoom;
+        const olharAlvo = 0.2 + alturaTorre * 0.3;
+        camDistancia += (distanciaAlvo - camDistancia) * 0.35;
+        camOlharY += (olharAlvo - camOlharY) * 0.35;
+        camera.position.set(0, (3.0 + alturaTorre * 0.45) / zoom, camDistancia);
+        camera.lookAt(0, camOlharY, 0);
       }
       function centralizar() {
         rotX = 0.32; rotY = -0.5; panX = 0; panY = 0; zoom = 1; velX = 0; velY = 0;
@@ -464,12 +482,26 @@
 
       /* ---------- queda e empilhamento ---------- */
       const ativos = new Map(); /* chave -> { obj, alvoY, estado, t, atraso } */
+      /* Espessura de cada camada: a torre cresce de verdade conforme
+         monta (pão e carne altos, molho e orégano finos). */
+      const ESPESSURA = {
+        pao: 0.55, carne: 0.46, queijo: 0.13, ovo: 0.2, bacon: 0.18,
+        alfaceTomate: 0.12, salada: 0.14, cebola: 0.12, molho: 0.13,
+        oregano: 0.06, fritas: 0.38, calabresa: 0.12, frango: 0.22,
+        milho: 0.14, catupiry: 0.16, borda: 0.12, morango: 0.34,
+        banana: 0.16, granola: 0.2, farofa: 0.18, leite: 0.16, chocolate: 0.18,
+      };
+      let alturaTorre = 0; /* quanto a pilha passou do topo base */
       function update() {
         aplicar();
         const desejadas = new Map();
         const selos = [];
         let ordem = 0;
-        for (const addon of product.addons) {
+        /* Empilha na ordem das etapas do montador (pão embaixo, molho
+           por cima), não na ordem crua da lista da loja. */
+        const ordenados = [...product.addons].sort((a, b) =>
+          ((ordemDoAdicional ? ordemDoAdicional(a) : 0) - (ordemDoAdicional ? ordemDoAdicional(b) : 0)));
+        for (const addon of ordenados) {
           const qty = chosen[addon.id] || 0;
           if (!qty) continue;
           const camada = camadaDoAdicional(segmento, addon.name);
@@ -490,8 +522,15 @@
             item.estado = 'saindo'; item.t = 0;
           }
         }
+        let yPilha = topoY;
+        const alvoPorChave = new Map();
+        for (const [chave, { camada }] of desejadas) {
+          alvoPorChave.set(chave, yPilha);
+          yPilha += ESPESSURA[camada] || 0.16;
+        }
+        alturaTorre = Math.max(0, yPilha - topoY);
         for (const [chave, { camada, ordem: ord }] of desejadas) {
-          const alvoY = topoY + ord * 0.13;
+          const alvoY = alvoPorChave.get(chave);
           const existente = ativos.get(chave);
           if (existente) {
             existente.alvoY = alvoY;
@@ -508,6 +547,7 @@
           });
           novas++;
         }
+        aplicar();
       }
 
       function redimensionar() {
@@ -556,6 +596,7 @@
             }
           }
         }
+        aplicar();
         renderer.render(scene, camera);
         if (!container.classList.contains('vr-pronto')) {
           container.classList.add('vr-pronto');

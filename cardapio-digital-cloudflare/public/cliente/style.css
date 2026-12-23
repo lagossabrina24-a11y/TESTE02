@@ -362,3 +362,43 @@ body {
   .hero-call { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
   .hero-info-icon svg { width: 24px; height: 24px; }
 }
+
+/* Montador passo a passo: etapas claras no celular, preço ao vivo,
+   sem poluir — o modelo 3D em fundo neutro continua o destaque. */
+.montador { margin-bottom: 6px; }
+.montador-topo {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 12px; margin: 4px 0 10px;
+}
+.montador-titulo { font-size: 16px; font-weight: 800; }
+.montador-dica { color: var(--ink-dim); font-size: 13px; margin-top: 2px; }
+.montador-total { font-size: 19px; font-weight: 900; color: var(--accent-2); white-space: nowrap; }
+.montador-etapas {
+  display: flex; gap: 7px; overflow-x: auto; padding: 2px 2px 10px;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.montador-etapas::-webkit-scrollbar { display: none; }
+.montador-chip {
+  flex: none; border: 1px solid var(--line); cursor: pointer;
+  background: rgba(255, 255, 255, 0.06); color: var(--ink-dim);
+  border-radius: 999px; padding: 8px 14px; font-size: 13.5px; font-weight: 700;
+}
+.montador-chip.ativa {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--on-accent, #1c0f04); border-color: transparent;
+}
+.montador-chip.com-escolha:not(.ativa) { color: var(--ink); border-color: var(--accent); }
+.montador-itens .addon-row.escolhido .name { color: var(--accent-2); font-weight: 700; }
+.montador-nav { display: flex; gap: 10px; align-items: stretch; margin-top: 14px; }
+.montador-nav .secondary-btn, .montador-nav .primary-btn { margin-top: 0; }
+.montador-voltar { flex: 0 0 104px; }
+.montador-voltar:disabled { opacity: 0.4; cursor: default; }
+.montador-continuar { flex: 1; }
+.montador-resumo { border-top: 1px solid var(--line); }
+.montador-sugestoes { margin-top: 16px; }
+.montador-add {
+  flex: none; border: 1px solid var(--accent); cursor: pointer;
+  background: rgba(255, 255, 255, 0.06); color: var(--accent-2);
+  border-radius: 999px; padding: 8px 14px; font-size: 13.5px; font-weight: 800;
+}
+.montador-add:disabled { border-color: var(--line); color: var(--ok); cursor: default; }

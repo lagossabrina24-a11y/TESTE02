@@ -1268,7 +1268,23 @@ try {
     && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2);
   check('modelo 3D: dica e aria convidam a girar o produto; versão atualizada',
     r.text.includes('Arraste para girar o produto') && r.text.includes('arraste para girar o produto')
-    && r.text.includes("VISUAL_VERSION = '20261223f'"));
+    && r.text.includes("VISUAL_VERSION = '20261223g'"));
+  check('montador: etapas por nicho com adicionais reais mapeados por palavra-chave',
+    r.text.includes('ETAPAS_POR_SEGMENTO') && r.text.includes('etapaDoAdicional')
+    && r.text.includes("titulo: 'Pão'") && r.text.includes("titulo: 'Carne'")
+    && r.text.includes("titulo: 'Queijo'") && r.text.includes("titulo: 'Molho'")
+    && r.text.includes("titulo: 'Tamanho'") && r.text.includes("titulo: 'Cobertura'")
+    && r.text.includes("titulo: 'Borda e adicionais'")
+    && r.text.includes("titulo: 'Coberturas'") && r.text.includes("titulo: 'Caldas'")
+    && r.text.includes("titulo: 'Prato'") && r.text.includes("titulo: 'Acompanhamentos'")
+    && r.text.includes('etapasDoProduto') && r.text.includes('montarPorEtapas'));
+  check('montador: navegar/voltar etapa, preço ao vivo, revisão e sugestões',
+    r.text.includes('data-etapa') && r.text.includes('data-nav')
+    && r.text.includes('montador-total') && r.text.includes('Revisar montagem')
+    && r.text.includes('sugestoesAcompanhamento') && r.text.includes('data-sugestao')
+    && r.text.includes('Math.min(addon.maxQty'));
+  check('montador: ordem de empilhamento por etapa enviada ao modelo',
+    r.text.includes('ordemDeEmpilhamento') && r.text.includes('ordemDoAdicional'));
   r = await req('GET', '/cliente/modelo3d.js');
   check('modelo 3D: three.js preguiçoso, modelos por segmento com textura das fotos',
     r.status === 200 && r.text.includes("import(THREE_URL)")
@@ -1293,6 +1309,10 @@ try {
   check('modelo 3D: falha de carga tenta de novo e nunca trava na foto',
     r.text.includes('tentarCarregar') && r.text.includes('vr-sem3d')
     && r.text.includes('vr-pronto') && r.text.includes('e.preventDefault()'));
+  check('modelo 3D: torre cresce por espessura e câmera enquadra a pilha',
+    r.text.includes('ESPESSURA') && r.text.includes('alturaTorre')
+    && r.text.includes("case 'pao'") && r.text.includes("case 'carne'")
+    && r.text.includes('ordemDoAdicional'));
   r = await req('GET', '/cliente/three.module.min.js');
   check('three.js servido como arquivo de texto para carga preguiçosa',
     r.status === 200 && r.text.length > 200000);
@@ -1308,7 +1328,7 @@ try {
     && r.text.includes('.vr-canvas') && !r.text.includes('.vr-base-alt'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versão nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261223f') && r.text.includes('/cliente/style.css?v=20261223f'));
+    && r.text.includes('/cliente/app.js?v=20261223g') && r.text.includes('/cliente/style.css?v=20261223g'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 
