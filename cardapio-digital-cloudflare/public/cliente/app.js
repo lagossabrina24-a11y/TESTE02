@@ -55,7 +55,7 @@ function ensurePizzaImages() {
   if (!pizzaImagesPromise) {
     pizzaImagesPromise = new Promise((resolve) => {
       const script = document.createElement('script');
-      script.src = '/cliente/pizza-images.js?v=20261223s';
+      script.src = '/cliente/pizza-images.js?v=20261223u';
       script.onload = () => resolve();
       script.onerror = () => resolve();
       document.head.appendChild(script);
@@ -339,7 +339,7 @@ function updateCartBar() {
    (rejeitado no aparelho). Segmento automático (loja/produto/
    categoria); foto própria do dono é prioridade na lista e
    fallback enquanto as camadas carregam. */
-const VISUAL_VERSION = '20261223s';
+const VISUAL_VERSION = '20261223u';
 function segmentoDoProduto(product, categoryName) {
   const loja = state.store || {};
   const prod = plainText(product && product.name);
@@ -422,10 +422,11 @@ const ETAPAS_POR_SEGMENTO = {
     { id: 'molho', titulo: 'Molho', dica: 'Para fechar com chave de ouro' },
   ],
   pizzaria: [
-    { id: 'tamanho', titulo: 'Tamanho e massa', dica: 'Qual o tamanho da fome?' },
+    { id: 'tamanho', titulo: 'Tamanho', dica: 'Qual o tamanho da fome?' },
     { id: 'molho', titulo: 'Molho', dica: 'Molho generoso sobre a massa' },
     { id: 'queijo', titulo: 'Queijo', dica: 'Queijo cobrindo a pizza' },
-    { id: 'cobertura', titulo: 'Coberturas', dica: 'Cada toque cobre a pizza inteira' },
+    { id: 'carnes', titulo: 'Carnes', dica: 'Cada toque cobre a pizza inteira' },
+    { id: 'vegetais', titulo: 'Vegetais', dica: 'Cor e frescor por cima' },
     { id: 'borda', titulo: 'Finalizar', dica: 'Borda recheada e toque final' },
   ],
   acaiteria: [
@@ -452,10 +453,11 @@ function etapaDoAdicional(segmento, nomeAdicional) {
   }
   if (segmento === 'pizzaria') {
     if (ehAdicionalDeTamanho(nome) || /\d{3,4}\s*ml/.test(nome)) return 'tamanho';
-    if (/borda/.test(nome)) return 'borda';
+    if (/borda|oregano/.test(nome)) return 'borda';
     if (/molho/.test(nome)) return 'molho';
     if (/queijo|mussarela|catupiry|requeijao|parmesao|cheddar|gorgonzola|provolone|cream cheese/.test(nome)) return 'queijo';
-    return 'cobertura';
+    if (/calabresa|bacon|presunto|frango|lombo|pepperoni|salame|carne|ovo|atum|camarao/.test(nome)) return 'carnes';
+    return 'vegetais';
   }
   if (segmento === 'acaiteria') {
     if (ehAdicionalDeTamanho(nome) || /\d{3,4}\s*ml/.test(nome)) return 'tamanho';
@@ -612,9 +614,22 @@ function openProduct(productId) {
   const montarPorEtapas = etapas.length > 0;
   let etapaAtual = 0; /* etapas.length = revisão final */
 
+  const TITULO_MONTADOR = {
+    pizzaria: 'Monte sua pizza', hamburgueria: 'Monte seu lanche',
+    acaiteria: 'Monte seu açaí', restaurante: 'Monte seu prato', generico: 'Monte do seu jeito',
+  };
+  /* Título grande em duas cores, como no reel: última palavra na
+     cor de destaque da loja. */
+  function tituloDuasCores(texto) {
+    const partes = String(texto || '').trim().split(/\s+/);
+    if (partes.length < 2) return esc(texto);
+    return `${esc(partes.slice(0, -1).join(' '))} <em>${esc(partes[partes.length - 1])}</em>`;
+  }
   openSheet(`
-    <h2>${esc(product.name)}</h2>
-    <p class="desc">${esc(product.description)}</p>
+    <div class="produto-tela">
+    <div class="produto-kicker">${esc(state.store ? state.store.name : '')}${montarPorEtapas ? ' · monte do seu jeito' : ''}</div>
+    <h2 class="produto-titulo">${tituloDuasCores(montarPorEtapas ? TITULO_MONTADOR[segmento] : product.name)}</h2>
+    <p class="produto-sub">${montarPorEtapas && plainText(product.name) !== plainText(TITULO_MONTADOR[segmento]) ? `${esc(product.name)} · ` : ''}${esc(product.description)}</p>
     ${mostrarVisual ? `
     <div class="visual-realista" id="visualRealista" data-segmento="${segmento}" role="img" aria-label="Produto montado em camadas: ${esc(product.name)}. Arraste para inclinar e ver as camadas, pinça para zoom">
       <div class="vr-canvas" aria-hidden="true"></div>
@@ -626,7 +641,7 @@ function openProduct(productId) {
         <button type="button" data-vr-reset>Centralizar</button>
         <button type="button" data-vr-zoom="1" aria-label="Aumentar zoom">+</button>
       </div>
-      <div class="vr-dica">Arraste para inclinar · pinça para zoom · os ingredientes caem e empilham</div>
+      <div class="vr-dica">Arraste para inclinar · pinça para zoom</div>
     </div>` : `<img class="product-photo" src="${esc(productImageUrl(product, categoryName))}" alt="${esc(product.name)}">`}
     ${ingredientesBase.length ? `
     <div class="base-ingredientes" id="baseIngredientes">
@@ -640,25 +655,12 @@ function openProduct(productId) {
       </div>
     </div>` : ''}
     ${montarPorEtapas ? '<div class="montador" id="montador"></div>' : `
-    <div id="addonList">
-      ${product.addons.map((a) => `
-        <div class="addon-row">
-          <div>
-            <div class="name">${esc(a.name)}</div>
-            <div class="sub">${a.priceCents ? `+ ${money(a.priceCents)}` : 'Grátis'}${a.maxQty > 1 ? ` · até ${a.maxQty}` : ''}</div>
-          </div>
-          <div class="stepper">
-            <button type="button" data-dec="${a.id}" aria-label="Diminuir">−</button>
-            <span class="qty" id="qty-${a.id}">0</span>
-            <button type="button" data-inc="${a.id}" aria-label="Aumentar">+</button>
-          </div>
-        </div>`).join('')}
-    </div>`}
-    <div class="field" style="margin-top:14px">
+    <div id="addonList"></div>`}
+    <div class="field produto-obs">
       <label for="itemNote">Observação (ex.: sem cebola, ponto da carne)</label>
       <input id="itemNote" type="text" maxlength="200" placeholder="Opcional">
     </div>
-    <div class="addon-row">
+    <div class="addon-row produto-qtd">
       <div class="name">Quantidade</div>
       <div class="stepper">
         <button type="button" id="qtyDec" aria-label="Diminuir">−</button>
@@ -666,7 +668,10 @@ function openProduct(productId) {
         <button type="button" id="qtyInc" aria-label="Aumentar">+</button>
       </div>
     </div>
-    <button class="primary-btn" id="addToCart" type="button"></button>`);
+    <div class="produto-rodape">
+      <button class="primary-btn produto-add" id="addToCart" type="button"></button>
+    </div>
+    </div>`);
 
   const addBtn = document.getElementById('addToCart');
   function lineTotal() {
@@ -686,20 +691,71 @@ function openProduct(productId) {
     if (totalMontador) totalMontador.textContent = money(lineTotal());
     if (state.productView) state.productView.update();
   }
-  function linhaAdicional(a) {
+  /* Foto do ingrediente no círculo: a própria camada fotorrealista
+     do pack do segmento, recortada em círculo. Sem camada conhecida,
+     círculo com a inicial — nunca quebra. */
+  function fotoIngrediente(a) {
+    const pack = window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento];
+    if (!pack || !pack.camadas) return '';
+    let chave = camadaDoAdicional(segmento, a.name);
+    if (chave === 'pao') chave = 'paoTopo';
+    return (chave && pack.camadas[chave]) || '';
+  }
+  function circuloIngrediente(a) {
     const qtd = chosen[a.id] || 0;
+    const foto = fotoIngrediente(a);
     return `
-      <div class="addon-row ${qtd ? 'escolhido' : ''}">
-        <div>
-          <div class="name">${esc(a.name)}</div>
-          <div class="sub">${a.priceCents ? `+ ${money(a.priceCents)}` : 'Grátis'}${a.maxQty > 1 ? ` · até ${a.maxQty}` : ''}</div>
-        </div>
-        <div class="stepper">
-          <button type="button" data-dec="${a.id}" aria-label="Diminuir ${esc(a.name)}" ${qtd ? '' : 'disabled'}>−</button>
-          <span class="qty" id="qty-${a.id}">${qtd}</span>
-          <button type="button" data-inc="${a.id}" aria-label="Aumentar ${esc(a.name)}" ${qtd >= a.maxQty ? 'disabled' : ''}>+</button>
-        </div>
+      <div class="ing ${qtd ? 'escolhido' : ''}">
+        <button type="button" class="ing-circulo" data-inc="${a.id}"
+          aria-label="Adicionar ${esc(a.name)}" ${qtd >= a.maxQty ? 'disabled' : ''}>
+          ${foto ? `<img src="${foto}" alt="" draggable="false">`
+            : `<span class="ing-inicial" aria-hidden="true">${esc((a.name.trim()[0] || '+').toUpperCase())}</span>`}
+          ${qtd ? `<span class="ing-selo" aria-hidden="true">${qtd}</span>` : ''}
+        </button>
+        ${qtd ? `<button type="button" class="ing-menos" data-dec="${a.id}" aria-label="Diminuir ${esc(a.name)}">−</button>` : ''}
+        <div class="ing-nome">${esc(a.name)}</div>
+        <div class="ing-preco">${a.priceCents ? `+ ${money(a.priceCents)}` : 'Grátis'}</div>
       </div>`;
+  }
+  function gradeIngredientes(itens) {
+    return `<div class="ing-grade">${itens.map(circuloIngrediente).join('')}</div>`;
+  }
+  /* Tamanho em pílulas P/M/G, escolha única, como no reel. */
+  function pilulaTamanho(a) {
+    const qtd = chosen[a.id] || 0;
+    const nome = plainText(a.name);
+    const ml = /(\d{3,4})\s*ml/.exec(nome);
+    const rotulo = ml ? `${ml[1]}ml`
+      : /pequena|broto/.test(nome) ? 'P'
+      : /media/.test(nome) ? 'M'
+      : /grande|familia|gigante/.test(nome) ? 'G'
+      : a.name;
+    return `
+      <button type="button" class="tam-pilula ${qtd ? 'ativa' : ''}" data-tamanho="${a.id}"
+        aria-pressed="${!!qtd}" aria-label="Tamanho ${esc(a.name)}">
+        <strong>${esc(rotulo)}</strong>
+        <span>${esc(a.name)}${a.priceCents ? ` · + ${money(a.priceCents)}` : ''}</span>
+      </button>`;
+  }
+  function desenharGradeSimples() {
+    const caixa = document.getElementById('addonList');
+    if (!caixa) return;
+    caixa.innerHTML = mostrarVisual && product.addons.length
+      ? `<div class="montador-titulo">Adicionais</div>
+         <div class="montador-dica">Toque no ingrediente para adicionar</div>
+         ${gradeIngredientes(product.addons)}`
+      : product.addons.map((a) => `
+        <div class="addon-row">
+          <div>
+            <div class="name">${esc(a.name)}</div>
+            <div class="sub">${a.priceCents ? `+ ${money(a.priceCents)}` : 'Grátis'}${a.maxQty > 1 ? ` · até ${a.maxQty}` : ''}</div>
+          </div>
+          <div class="stepper">
+            <button type="button" data-dec="${a.id}" aria-label="Diminuir">−</button>
+            <span class="qty" id="qty-${a.id}">${chosen[a.id] || 0}</span>
+            <button type="button" data-inc="${a.id}" aria-label="Aumentar">+</button>
+          </div>
+        </div>`).join('');
   }
   function sugestoesAcompanhamento() {
     const sugestoes = [];
@@ -732,7 +788,7 @@ function openProduct(productId) {
           const qtdEtapa = e.itens.reduce((soma, a) => soma + (chosen[a.id] || 0), 0);
           return `<button type="button" role="tab" data-etapa="${i}"
             class="montador-chip ${i === etapaAtual ? 'ativa' : ''} ${qtdEtapa ? 'com-escolha' : ''}"
-            aria-selected="${i === etapaAtual}">${esc(e.titulo)}${qtdEtapa ? ` · ${qtdEtapa}` : ''}</button>`;
+            aria-selected="${i === etapaAtual}">${esc(e.titulo)}${qtdEtapa ? `<span class="chip-contador">${qtdEtapa}</span>` : ''}</button>`;
         }).join('')}
       </div>
       ${revisao ? `
@@ -752,7 +808,9 @@ function openProduct(productId) {
               <button type="button" class="montador-add" data-sugestao="${item.id}">Adicionar</button>
             </div>`).join('')}
         </div>` : ''}`
-      : `<div class="montador-itens">${etapa.itens.map(linhaAdicional).join('')}</div>`}
+      : etapa.id === 'tamanho'
+        ? `<div class="tam-pilulas">${etapa.itens.map(pilulaTamanho).join('')}</div>`
+        : `<div class="montador-itens">${gradeIngredientes(etapa.itens)}</div>`}
       <div class="montador-nav">
         <button type="button" class="secondary-btn montador-voltar" data-nav="-1" ${etapaAtual === 0 ? 'disabled' : ''}>Voltar</button>
         ${revisao ? '' : `<button type="button" class="primary-btn montador-continuar" data-nav="1">${etapaAtual === etapas.length - 1 ? 'Revisar montagem' : `Continuar · ${esc(etapas[etapaAtual + 1].titulo)}`}</button>`}
@@ -768,7 +826,27 @@ function openProduct(productId) {
     const chip = e.target.closest('[data-etapa]');
     const nav = e.target.closest('[data-nav]');
     const sugestao = e.target.closest('[data-sugestao]');
+    const pilula = e.target.closest('[data-tamanho]');
     const chipBase = e.target.closest('[data-base-ingrediente]');
+    if (pilula) {
+      const id = Number(pilula.dataset.tamanho);
+      const jaEscolhido = !!chosen[id];
+      for (const a of product.addons) {
+        if (etapaDoAdicional(segmento, a.name) === 'tamanho') chosen[a.id] = 0;
+      }
+      chosen[id] = jaEscolhido ? 0 : 1;
+      if (montarPorEtapas) desenharMontador();
+  else desenharGradeSimples();
+  if (mostrarVisual) {
+    ensureVisualPack(segmento).then(() => {
+      if (document.getElementById('addToCart') !== addBtn) return;
+      if (montarPorEtapas) desenharMontador();
+      else desenharGradeSimples();
+    });
+  }
+      refresh();
+      return;
+    }
     if (chipBase) {
       const nome = chipBase.dataset.baseIngrediente;
       if (removidos.has(nome)) removidos.delete(nome); else removidos.add(nome);
@@ -787,6 +865,7 @@ function openProduct(productId) {
         ? Math.min(addon.maxQty, (chosen[id] || 0) + 1)
         : Math.max(0, (chosen[id] || 0) - 1);
       if (montarPorEtapas) desenharMontador();
+      else if (mostrarVisual) desenharGradeSimples();
       else {
         const el = document.getElementById(`qty-${id}`);
         if (el) el.textContent = chosen[id];

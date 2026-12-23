@@ -75,16 +75,16 @@
        visual monta igual. NENHUM mix-blend-mode: as camadas tem
        alpha proprio e opaco (defeito do Samsung Internet 23/12:
        tomate invisivel sobre fundo escuro com multiply). */
-    container.style.cssText += ';position:relative;width:100%;height:320px;'
-      + 'border-radius:18px;margin-bottom:12px;overflow:hidden;touch-action:none;'
+    container.style.cssText += ';position:relative;width:100%;height:372px;'
+      + 'margin-bottom:2px;overflow:hidden;touch-action:none;'
       + 'cursor:grab;user-select:none;-webkit-user-select:none;'
-      + 'background:radial-gradient(circle at 50% 38%,#f4f4f6 0%,#e7e7ea 58%,#dcdce0 100%);'
-      + 'border:1px solid rgba(0,0,0,0.08)';
+      + 'background:radial-gradient(circle at 50% 46%,rgba(255,122,26,0.22) 0%,rgba(255,122,26,0.06) 42%,rgba(255,122,26,0) 68%)';
     palco.style.cssText += ';position:absolute;inset:0;touch-action:none;z-index:2;perspective:900px';
     palco.innerHTML = '<div class="cam-sombra"></div><div class="cam-pilha"></div><div class="cam-brilho"></div>';
     container.querySelectorAll('.vr-controles button').forEach((b) => {
-      b.style.cssText += ';background:rgba(255,255,255,0.9);color:#33302c;'
-        + 'border:1px solid rgba(0,0,0,0.1);border-radius:999px;min-width:34px;'
+      b.style.cssText += ';background:rgba(255,255,255,0.1);color:#fff;'
+        + 'border:1px solid rgba(255,255,255,0.22);border-radius:999px;min-width:34px;'
+        + 'backdrop-filter:blur(8px);'
         + 'height:34px;padding:0 12px;font-size:15px;font-weight:700';
     });
     const controlesEl = container.querySelector('.vr-controles');
@@ -94,7 +94,7 @@
     if (carregandoEl) carregandoEl.style.display = 'none';
     const dicaEl = container.querySelector('.vr-dica');
     if (dicaEl) dicaEl.style.cssText += ';position:absolute;left:12px;bottom:16px;'
-      + 'max-width:58%;font-size:11.5px;line-height:1.35;color:rgba(51,48,44,0.62);'
+      + 'max-width:58%;font-size:11.5px;line-height:1.35;color:rgba(255,255,255,0.55);'
       + 'pointer-events:none;z-index:5';
     /* A foto de espera sai do DOM assim que as camadas montam:
        nunca sobrepõe a montagem, mesmo com CSS antigo em cache. */
@@ -114,7 +114,7 @@
       + 'will-change:transform,opacity';
     sombra.style.cssText += ';position:absolute;left:50%;top:76%;width:62%;height:34px;'
       + 'translate:-50% -50%;border-radius:50%;pointer-events:none;'
-      + 'background:radial-gradient(ellipse at center,rgba(40,32,24,0.32),transparent 68%);'
+      + 'background:radial-gradient(ellipse at center,rgba(0,0,0,0.62),transparent 68%);'
       + 'filter:blur(6px)';
     const elementos = new Map(); /* id -> {el, pose} */
     let disposed = false;
@@ -176,7 +176,7 @@
 
     function poseDe(item, indice, total) {
       if (segmento === 'hamburgueria') {
-        return { w: 0.64, x: 0.5, y: 0, burger: true, indice };
+        return { w: 0.76, x: 0.5, y: 0, burger: true, indice };
       }
       if (segmento === 'restaurante' && POSE_RESTAURANTE[item.chave]) {
         return { ...POSE_RESTAURANTE[item.chave] };
@@ -188,20 +188,22 @@
       /* Pizza: mesmo centro, diâmetros concêntricos — massa maior,
          molho dentro da borda, queijo e cobertura alinhados. */
       if (segmento === 'pizzaria' || segmento === 'generico') {
-        if (item.chave === 'massa') pose.w = 0.82;
-        else if (item.chave === 'molho') pose.w = 0.74;
-        else if (item.chave === 'queijo') pose.w = 0.76;
-        else if (item.chave === 'borda') pose.w = 0.8;
-        else if (item.chave === 'oregano') pose.w = 0.46;
-        else if (item.chave === 'manjericao') pose.w = 0.54;
-        else if (item.chave === 'azeitona') pose.w = 0.58;
-        else if (item.chave === 'milho') pose.w = 0.64;
-        else if (item.chave === 'cebola') pose.w = 0.64;
-        else if (item.chave === 'tomate') pose.w = 0.66;
-        else if (item.chave === 'catupiry') pose.w = 0.6;
+        if (item.chave === 'massa') pose.w = 0.92;
+        else if (item.chave === 'molho') pose.w = 0.86;
+        else if (item.chave === 'queijo') pose.w = 0.88;
+        else if (item.chave === 'borda') pose.w = 0.94;
+        else if (item.chave === 'oregano') pose.w = 0.54;
+        else if (item.chave === 'manjericao') pose.w = 0.64;
+        else if (item.chave === 'azeitona') pose.w = 0.68;
+        else if (item.chave === 'milho') pose.w = 0.74;
+        else if (item.chave === 'cebola') pose.w = 0.74;
+        else if (item.chave === 'tomate') pose.w = 0.76;
+        else if (item.chave === 'catupiry') pose.w = 0.7;
+        else if (item.chave === 'bacon') pose.w = 0.84;
+        else if (item.chave === 'ovo') pose.w = 0.66;
         else if (['oregano', 'manjericao', 'azeitona', 'presunto',
-          'pimentao', 'cogumelo', 'carneMoida', 'palmito', 'presunto', 'frango', 'calabresa', 'bacon', 'ovo'].includes(item.chave)) pose.w = 0.72;
-        else pose.w = 0.7;
+          'pimentao', 'cogumelo', 'carneMoida', 'palmito', 'presunto', 'frango', 'calabresa', 'bacon', 'ovo'].includes(item.chave)) pose.w = 0.82;
+        else pose.w = 0.8;
         pose.x = 0.5; pose.y = 0.52;
       }
       if (item.chave === 'granola') { pose.w = 0.44; pose.x = 0.58; pose.y = 0.46; }
@@ -230,7 +232,8 @@
         const GIRO = { calabresa: 18, cebola: 47, tomate: 9, catupiry: 63, azeitona: 31,
           milho: 22, presunto: 54, frango: 12, bacon: 71, ovo: 26, pimentao: 39,
           cogumelo: 58, manjericao: 15, palmito: 44, carneMoida: 33 };
-        item.giro = (GIRO[item.chave] || 0) + (rep ? (rep % 2 ? 7 : -7) * Math.ceil(rep / 2) : 0);
+        item.giro = (segmento === 'hamburgueria' || segmento === 'restaurante') ? 0
+          : (GIRO[item.chave] || 0) + (rep ? (rep % 2 ? 7 : -7) * Math.ceil(rep / 2) : 0);
         const desloc = rep ? rep * 0.008 : 0;
         item.el.style.left = `${(item.pose.x + desloc) * 100}%`;
         item.el.style.top = `${y * 100}%`;
@@ -322,7 +325,16 @@
            nem de blend mode; ingrediente opaco de verdade */
         img.style.cssText += ';position:absolute;opacity:1;mix-blend-mode:normal;'
           + 'pointer-events:none;user-select:none;-webkit-user-drag:none;'
-          + 'filter:drop-shadow(0 6px 8px rgba(50,36,22,0.25))';
+          + 'filter:saturate(1.1) contrast(1.05)';
+        /* Mascara circular: some o halo quadrado claro das bordas da
+           foto sobre o fundo escuro (a "folha de papel"). */
+        if (segmento === 'hamburgueria') {
+          img.style.cssText += ';-webkit-mask-image:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent);'
+            + 'mask-image:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent)';
+        } else if (['pizzaria', 'generico', 'acaiteria'].includes(segmento)) {
+          img.style.cssText += ';-webkit-mask-image:radial-gradient(circle at 50% 50%,#000 60%,transparent 67%);'
+            + 'mask-image:radial-gradient(circle at 50% 50%,#000 60%,transparent 67%)';
+        }
         img.dataset.camada = item.chave;
         img.alt = '';
         img.draggable = false;

@@ -1270,13 +1270,14 @@ try {
     && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2);
   check('camadas: dica e aria de inclinar; versao atualizada',
     r.text.includes('Arraste para inclinar') && r.text.includes('Produto montado em camadas')
-    && r.text.includes("VISUAL_VERSION = '20261223s'"));
+    && r.text.includes("VISUAL_VERSION = '20261223u'"));
   check('montador: etapas por nicho com adicionais reais mapeados por palavra-chave',
     r.text.includes('ETAPAS_POR_SEGMENTO') && r.text.includes('etapaDoAdicional')
     && r.text.includes("titulo: 'Pão'") && r.text.includes("titulo: 'Carne'")
     && r.text.includes("titulo: 'Queijo'") && r.text.includes("titulo: 'Molho'")
-    && r.text.includes("titulo: 'Tamanho e massa'") && r.text.includes("titulo: 'Molho'")
-    && r.text.includes("titulo: 'Coberturas'") && r.text.includes("titulo: 'Finalizar'")
+    && r.text.includes("titulo: 'Tamanho'") && r.text.includes("titulo: 'Molho'")
+    && r.text.includes("titulo: 'Carnes'") && r.text.includes("titulo: 'Vegetais'")
+    && r.text.includes("titulo: 'Finalizar'")
     && r.text.includes("titulo: 'Coberturas'") && r.text.includes("titulo: 'Caldas'")
     && r.text.includes("titulo: 'Prato'") && r.text.includes("titulo: 'Acompanhamentos'")
     && r.text.includes('etapasDoProduto') && r.text.includes('montarPorEtapas'));
@@ -1285,6 +1286,18 @@ try {
     && r.text.includes('montador-total') && r.text.includes('Revisar montagem')
     && r.text.includes('sugestoesAcompanhamento') && r.text.includes('data-sugestao')
     && r.text.includes('Math.min(addon.maxQty'));
+  check('montador premium: titulo duas cores, pilulas com contador, circulos com foto, tamanho P/M/G',
+    r.text.includes('tituloDuasCores') && r.text.includes('produto-tela')
+    && r.text.includes('chip-contador') && r.text.includes('circuloIngrediente')
+    && r.text.includes('ing-circulo') && r.text.includes('fotoIngrediente')
+    && r.text.includes('pilulaTamanho') && r.text.includes('data-tamanho')
+    && r.text.includes('produto-rodape'));
+  r = await req('GET', '/cliente/style.css');
+  check('montador premium: fundo azul-marinho, grade de circulos, botao laranja grande',
+    r.text.includes('#0a1430') && r.text.includes('.ing-grade')
+    && r.text.includes('.tam-pilula') && r.text.includes('.produto-add')
+    && !r.text.includes('#e7e7ea'));
+  r = await req('GET', '/cliente/app.js');
   check('montador: ordem de empilhamento por etapa enviada ao visualizador',
     r.text.includes('ordemDeEmpilhamento') && r.text.includes('ordemDoAdicional'));
   r = await req('GET', '/cliente/camadas-v2.js');
@@ -1309,8 +1322,8 @@ try {
   check('camadas: foto de espera some ao montar, nunca sobrepoe a montagem',
     r.text.includes("querySelector('.vr-fallback')") && r.text.includes('fotoEspera.remove()')
     && r.text.includes('dataset.camada'));
-  check('camadas: fundo neutro e geometria inline, imune a CSS antigo em cache',
-    r.text.includes('radial-gradient(circle at 50% 38%,#f4f4f6')
+  check('camadas: palco escuro premium e geometria inline, imune a CSS antigo em cache',
+    r.text.includes('radial-gradient(circle at 50% 46%,rgba(255,122,26,0.22)')
     && r.text.includes('mix-blend-mode:normal') && r.text.includes('opacity:1'));
   r = await req('GET', '/cliente/style.css');
   check('camadas: nenhum mix-blend-mode no visualizador (Samsung Internet)',
@@ -1318,13 +1331,13 @@ try {
   check('camadas: fallback escondido no vr-pronto e canvas acima dele',
     r.text.includes('.visual-realista.vr-pronto .vr-fallback { display: none !important; }')
     && r.text.includes('.vr-canvas { position: absolute; inset: 0; touch-action: none; z-index: 2; }'));
-  check('camadas: fundo neutro claro, pilha de fotos e animacao de queda',
-    r.text.includes('.visual-realista') && r.text.includes('#e7e7ea')
+  check('camadas: palco escuro, pilha de fotos e animacao de queda',
+    r.text.includes('.visual-realista') && r.text.includes('#0a1430')
     && r.text.includes('.cam-pilha') && r.text.includes('@keyframes cam-cai')
     && !r.text.includes('.vr-base-alt'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versao nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261223s') && r.text.includes('/cliente/style.css?v=20261223s'));
+    && r.text.includes('/cliente/app.js?v=20261223u') && r.text.includes('/cliente/style.css?v=20261223u'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 

@@ -138,7 +138,7 @@ body {
 .visual-realista {
   position: relative; width: 100%; height: 340px; border-radius: 18px;
   margin-bottom: 12px; overflow: hidden; touch-action: none; cursor: grab;
-  background: radial-gradient(circle at 50% 38%, #f4f4f6 0%, #e7e7ea 58%, #dcdce0 100%);
+  background: radial-gradient(circle at 50% 46%, rgba(255, 122, 26, 0.22) 0%, rgba(255, 122, 26, 0.06) 42%, transparent 68%);
   border: 1px solid rgba(0, 0, 0, 0.08);
   user-select: none; -webkit-user-select: none;
 }
@@ -467,4 +467,173 @@ body {
 .cam-camada[data-camada="presunto"], .cam-camada[data-camada="pimentao"],
 .cam-camada[data-camada="cogumelo"], .cam-camada[data-camada="alface"] {
   filter: drop-shadow(0 2px 2px rgba(60, 35, 10, 0.35));
+}
+
+/* ===== Tela do produto/montador premium (padrao visual do reel) =====
+   Fundo azul-marinho bem escuro, titulo grande em duas cores,
+   produto grande centralizado com sombra e profundidade, pilulas
+   de categoria com contador, ingredientes em circulos com foto e
+   botao laranja grande com preco. Nada de caixa clara ("folha de
+   papel", rejeitado em 23/12). */
+.sheet:has(.produto-tela) {
+  background: linear-gradient(180deg, #0d1b3e 0%, #0a1430 46%, #070f26 100%);
+  border-color: rgba(255, 255, 255, 0.1);
+  padding: 0;
+}
+.produto-tela {
+  padding: 28px 20px 0;
+  background:
+    radial-gradient(circle at 85% -6%, rgba(255, 122, 26, 0.16), transparent 46%),
+    linear-gradient(180deg, #0d1b3e 0%, #0a1430 46%, #070f26 100%);
+  border-radius: 24px 24px 0 0;
+  min-height: 100%;
+}
+@media (min-width: 720px) { .produto-tela { border-radius: 24px; } }
+.produto-kicker {
+  font-size: 12px; font-weight: 800; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--accent-2);
+}
+.produto-titulo {
+  margin: 6px 40px 4px 0; font-size: clamp(34px, 9.5vw, 46px);
+  font-weight: 900; line-height: 1.04; letter-spacing: -0.02em; color: #fff;
+}
+.produto-titulo em { font-style: normal; color: var(--accent); }
+.produto-sub { margin: 0 0 2px; color: rgba(255, 255, 255, 0.62); font-size: 14.5px; line-height: 1.4; }
+.produto-tela .visual-realista {
+  height: 372px; margin: 2px -20px 0; border: none; border-radius: 0;
+  background: radial-gradient(circle at 50% 46%, rgba(255, 122, 26, 0.22) 0%, rgba(255, 122, 26, 0.06) 42%, transparent 68%);
+}
+.produto-tela .vr-carregando {
+  background: rgba(255, 255, 255, 0.12); color: #fff;
+  border-color: rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px);
+}
+.produto-tela .vr-selo {
+  background: rgba(10, 20, 48, 0.82); color: #fff;
+  border-color: rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px);
+}
+.produto-tela .vr-dica { color: rgba(255, 255, 255, 0.5); }
+.produto-tela .montador-titulo { font-size: 18px; font-weight: 800; color: #fff; }
+.produto-tela .montador-dica { color: rgba(255, 255, 255, 0.55); font-size: 13.5px; }
+.produto-tela .base-ingredientes { margin: 10px 0 18px; }
+.produto-tela .base-chip {
+  background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.18);
+  color: #fff; padding: 9px 15px; font-weight: 700;
+}
+.produto-tela .montador-topo { align-items: center; margin: 6px 0 12px; }
+.produto-tela .montador-total { color: var(--accent-2); font-size: 22px; }
+.produto-tela .montador-etapas { padding: 2px 2px 14px; gap: 8px; }
+.produto-tela .montador-chip {
+  display: inline-flex; align-items: center; gap: 7px;
+  background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.78); padding: 10px 16px; font-size: 14px;
+}
+.produto-tela .montador-chip.ativa {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--on-accent, #1c0f04); border-color: transparent;
+  box-shadow: 0 8px 22px rgba(255, 122, 26, 0.35);
+}
+.chip-contador {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 21px; height: 21px; padding: 0 6px; border-radius: 999px;
+  background: var(--accent); color: var(--on-accent, #1c0f04);
+  font-size: 12px; font-weight: 900;
+}
+.produto-tela .montador-chip.ativa .chip-contador { background: rgba(0, 0, 0, 0.28); color: #fff; }
+/* Grade de ingredientes em circulos com foto real */
+.ing-grade {
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  gap: 18px 10px; padding: 6px 0 4px;
+}
+.ing { position: relative; text-align: center; }
+.ing-circulo {
+  position: relative; display: block; margin: 0 auto;
+  width: min(76px, 19vw); height: min(76px, 19vw);
+  border-radius: 50%; padding: 0; cursor: pointer; overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  background: radial-gradient(circle at 50% 38%, #22335f 0%, #101d40 72%);
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: transform 0.16s, border-color 0.16s, box-shadow 0.16s;
+}
+.ing-circulo img {
+  width: 100%; height: 100%; object-fit: cover; border-radius: 50%;
+  transform: scale(1.55); pointer-events: none;
+  filter: saturate(1.12) contrast(1.05);
+}
+.ing-circulo:active { transform: scale(0.94); }
+.ing-circulo:disabled { cursor: default; }
+.ing.escolhido .ing-circulo {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(255, 122, 26, 0.35), 0 12px 26px rgba(0, 0, 0, 0.5);
+}
+.ing-inicial {
+  display: flex; align-items: center; justify-content: center; height: 100%;
+  font-size: 28px; font-weight: 900; color: var(--accent-2);
+}
+.ing-selo {
+  position: absolute; top: 1px; right: 1px; z-index: 2;
+  min-width: 25px; height: 25px; padding: 0 7px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--on-accent, #1c0f04); font-size: 13.5px; font-weight: 900;
+  border: 2px solid #0a1430; box-shadow: 0 6px 14px rgba(0, 0, 0, 0.45);
+}
+.ing-menos {
+  position: absolute; top: -5px; left: calc(50% - 46px); z-index: 2;
+  width: 25px; height: 25px; border-radius: 50%; cursor: pointer;
+  border: 2px solid #0a1430; background: rgba(255, 255, 255, 0.92);
+  color: #0a1430; font-size: 16px; font-weight: 900; line-height: 1;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.45);
+}
+.ing-nome { margin-top: 8px; font-size: 13px; font-weight: 700; color: #fff; line-height: 1.2; }
+.ing-preco { margin-top: 2px; font-size: 12px; color: rgba(255, 255, 255, 0.55); }
+.ing.escolhido .ing-preco { color: var(--accent-2); font-weight: 700; }
+/* Pilulas de tamanho P/M/G */
+.tam-pilulas { display: flex; gap: 10px; padding: 4px 0 8px; }
+.tam-pilula {
+  flex: 1; cursor: pointer; text-align: center;
+  border: 2px solid rgba(255, 255, 255, 0.16); border-radius: 20px;
+  background: rgba(255, 255, 255, 0.06); color: #fff; padding: 14px 8px;
+  transition: border-color 0.16s, background 0.16s, transform 0.16s;
+}
+.tam-pilula strong { display: block; font-size: 26px; font-weight: 900; line-height: 1.05; }
+.tam-pilula span { display: block; margin-top: 4px; font-size: 12px; color: rgba(255, 255, 255, 0.6); }
+.tam-pilula.ativa {
+  border-color: var(--accent);
+  background: linear-gradient(160deg, rgba(255, 122, 26, 0.28), rgba(255, 122, 26, 0.1));
+  box-shadow: 0 10px 24px rgba(255, 122, 26, 0.28);
+}
+.tam-pilula.ativa span { color: var(--accent-2); }
+.tam-pilula:active { transform: scale(0.97); }
+.produto-tela .montador-nav { margin-top: 18px; }
+.produto-tela .montador-continuar {
+  border-radius: 999px; padding: 16px; font-size: 16.5px;
+  box-shadow: 0 12px 28px rgba(255, 122, 26, 0.35);
+}
+.produto-tela .montador-voltar {
+  border-radius: 999px; background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.16); color: #fff;
+}
+.produto-tela .montador-resumo { border-top: none; }
+.produto-tela .addon-row { border-bottom-color: rgba(255, 255, 255, 0.1); }
+.produto-tela .addon-row .name { color: #fff; font-weight: 600; }
+.produto-tela .addon-row .sub { color: rgba(255, 255, 255, 0.55); }
+.produto-tela .stepper button {
+  background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.2); color: #fff;
+}
+.produto-tela .produto-obs { margin-top: 20px; }
+.produto-tela .field label { color: rgba(255, 255, 255, 0.6); }
+.produto-tela .field input {
+  background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.16);
+  color: #fff; border-radius: 16px; padding: 14px;
+}
+.produto-tela .produto-qtd { border-bottom: none; padding: 6px 0 4px; }
+.produto-rodape {
+  position: sticky; bottom: 0; z-index: 6;
+  margin: 10px -20px 0; padding: 12px 20px calc(16px + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(7, 15, 38, 0), rgba(7, 15, 38, 0.94) 34%);
+}
+.produto-add {
+  margin-top: 0; border-radius: 999px; padding: 18px;
+  font-size: 17.5px; font-weight: 900; letter-spacing: 0.01em;
+  box-shadow: 0 16px 34px rgba(255, 122, 26, 0.42);
 }
