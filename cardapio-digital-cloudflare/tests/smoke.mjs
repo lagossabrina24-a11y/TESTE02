@@ -1239,7 +1239,7 @@ try {
      produto. O 3D procedural foi abandonado (rejeitado no aparelho). */
   for (const [segmento, camadas] of Object.entries({
     hamburgueria: ['paoBaixo', 'paoTopo', 'carne', 'ovo', 'bacon', 'queijo', 'alface', 'tomate'],
-    pizzaria: ['massa', 'molho', 'queijo', 'calabresa', 'cebola', 'catupiry', 'frango', 'milho', 'oregano'],
+    pizzaria: ['massa', 'molho', 'queijo', 'calabresa', 'cebola', 'catupiry', 'frango', 'milho', 'oregano', 'massaCrua', 'molhoEspiral', 'queijoRalado'],
     acaiteria: ['acai', 'morango', 'banana', 'granola', 'leite', 'chocolate'],
     restaurante: ['arroz', 'feijao', 'carne', 'salada', 'fritas', 'frango', 'farofa', 'ovo'],
     generico: ['massa', 'queijo', 'calabresa', 'chocolate', 'fritas'],
@@ -1270,7 +1270,7 @@ try {
     && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2);
   check('camadas: dica e aria de inclinar; versao atualizada',
     r.text.includes('Arraste para inclinar') && r.text.includes('Produto montado em camadas')
-    && r.text.includes("VISUAL_VERSION = '20261223y'"));
+    && r.text.includes("VISUAL_VERSION = '20261223z'"));
   check('montador: etapas por nicho com adicionais reais mapeados por palavra-chave',
     r.text.includes('ETAPAS_POR_SEGMENTO') && r.text.includes('etapaDoAdicional')
     && r.text.includes("titulo: 'Pão'") && r.text.includes("titulo: 'Carne'")
@@ -1300,6 +1300,11 @@ try {
   r = await req('GET', '/cliente/app.js');
   check('montador: ordem de empilhamento por etapa enviada ao visualizador',
     r.text.includes('ordemDeEmpilhamento') && r.text.includes('ordemDoAdicional'));
+  check('montador reel: massa crua, molho em espiral, queijo ralado, tamanho no topo, progresso',
+    r.text.includes('ehProdutoMontador') && r.text.includes('circuloVirtual')
+    && r.text.includes('molhoEspiral') && r.text.includes('queijoRalado')
+    && r.text.includes('tam-topo') && r.text.includes('montador-progresso')
+    && r.text.includes('sincronizarMontagem'));
   r = await req('GET', '/cliente/camadas-v2.js');
   check('camadas: estrutura sempre por baixo, ordem canonica de montagem',
     r.status === 200 && r.text.includes('ESTRUTURA') && r.text.includes('ORDEM_CAMADA')
@@ -1337,7 +1342,7 @@ try {
     && !r.text.includes('.vr-base-alt'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versao nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261223y') && r.text.includes('/cliente/style.css?v=20261223y'));
+    && r.text.includes('/cliente/app.js?v=20261223z') && r.text.includes('/cliente/style.css?v=20261223z'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 

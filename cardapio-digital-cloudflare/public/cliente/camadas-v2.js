@@ -55,6 +55,8 @@
     frango: 3, calabresa: 4, presunto: 4, bacon: 4, ovo: 4,
     tomate: 5, alface: 5, alfaceTomate: 5, salada: 5,
     milho: 6, cebola: 6, catupiry: 5, borda: 8, pimentao: 6, cogumelo: 6, carneMoida: 4, palmito: 6,
+    massaCrua: 0, molhoEspiral: 1, queijoRalado: 2,
+    tigelaVazia: 0, tigelaAcai: 1, pratoVazio: 0,
     morango: 3, banana: 4, granola: 5, pacoca: 6, leite: 7, leiteCondensado: 8,
     chocolate: 9, oregano: 10, manjericao: 9, azeitona: 7, fritas: 6, farofa: 6,
     paoTopo: 99,
@@ -133,6 +135,52 @@
     function camadasDesejadas() {
       const lista = [];
       const selos = [];
+      /* MONTADOR ETAPA A ETAPA (reel, prints da Sabrina 23/12):
+         comeca na massa crua clara / tigela vazia / prato vazio /
+         pao de baixo; molho espalha em espiral, queijo ralado cai,
+         coberturas frescas caem e se espalham a cada toque. Produto
+         pronto (sem montagem) abre ja montado, como antes. */
+      if (opts.montagem && opts.montagem.ativo) {
+        const nivel = opts.montagem.nivel || 0;
+        const por = (chave, ordem) => {
+          if (pack.camadas[chave]) lista.push({ id: `montagem:${chave}`, chave, ordem });
+        };
+        if (segmento === 'pizzaria' || segmento === 'generico') {
+          por('massaCrua', 0);
+          if (nivel >= 1) por('molhoEspiral', 1);
+          if (nivel >= 2) por('queijoRalado', 2);
+        } else if (segmento === 'acaiteria') {
+          por(nivel >= 1 ? 'tigelaAcai' : 'tigelaVazia', 0);
+          if (!pack.camadas.tigelaVazia && nivel < 1) por('acai', 0);
+        } else if (segmento === 'restaurante') {
+          por('pratoVazio', 0);
+          if (!pack.camadas.pratoVazio) por('prato', 0);
+        } else if (segmento === 'hamburgueria') {
+          por('paoBaixo', 0);
+        }
+        const adicionais = [...product.addons].sort(
+          (a, b) => opts.ordemDoAdicional(a) - opts.ordemDoAdicional(b));
+        for (const addon of adicionais) {
+          const qty = chosen[addon.id] || 0;
+          if (!qty) continue;
+          const chave = opts.camadaDoAdicional(segmento, addon.name);
+          /* tamanho/molho/queijo/borda ja aparecem nas etapas proprias */
+          if (['massa', 'molho', 'queijo', 'borda', 'pao'].includes(chave)) continue;
+          if (chave && pack.camadas[chave]) {
+            for (let i = 0; i < Math.min(qty, 6); i++) {
+              lista.push({ id: `addon:${addon.id}:${i}`, chave, ordem: 100 + (ORDEM_CAMADA[chave] ?? 5) + i * 0.1, repeticao: i });
+            }
+            if (qty > 6) selos.push(`${addon.name} ×${qty}`);
+          } else {
+            selos.push(qty > 1 ? `${addon.name} ×${qty}` : addon.name);
+          }
+        }
+        if (segmento === 'hamburgueria' && opts.montagem.final && pack.camadas.paoTopo) {
+          lista.push({ id: 'topo:paoTopo', chave: 'paoTopo', ordem: 999 });
+        }
+        lista.sort((a, b) => a.ordem - b.ordem);
+        return { lista, selos };
+      }
       const base = Array.isArray(product.baseIngredients) ? product.baseIngredients : [];
       const removido = (nome) => removidos && removidos.has(nome);
       const chavesBase = base.map((nome) => ({ nome, chave: opts.camadaDoAdicional(segmento, nome) }));
@@ -181,7 +229,7 @@
       if (segmento === 'hamburgueria') {
         return { w: 0.78, x: 0.5, y: 0, burger: true, indice };
       }
-      if (item.chave === 'prato') return { w: 0.9, x: 0.5, y: 0.52 };
+      if (['prato', 'pratoVazio', 'tigelaVazia', 'tigelaAcai'].includes(item.chave)) return { w: 0.9, x: 0.5, y: 0.52 };
       if (segmento === 'restaurante' && POSE_RESTAURANTE[item.chave]) {
         return { ...POSE_RESTAURANTE[item.chave] };
       }
@@ -193,7 +241,7 @@
          a mesma base e recortadas no mesmo quadro -- mesma escala
          (0,76) para empilhar como uma foto so, igual ao reel. */
       if (segmento === 'pizzaria' || segmento === 'generico') {
-        if (item.chave === 'massa' || item.chave === 'borda') pose.w = 0.95;
+        if (['massa', 'borda', 'massaCrua', 'molhoEspiral', 'queijoRalado'].includes(item.chave)) pose.w = 0.95;
         else if (item.chave === 'molho') pose.w = 0.78;
         else pose.w = 0.76;
         pose.x = 0.5; pose.y = 0.52;
@@ -325,7 +373,7 @@
         if (segmento === 'hamburgueria') {
           img.style.cssText += ';-webkit-mask-image:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent);'
             + 'mask-image:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent)';
-        } else if (['pizzaria', 'generico', 'acaiteria'].includes(segmento)) {
+        } else if (['pizzaria', 'generico', 'acaiteria', 'restaurante'].includes(segmento)) {
           img.style.cssText += ';-webkit-mask-image:radial-gradient(ellipse closest-side at 50% 50%,#000 90%,transparent 99%);'
             + 'mask-image:radial-gradient(ellipse closest-side at 50% 50%,#000 90%,transparent 99%)';
         }

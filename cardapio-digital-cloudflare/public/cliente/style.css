@@ -637,3 +637,29 @@ body {
   font-size: 17.5px; font-weight: 900; letter-spacing: 0.01em;
   box-shadow: 0 16px 34px rgba(255, 122, 26, 0.42);
 }
+/* Montador estilo reel: tamanho P/M/G em pilulas no topo e
+   indicadores de progresso das etapas (pontinhos) */
+.tam-topo { display: flex; justify-content: flex-end; gap: 6px; margin: 10px 0 0; }
+.tam-topo-pilula {
+  min-width: 52px; height: 40px; padding: 0 14px; cursor: pointer;
+  border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.8);
+  font-size: 15px; font-weight: 800; transition: transform 0.16s, background 0.16s, color 0.16s;
+}
+.tam-topo-pilula.ativa {
+  background: #fff; color: #0a1430; border-color: #fff;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
+}
+.tam-topo-pilula:active { transform: scale(0.95); }
+.montador-progresso { display: flex; gap: 22px; padding: 2px 4px 12px; }
+.progresso-ponto {
+  width: 15px; height: 15px; border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: transparent; transition: background 0.25s, border-color 0.25s, transform 0.25s;
+}
+.progresso-ponto.feito { background: var(--accent); border-color: var(--accent); }
+.progresso-ponto.atual {
+  border-color: var(--accent); transform: scale(1.25);
+  background: radial-gradient(circle, var(--accent) 0 42%, transparent 48%);
+  box-shadow: 0 0 0 4px rgba(255, 122, 26, 0.22);
+}

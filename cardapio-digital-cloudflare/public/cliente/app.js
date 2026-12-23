@@ -55,7 +55,7 @@ function ensurePizzaImages() {
   if (!pizzaImagesPromise) {
     pizzaImagesPromise = new Promise((resolve) => {
       const script = document.createElement('script');
-      script.src = '/cliente/pizza-images.js?v=20261223y';
+      script.src = '/cliente/pizza-images.js?v=20261223z';
       script.onload = () => resolve();
       script.onerror = () => resolve();
       document.head.appendChild(script);
@@ -339,7 +339,7 @@ function updateCartBar() {
    (rejeitado no aparelho). Segmento automático (loja/produto/
    categoria); foto própria do dono é prioridade na lista e
    fallback enquanto as camadas carregam. */
-const VISUAL_VERSION = '20261223y';
+const VISUAL_VERSION = '20261223z';
 function segmentoDoProduto(product, categoryName) {
   const loja = state.store || {};
   const prod = plainText(product && product.name);
@@ -473,7 +473,7 @@ function etapaDoAdicional(segmento, nomeAdicional) {
 /* Etapas que têm itens reais nesta loja (etapa vazia some do fluxo) e
    a ordem de empilhamento no modelo: a camada da etapa anterior fica
    embaixo da seguinte, como montar de verdade. */
-function etapasDoProduto(segmento, product) {
+function etapasDoProduto(segmento, product, montador) {
   const definicoes = ETAPAS_POR_SEGMENTO[segmento] || ETAPAS_POR_SEGMENTO.generico;
   return definicoes
     .map((etapa, indice) => ({
@@ -481,7 +481,22 @@ function etapasDoProduto(segmento, product) {
       indice,
       itens: product.addons.filter((a) => etapaDoAdicional(segmento, a.name) === etapa.id),
     }))
-    .filter((etapa) => etapa.itens.length);
+    /* Montador estilo reel: Molho e Queijo existem sempre (ja vem
+       incluido; o toque espalha/cai na pizza), mesmo sem adicional
+       cadastrado. Tamanho vira pilulas P/M/G no topo da tela. */
+    .filter((etapa) => etapa.id !== 'tamanho'
+      && (etapa.itens.length
+        || (montador && segmento === 'pizzaria' && ['molho', 'queijo'].includes(etapa.id))));
+}
+/* Produto "monte" (ou so com a estrutura cadastrada) monta etapa a
+   etapa a partir da massa crua; produto pronto do cardapio (ex.:
+   Calabresa) abre ja montado com o que ja vem. */
+function ehProdutoMontador(segmento, product) {
+  if (/monte|montar|montagem|do seu jeito/.test(plainText(product.name))) return true;
+  const base = Array.isArray(product.baseIngredients) ? product.baseIngredients : [];
+  if (segmento === 'pizzaria' && base.length
+    && base.every((n) => ['massa', 'molho', 'queijo'].includes(camadaDoAdicional(segmento, n)))) return true;
+  return false;
 }
 function ordemDeEmpilhamento(segmento, product) {
   const etapas = etapasDoProduto(segmento, product);
@@ -569,7 +584,7 @@ function ensureCamadas() {
   }
   return camadasPromise;
 }
-function mountProduto3D(container, product, categoryName, segmento, chosen, removidos) {
+function mountProduto3D(container, product, categoryName, segmento, chosen, removidos, montagem) {
   const selosEl = container.querySelector('.vr-selos');
   let view = null;
   let disposed = false;
@@ -583,7 +598,7 @@ function mountProduto3D(container, product, categoryName, segmento, chosen, remo
     }
     const pack = window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento];
     view = window.mountCamadas(container, {
-      segmento, pack, product, chosen, removidos: removidos || new Set(),
+      segmento, pack, product, chosen, removidos: removidos || new Set(), montagem: montagem || null,
       fotoUrl: product.image ? imageUrl(product.image) : '',
       camadaDoAdicional, escalaDoModelo,
       ordemDoAdicional: ordemDeEmpilhamento(segmento, product),
@@ -610,8 +625,15 @@ function openProduct(productId) {
   const mostrarVisual = !!product.image || !ehBebida;
   /* Montador passo a passo só onde há modelo 3D e adicionais reais;
      bebida/sem visual mantém a lista simples de sempre. */
-  const etapas = mostrarVisual && product.addons.length ? etapasDoProduto(segmento, product) : [];
+  const ehMontador = mostrarVisual && ehProdutoMontador(segmento, product);
+  /* Estado visual da montagem etapa a etapa (reel): nivel 0 = massa
+     crua/tigela vazia/prato vazio, 1 = molho espalhado/acai na
+     tigela, 2 = queijo ralado por cima; final = pao de cima fecha. */
+  const montagem = ehMontador ? { ativo: true, nivel: 0, final: false } : null;
+  const etapas = mostrarVisual && (product.addons.length || ehMontador)
+    ? etapasDoProduto(segmento, product, ehMontador) : [];
   const montarPorEtapas = etapas.length > 0;
+  const itensTamanho = product.addons.filter((a) => etapaDoAdicional(segmento, a.name) === 'tamanho');
   let etapaAtual = 0; /* etapas.length = revisão final */
 
   const TITULO_MONTADOR = {
@@ -630,6 +652,7 @@ function openProduct(productId) {
     <div class="produto-kicker">${esc(state.store ? state.store.name : '')}${montarPorEtapas ? ' · monte do seu jeito' : ''}</div>
     <h2 class="produto-titulo">${tituloDuasCores(montarPorEtapas ? TITULO_MONTADOR[segmento] : product.name)}</h2>
     <p class="produto-sub">${montarPorEtapas && plainText(product.name) !== plainText(TITULO_MONTADOR[segmento]) ? `${esc(product.name)} · ` : ''}${esc(product.description)}</p>
+    ${itensTamanho.length ? '<div class="tam-topo" id="tamTopo" aria-label="Tamanho"></div>' : ''}
     ${mostrarVisual ? `
     <div class="visual-realista" id="visualRealista" data-segmento="${segmento}" role="img" aria-label="Produto montado em camadas: ${esc(product.name)}. Arraste para inclinar e ver as camadas, pinça para zoom">
       <div class="vr-canvas" aria-hidden="true"></div>
@@ -710,7 +733,7 @@ function openProduct(productId) {
           aria-label="Adicionar ${esc(a.name)}" ${qtd >= a.maxQty ? 'disabled' : ''}>
           ${foto ? `<img src="${foto}" alt="" draggable="false">`
             : `<span class="ing-inicial" aria-hidden="true">${esc((a.name.trim()[0] || '+').toUpperCase())}</span>`}
-          ${qtd ? `<span class="ing-selo" aria-hidden="true">${qtd}</span>` : ''}
+          ${qtd ? `<span class="ing-selo" aria-hidden="true">${qtd > 1 ? qtd : '✓'}</span>` : ''}
         </button>
         ${qtd ? `<button type="button" class="ing-menos" data-dec="${a.id}" aria-label="Diminuir ${esc(a.name)}">−</button>` : ''}
         <div class="ing-nome">${esc(a.name)}</div>
@@ -719,6 +742,54 @@ function openProduct(productId) {
   }
   function gradeIngredientes(itens) {
     return `<div class="ing-grade">${itens.map(circuloIngrediente).join('')}</div>`;
+  }
+  /* Molho/queijo que ja vem incluido: circulo tocavel sem preco --
+     o toque espalha o molho em espiral / derruba o queijo ralado. */
+  function circuloVirtual(etapaId) {
+    const pack = window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento];
+    const chave = etapaId === 'molho' ? 'molhoEspiral' : 'queijoRalado';
+    const foto = pack && pack.camadas ? pack.camadas[chave] : '';
+    const ativo = montagem && montagem.nivel >= (etapaId === 'molho' ? 1 : 2);
+    const nome = etapaId === 'molho' ? 'Molho de tomate' : 'Mussarela ralada';
+    return `<div class="ing-grade"><div class="ing ${ativo ? 'escolhido' : ''}">
+      <button type="button" class="ing-circulo" data-virtual="${etapaId}"
+        aria-label="${ativo ? 'Tirar' : 'Adicionar'} ${nome}" aria-pressed="${!!ativo}">
+        ${foto ? `<img src="${foto}" alt="" draggable="false">` : `<span class="ing-inicial" aria-hidden="true">${nome[0]}</span>`}
+        ${ativo ? '<span class="ing-selo" aria-hidden="true">✓</span>' : ''}
+      </button>
+      ${ativo ? `<button type="button" class="ing-menos" data-virtual="${etapaId}" aria-label="Tirar ${nome}">−</button>` : ''}
+      <div class="ing-nome">${nome}</div>
+      <div class="ing-preco">Já vem incluído</div>
+    </div></div>`;
+  }
+  function desenharTamTopo() {
+    const caixa = document.getElementById('tamTopo');
+    if (!caixa) return;
+    caixa.innerHTML = itensTamanho.map((a) => {
+      const nome = plainText(a.name);
+      const ml = /(\d{3,4})\s*ml/.exec(nome);
+      const rotulo = ml ? `${ml[1]}ml`
+        : /pequena|broto/.test(nome) ? 'P'
+        : /media/.test(nome) ? 'M'
+        : /grande|familia|gigante/.test(nome) ? 'G' : a.name;
+      return `<button type="button" class="tam-topo-pilula ${chosen[a.id] ? 'ativa' : ''}"
+        data-tamanho="${a.id}" aria-pressed="${!!chosen[a.id]}"
+        aria-label="Tamanho ${esc(a.name)}${a.priceCents ? `, mais ${money(a.priceCents)}` : ''}">${esc(rotulo)}</button>`;
+    }).join('');
+  }
+  /* Avanca o estado visual conforme a etapa alcancada: sair do
+     Molho espalha o molho, sair do Queijo derruba o queijo. */
+  function sincronizarMontagem() {
+    if (!montagem) return;
+    const ids = etapas.map((e) => e.id);
+    const alcancada = etapaAtual >= etapas.length ? ids.length : etapaAtual;
+    if (segmento === 'pizzaria') {
+      if (alcancada > ids.indexOf('molho')) montagem.nivel = Math.max(montagem.nivel, 1);
+      if (alcancada > ids.indexOf('queijo')) montagem.nivel = Math.max(montagem.nivel, 2);
+    } else if (segmento === 'acaiteria' && alcancada >= 1) {
+      montagem.nivel = Math.max(montagem.nivel, 1);
+    }
+    montagem.final = etapaAtual >= etapas.length;
   }
   /* Tamanho em pílulas P/M/G, escolha única, como no reel. */
   function pilulaTamanho(a) {
@@ -783,6 +854,9 @@ function openProduct(productId) {
         </div>
         <div class="montador-total">${money(lineTotal())}</div>
       </div>
+      <div class="montador-progresso" aria-hidden="true">
+        ${etapas.map((e, i) => `<span class="progresso-ponto ${i < etapaAtual || revisao ? 'feito' : ''} ${i === etapaAtual ? 'atual' : ''}"></span>`).join('')}
+      </div>
       <div class="montador-etapas" role="tablist" aria-label="Etapas da montagem">
         ${etapas.map((e, i) => {
           const qtdEtapa = e.itens.reduce((soma, a) => soma + (chosen[a.id] || 0), 0);
@@ -810,7 +884,7 @@ function openProduct(productId) {
         </div>` : ''}`
       : etapa.id === 'tamanho'
         ? `<div class="tam-pilulas">${etapa.itens.map(pilulaTamanho).join('')}</div>`
-        : `<div class="montador-itens">${gradeIngredientes(etapa.itens)}</div>`}
+        : `<div class="montador-itens">${etapa.itens.length ? gradeIngredientes(etapa.itens) : circuloVirtual(etapa.id)}</div>`}
       <div class="montador-nav">
         <button type="button" class="secondary-btn montador-voltar" data-nav="-1" ${etapaAtual === 0 ? 'disabled' : ''}>Voltar</button>
         ${revisao ? '' : `<button type="button" class="primary-btn montador-continuar" data-nav="1">${etapaAtual === etapas.length - 1 ? 'Revisar montagem' : `Continuar · ${esc(etapas[etapaAtual + 1].titulo)}`}</button>`}
@@ -828,6 +902,14 @@ function openProduct(productId) {
     const sugestao = e.target.closest('[data-sugestao]');
     const pilula = e.target.closest('[data-tamanho]');
     const chipBase = e.target.closest('[data-base-ingrediente]');
+    const virtual = e.target.closest('[data-virtual]');
+    if (virtual && montagem) {
+      const nivelAlvo = virtual.dataset.virtual === 'molho' ? 1 : 2;
+      montagem.nivel = montagem.nivel >= nivelAlvo ? nivelAlvo - 1 : nivelAlvo;
+      desenharMontador();
+      refresh();
+      return;
+    }
     if (pilula) {
       const id = Number(pilula.dataset.tamanho);
       const jaEscolhido = !!chosen[id];
@@ -835,6 +917,7 @@ function openProduct(productId) {
         if (etapaDoAdicional(segmento, a.name) === 'tamanho') chosen[a.id] = 0;
       }
       chosen[id] = jaEscolhido ? 0 : 1;
+      desenharTamTopo();
       if (montarPorEtapas) desenharMontador();
   else desenharGradeSimples();
   if (mostrarVisual) {
@@ -864,6 +947,12 @@ function openProduct(productId) {
       chosen[id] = inc
         ? Math.min(addon.maxQty, (chosen[id] || 0) + 1)
         : Math.max(0, (chosen[id] || 0) - 1);
+      /* Toque em molho/queijo muda a pizza na hora (reel) */
+      if (montagem && segmento === 'pizzaria') {
+        const etapaAddon = etapaDoAdicional(segmento, addon.name);
+        if (inc && etapaAddon === 'molho') montagem.nivel = Math.max(montagem.nivel, 1);
+        if (inc && etapaAddon === 'queijo') montagem.nivel = Math.max(montagem.nivel, 2);
+      }
       if (montarPorEtapas) desenharMontador();
       else if (mostrarVisual) desenharGradeSimples();
       else {
@@ -873,10 +962,14 @@ function openProduct(productId) {
       refresh();
     } else if (chip) {
       etapaAtual = Number(chip.dataset.etapa);
+      sincronizarMontagem();
       desenharMontador();
+      refresh();
     } else if (nav) {
       etapaAtual = Math.max(0, Math.min(etapas.length, etapaAtual + Number(nav.dataset.nav)));
+      sincronizarMontagem();
       desenharMontador();
+      refresh();
     } else if (sugestao && !sugestao.disabled) {
       const item = findProduct(Number(sugestao.dataset.sugestao));
       if (!item) return;
@@ -890,6 +983,7 @@ function openProduct(productId) {
       sugestao.disabled = true;
     }
   });
+  desenharTamTopo();
   if (montarPorEtapas) desenharMontador();
   document.getElementById('qtyInc').addEventListener('click', () => { qty = Math.min(50, qty + 1); document.getElementById('qtyMain').textContent = qty; refresh(); });
   document.getElementById('qtyDec').addEventListener('click', () => { qty = Math.max(1, qty - 1); document.getElementById('qtyMain').textContent = qty; refresh(); });
@@ -909,7 +1003,7 @@ function openProduct(productId) {
 
   if (mostrarVisual) {
     const container = document.getElementById('visualRealista');
-    if (container) state.productView = mountProduto3D(container, product, categoryName, segmento, chosen, removidos);
+    if (container) state.productView = mountProduto3D(container, product, categoryName, segmento, chosen, removidos, montagem);
   }
 }
 
