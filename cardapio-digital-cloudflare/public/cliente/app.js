@@ -410,7 +410,7 @@ function updateCartBar() {
    tirado, sai. Ingrediente que ainda não tem imagem aparece só com nome
    e preço. Pizza, açaí e pratos usam a foto do produto até ganharem as
    próprias imagens. */
-const VISUAL_VERSION = '20261225b';
+const VISUAL_VERSION = '20261225c';
 const FORMAS_DE_COMIDA = [
   ['bebida', /refrigerante|\bsucos?\b|\bagua\b|cerveja|\blata\b|guarana|coca|long neck|chopp|drink|caipirinha|\bcha\b|\bcafe\b/],
   ['hotdog', /hot ?dog|cachorro.?quente|dogao/],
@@ -724,8 +724,9 @@ function openProduct(productId) {
     if (state.productView) state.productView.update();
   }
   /* Foto do ingrediente; sem foto ainda, um + simples. */
+  const usaFotoDeIngrediente = forma !== 'sobremesa' && (segmento === 'hamburgueria' || segmento === 'generico');
   function fotoIngrediente(nome) {
-    const foto = segmento === 'hamburgueria' && montador ? montador.miniatura(nome) : '';
+    const foto = usaFotoDeIngrediente && montador ? montador.miniatura(nome) : '';
     return foto
       ? `<img src="${foto}" alt="" draggable="false">`
       : '<span class="ing-inicial" aria-hidden="true">+</span>';
@@ -1000,7 +1001,7 @@ function openProduct(productId) {
     if (container) state.productView = mountMontagem(container, product, chosen, removidos);
   }
   /* abriu antes de as fotos dos ingredientes chegarem: redesenha uma vez */
-  if (segmento === 'hamburgueria' && !montador) {
+  if (usaFotoDeIngrediente && !montador) {
     carregarMontagem().then((m) => {
       if (!m || document.getElementById('addToCart') !== addBtn) return;
       if (montarPorEtapas) desenharMontador(); else if (mostrarVisual) desenharGradeSimples();

@@ -13,7 +13,8 @@ tempo real.
 - **Montagem** (`public/cliente/montagem.js` + `montagem/*.webp`): cada
   ingrediente é uma imagem realista com fundo transparente, todas no mesmo
   ângulo e luz. Cai, empilha, faz sombra e sai na hora. Hoje cobre pão,
-  carne, cheddar, queijo prato, mussarela, bacon, ovo e alface. O que
+  carne, cheddar, queijo prato, mussarela, bacon, ovo e alface. Molhos e
+  cremes aparecem num potinho ao lado, com a cor de cada um. O que
   ainda não tem imagem aparece com nome e preço; lanche de outro recheio
   (frango, peixe, calabresa...), pizza, açaí e pratos usam a foto do produto.
 - **Ingrediente novo:** salve `<nome>.webp` e `mini-<nome>.webp` em

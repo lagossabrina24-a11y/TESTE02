@@ -1267,9 +1267,14 @@ try {
       ['Queijo extra', 'prato'], ['Muçarela', 'mussarela'], ['Bacon crocante', 'bacon'], ['Ovo frito', 'ovo'], ['X-Egg', 'ovo'], ['Alface e tomate', 'alface']]
       .every(([n, t]) => reconhece(n) === t));
   check('montagem: ingrediente sem imagem não vira outro parecido',
-    ['Catupiry', 'Cheddar cremoso', 'Frango desfiado', 'Carne seca', 'Hambúrguer de soja', 'Presunto', 'Picles', 'Molho barbecue', 'Bacon bits', 'Povo']
+    ['Frango desfiado', 'Carne seca', 'Hambúrguer de soja', 'Presunto', 'Picles', 'Bacon bits', 'Povo']
       .every((n) => !reconhece(n) && mont.miniatura(n) === ''));
-  for (const f of ['montagem.js', 'assets/monte-hamburgueria.webp', ...['base', 'topo', 'carne', 'carne2', 'queijo', 'queijo2', 'prato', 'prato2', 'mussarela', 'mussarela2', 'bacon', 'bacon2', 'alface', 'alface2', 'ovo'].map((n) => `montagem/${n}.webp`),
+  check('montagem: molho e creme vão para o potinho da cor certa',
+    [['Molho barbecue', 'barbecue'], ['Maionese da casa', 'maionese'], ['Maionese verde', 'verde'], ['Molho extra', 'especial'], ['Molho da casa', 'especial'],
+      ['Ketchup', 'ketchup'], ['Mostarda e mel', 'mostarda'], ['Cheddar cremoso', 'cheddar'], ['Catupiry', 'cremoso'], ['Geleia de pimenta', 'pimenta']]
+      .every(([n, t]) => mont.reconhecerMolho(n) === t && mont.miniatura(n).includes(`mini-pote-${t}.webp`))
+    && ['Cheddar extra', 'Bacon', 'Frango com catupiry', 'Calda de chocolate', 'Picles', 'Queijo extra'].every((n) => !mont.reconhecerMolho(n)));
+  for (const f of ['montagem.js', ...['maionese', 'barbecue', 'ketchup', 'mostarda', 'especial', 'verde', 'cheddar', 'cremoso', 'pimenta'].flatMap((n) => [`montagem/pote-${n}.webp`, `montagem/mini-pote-${n}.webp`]), 'assets/monte-hamburgueria.webp', ...['base', 'topo', 'carne', 'carne2', 'queijo', 'queijo2', 'prato', 'prato2', 'mussarela', 'mussarela2', 'bacon', 'bacon2', 'alface', 'alface2', 'ovo'].map((n) => `montagem/${n}.webp`),
     ...['base', 'carne', 'queijo', 'prato', 'mussarela', 'bacon', 'alface', 'ovo'].map((n) => `montagem/mini-${n}.webp`)]) {
     const resposta = await fetch(`${BASE}/cliente/${f}`);
     check(`montagem: ${f} servido`, resposta.status === 200); await resposta.arrayBuffer();
@@ -1313,7 +1318,7 @@ try {
     && r.text.includes('sincronizarMontagem'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versao nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261225b') && r.text.includes('/cliente/style.css?v=20261225b'));
+    && r.text.includes('/cliente/app.js?v=20261225c') && r.text.includes('/cliente/style.css?v=20261225c'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 

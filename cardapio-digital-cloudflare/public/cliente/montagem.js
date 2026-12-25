@@ -5,7 +5,7 @@
    INGREDIENTE NOVO: salvar <nome>.webp e mini-<nome>.webp em
    /cliente/montagem/, medir em MEDIDAS (tamanho, ponto de apoio e quanto
    ele levanta a pilha) e ensinar o nome em RECONHECER. */
-const VERSAO = '1';
+const VERSAO = '2';
 const MEDIDAS = {
   base: { w: 817, h: 447, ax: 407, ay: 289, sobe: 121 },
   carne: { w: 829, h: 466, ax: 411, ay: 301, sobe: 130 },
@@ -47,12 +47,33 @@ export function reconhecer(nome) {
   const achado = RECONHECER.find(([re]) => re.test(n));
   return achado ? achado[1] : null;
 }
+/* Molho e creme vão num potinho ao lado do lanche, cada um com a sua cor. */
+const POTE = { w: 331, h: 246, ax: 165, ay: 192, sobe: 0 };
+const MOLHOS = [
+  ['barbecue', /barbecue|\bbbq\b/], ['ketchup', /ketchup|catchup|molho de tomate/], ['mostarda', /mostarda/],
+  ['verde', /verde|ervas|pesto|chimichurri|salsinha|cebolinha|temperada/],
+  ['cheddar', /cheddar (cremoso|liquido|derretido)|(creme|molho|calda) de cheddar/],
+  ['pimenta', /molho.*pimenta|pimenta.*molho|picante|sriracha|geleia|apimentad/],
+  ['cremoso', /catupiry|requeijao|cream cheese|cremoso|molho (branco|ranch|de alho|de queijo)|creme de alho|gorgonzola|tartaro/],
+  ['maionese', /maionese|aioli/], ['especial', /molho/],
+];
+for (const [cor] of MOLHOS) MEDIDAS[`pote-${cor}`] = POTE;
+export function reconhecerMolho(nome) {
+  const n = semAcento(nome);
+  if (reconhecer(nome) || /frango|carne|peixe|calabresa|chocolate|doce de leite|bits|sem molho/.test(n)) return null;
+  const achado = MOLHOS.find(([, re]) => re.test(n));
+  return achado ? achado[0] : null;
+}
 export function miniatura(nome) {
+  const molho = reconhecerMolho(nome);
+  if (molho) return `/cliente/montagem/mini-pote-${molho}.webp?v=${VERSAO}`;
   const tipo = reconhecer(nome);
   return tipo ? `/cliente/montagem/mini-${tipo === 'pao' ? 'base' : tipo}.webp?v=${VERSAO}` : '';
 }
 
 const MAX_CAMADAS = 12;
+const MAX_POTES = 4;
+const LUGARES = [[472, 66], [-472, 66], [215, 132], [-215, 132]]; /* direita, esquerda e à frente */
 const LARGURA = 1080; /* unidades do desenho que cabem na largura da tela */
 const imagens = new Map();
 const novaTela = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, w); c.height = Math.max(1, h); return c; };
@@ -77,7 +98,10 @@ function fazerSombra(img, m) {
 /* Baixa o pão, a carne e o que mais o produto usa. */
 export async function preparar(nomes = []) {
   const chaves = new Set(['base', 'topo', 'carne']);
-  for (const n of nomes) for (const k of IMAGENS[reconhecer(n)] || []) chaves.add(k);
+  for (const n of nomes) {
+    for (const k of IMAGENS[reconhecer(n)] || []) chaves.add(k);
+    const molho = reconhecerMolho(n); if (molho) chaves.add(`pote-${molho}`);
+  }
   await Promise.all([...chaves].map(baixar));
 }
 /* spec: { itens: [{ id, nome, qtd, adicional }], semPao } */
@@ -93,7 +117,7 @@ class Montagem {
     this.tela = document.createElement('canvas'); this.g = this.tela.getContext('2d');
     this.pilha = novaTela(1, 1); this.gp = this.pilha.getContext('2d');
     caixa.querySelector('.vr-canvas').replaceChildren(this.tela);
-    this.camadas = []; this.saindo = []; this.semImagem = []; this.fim = false; this.quadroId = 0; this.vez = 0;
+    this.camadas = []; this.potes = []; this.saindo = []; this.desvio = 0; this.semImagem = []; this.fim = false; this.quadroId = 0; this.vez = 0;
     this.quieto = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.medir(); this.zoom = 0;
     this.observa = new ResizeObserver(() => { this.medir(); this.desenhar(); this.acordar(); }); this.observa.observe(caixa.querySelector('.vr-canvas'));
@@ -116,10 +140,17 @@ class Montagem {
 
   /* Compara o que está montado com o que foi pedido: cai o que falta, sai o que sobra. */
   aplicar(spec, primeira) {
-    const quer = new Map(); this.semImagem = [];
+    const quer = new Map(); this.semImagem = []; const querPotes = [];
     let total = 0;
     for (const it of spec.itens) {
       const tipo = reconhecer(it.nome);
+      const molho = it.adicional && reconhecerMolho(it.nome);
+      if (molho) {
+        const cabe = Math.min(it.qtd, MAX_POTES - querPotes.length);
+        for (let n = 0; n < cabe; n++) querPotes.push({ id: `${it.id}#${n}`, k: `pote-${molho}` });
+        if (cabe < it.qtd) this.semImagem.push(`${cabe ? '+ ' : ''}${it.qtd - cabe}x ${it.nome}`);
+        continue;
+      }
       if (!IMAGENS[tipo]) { if (it.adicional) this.semImagem.push(it.qtd > 1 ? `${it.qtd}x ${it.nome}` : it.nome); continue; }
       const cabe = Math.min(it.qtd, MAX_CAMADAS - total); total += cabe;
       if (cabe < it.qtd) this.semImagem.push(`+ ${it.qtd - cabe}x ${it.nome}`);
@@ -154,7 +185,23 @@ class Montagem {
       if (topo && caindo.length) { if (topo.nova) topo.y = topo.alvo + 430; topo.espera = 0.5 + caindo.length * 0.12; topo.levanta = true; }
     }
     this.camadas.forEach((c) => { c.nova = false; });
+    this.arrumarPotes(querPotes, primeira ? this.camadas.length * 0.13 : 0.1);
     this.acordar();
+  }
+
+  /* Quem já estava fica onde está; o potinho novo cai no lugar livre. */
+  arrumarPotes(quer, espera) {
+    for (let i = this.potes.length - 1; i >= 0; i--) {
+      if (quer.some((q) => q.id === this.potes[i].id)) continue;
+      const [p] = this.potes.splice(i, 1); const [px, py] = LUGARES[p.lugar];
+      this.saindo.push(Object.assign(p, { x: px, y: p.y - py, vx: px < 0 ? -1500 : 1500, v: 500, a: 1 }));
+    }
+    for (const q of quer) {
+      if (this.potes.some((p) => p.id === q.id)) continue;
+      const lugar = LUGARES.findIndex((_, i) => !this.potes.some((p) => p.lugar === i));
+      this.potes.push(Object.assign(this.nova(q.id, q.k), { lugar, y: 1000, espera }));
+    }
+    this.potes.sort((a, b) => LUGARES[a.lugar][1] - LUGARES[b.lugar][1]);
   }
 
   nova(id, k, pao, tipo) { return { id, k, pao, tipo, y: 0, v: 0, alvo: 0, espera: 0, amassa: 0, giro: (Math.random() - 0.5) * 0.16, r: 0, nova: true }; }
@@ -178,9 +225,20 @@ class Montagem {
       if (c.amassa > 0.004) { c.amassa *= Math.exp(-dt * 11); vivo = true; } else c.amassa = 0;
       c.r = c.giro * Math.min(1, Math.max(0, (c.y - c.alvo) / 600));
     }
+    for (const p of this.potes) {
+      if (p.espera > 0) { p.espera -= dt; vivo = true; } else if (p.y > 0.5 || p.v > 0) {
+        p.v -= 6200 * dt; p.y += p.v * dt; vivo = true;
+        if (p.y <= 0) { p.y = 0; p.v = p.v < -900 ? -p.v * 0.12 : 0; }
+      } else { p.y = 0; p.v = 0; }
+      p.r = p.giro * Math.min(1, p.y / 600);
+    }
     for (const c of this.saindo) { c.x += c.vx * dt; c.v -= 2600 * dt; c.y += c.v * dt; c.a -= dt * 2.6; c.r = c.x / 2600; vivo = true; }
     this.saindo = this.saindo.filter((c) => c.a > 0);
-    const alvo = Math.min((this.w * 0.88) / LARGURA, ((this.h - this.folga) * 0.9) / (this.assentar() + 440));
+    /* abre espaço para os potinhos e recentraliza quando há só um lado */
+    const dir = this.potes.some((p) => p.lugar === 0); const esq = this.potes.some((p) => p.lugar === 1);
+    const desvio = dir === esq ? 0 : dir ? -56 : 56;
+    if (Math.abs(desvio - this.desvio) > 0.5) { this.desvio += (desvio - this.desvio) * Math.min(1, dt * 8); vivo = true; } else this.desvio = desvio;
+    const alvo = Math.min((this.w * (dir || esq ? 0.93 : 0.88)) / (dir && esq ? 1290 : dir || esq ? 1190 : LARGURA), ((this.h - this.folga) * 0.9) / (this.assentar() + 440));
     if (!this.zoom) this.zoom = alvo;
     if (Math.abs(alvo - this.zoom) > 0.0004) { this.zoom += (alvo - this.zoom) * Math.min(1, dt * 7); vivo = true; }
     return vivo;
@@ -188,7 +246,7 @@ class Montagem {
 
   desenhar() {
     const { g, gp } = this; const w = this.tela.width; const ht = this.tela.height; if (!this.zoom) return;
-    const s = this.zoom * this.d; const sobra = this.folga * this.d; const h = ht - sobra; const cx = w / 2;
+    const s = this.zoom * this.d; const sobra = this.folga * this.d; const h = ht - sobra; const cx = w / 2 + this.desvio * s;
     const alto = this.assentar() + 340; /* do chão ao alto do pão, com a frente do pão de baixo */
     const chao = sobra + Math.min(h - 175 * s, h / 2 + (alto * s) / 2 - 150 * s);
     g.clearRect(0, 0, w, ht);
@@ -215,6 +273,14 @@ class Montagem {
       desce += c.amassa * 0.07 * m.sobe * s;
     });
     g.drawImage(this.pilha, 0, 0);
+    for (const p of this.potes) {
+      const im = this.pronta(p.k); if (!im) continue;
+      const [px, py] = LUGARES[p.lugar]; const x = cx + px * s; const y = chao + py * s; const f = Math.max(0, 1 - p.y / 520);
+      g.save(); g.translate(x + 12 * s, y + 12 * s); g.scale(1, 0.42);
+      const q = g.createRadialGradient(0, 0, 60 * s, 0, 0, 195 * s); q.addColorStop(0, `rgba(50,20,6,${0.62 * f})`); q.addColorStop(1, 'rgba(50,20,6,0)');
+      g.fillStyle = q; g.beginPath(); g.arc(0, 0, 195 * s, 0, 7); g.fill(); g.restore();
+      g.save(); g.translate(x, y - p.y * s); g.rotate(p.r); g.drawImage(im.img, -POTE.ax * s, -POTE.ay * s, POTE.w * s, POTE.h * s); g.restore();
+    }
     for (const c of this.saindo) {
       const m = MEDIDAS[c.k]; const im = this.pronta(c.k); if (!im) continue;
       g.save(); g.globalAlpha = Math.max(0, c.a); g.translate(cx + c.x * s, chao - c.y * s); g.rotate(c.r); g.drawImage(im.img, -m.ax * s, -m.ay * s, m.w * s, m.h * s); g.restore();
@@ -240,7 +306,7 @@ class Montagem {
     this.quadroId = requestAnimationFrame(quadro);
   }
 
-  estado() { return { camadas: this.camadas.map((c) => c.k), semImagem: this.semImagem, parado: !this.quadroId }; }
+  estado() { return { camadas: this.camadas.map((c) => c.k), potes: this.potes.map((p) => p.k), semImagem: this.semImagem, parado: !this.quadroId }; }
 
   destruir() { this.fim = true; cancelAnimationFrame(this.quadroId); this.observa.disconnect(); this.tela.remove(); }
 }
