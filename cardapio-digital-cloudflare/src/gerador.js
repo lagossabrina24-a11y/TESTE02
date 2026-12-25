@@ -8,10 +8,11 @@ export async function gerarImagem(request, env) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(chave));
   const hash = [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
   if (hash !== env.GERADOR_HASH) return new Response('Não encontrado', { status: 404 });
-  const { prompt, seed, lado } = await request.json();
+  const { prompt, seed, lado, altura, imagens } = await request.json();
   const form = new FormData();
   form.append('prompt', String(prompt).slice(0, 1500));
-  form.append('width', String(lado || 1024)); form.append('height', String(lado || 1024));
+  form.append('width', String(lado || 1024)); form.append('height', String(altura || lado || 1024));
+  (imagens || []).slice(0, 3).forEach((b64, i) => { const u = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)); form.append(`input_image_${i}`, new Blob([u], { type: 'image/jpeg' }), `i${i}.jpg`); });
   if (seed) form.append('seed', String(seed));
   const corpo = new Response(form);
   try {
