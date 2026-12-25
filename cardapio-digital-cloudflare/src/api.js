@@ -210,9 +210,10 @@ function storeSuspended() {
    entrada "Monte sua pizza/lanche/acai/prato" no topo do cardapio
    publico, sem o dono precisar criar produto (era o defeito: loja
    real sem produto "monte" nunca mostrava o fluxo). Preco base =
-   menor preco de produto do segmento (bebida/sobremesa fora) ou o
+   menor preco de produto do segmento (bebida, sobremesa, porcao e
+   outro tipo de comida ficam fora) ou o
    preco do produto monte cadastrado, se existir. Adicionais = os
-   REAIS da loja (uniao de todos os produtos, sem duplicar nome);
+   REAIS da loja (uniao dos produtos do segmento, sem duplicar nome);
    loja sem nenhum adicional usa as coberturas padrao do visual
    como incluidas (preco 0, nunca preco inventado) e a escolha vai
    nomeada no pedido/WhatsApp. O pedido do montador e validado e
@@ -256,13 +257,42 @@ function builderSegment(store, products) {
   if (products.some((p) => /pizza/.test(plainKey(`${p.name} ${p.categoryName || ''}`)))) return 'pizzaria';
   return null;
 }
+/* Que comida é este produto? O nome manda, depois a categoria, depois o
+   sabor e o tamanho. null = não dá para saber. Loja que vende lanche E
+   pizza não pode misturar preço nem adicional de um no outro. */
+const SABOR_DE_PIZZA = /^(marguerita|margherita|margarita|portuguesa|(quatro|4|cinco|5|tres|3) queijos|napolitana|pepperoni|romeu e julieta)\b/;
+const SABOR_AMBIGUO = /^(calabresa|mussarela|muzzarela|mucarela|frango|catupiry|bacon|atum|milho|palmito|brocolis|toscana|lombo|chocolate|banana|brigadeiro|prestigio)\b/;
+function foodKind(p) {
+  const nome = plainKey(p.name).trim(); const cat = plainKey(p.categoryName);
+  const ehLanche = /burger|hamburg|smash|lanche|sanduiche|\bx[- ]\w|hot ?dog|cachorro.?quente|misto quente|bauru|beirute/;
+  const ehPorcao = /porcao|porcoes|frita|onion|nugget|aneis de|acompanhamento/;
+  if (/pizza|esfiha/.test(nome)) return 'pizza';
+  if (ehLanche.test(nome)) return 'lanche';
+  if (/\bacai\b|cupuacu/.test(nome)) return 'acai';
+  if (ehPorcao.test(nome)) return 'porcao';
+  if (/pizza|esfiha/.test(cat)) return 'pizza';
+  if (ehLanche.test(cat) || p.modelKind === 'burger') return 'lanche';
+  if (/\bacai\b/.test(cat)) return 'acai';
+  if (ehPorcao.test(cat)) return 'porcao';
+  if (SABOR_DE_PIZZA.test(nome)) return 'pizza';
+  const tamanhoOuBorda = (p.addons || []).some((a) => /^(tamanho|pequena|media|grande|familia|gigante|broto|borda)\b/.test(plainKey(a.name).trim()));
+  if (SABOR_AMBIGUO.test(nome) && (tamanhoOuBorda || /sabor/.test(cat))) return 'pizza';
+  return null;
+}
+const FORA_DO_MONTADOR = {
+  hamburgueria: ['pizza', 'acai', 'porcao'], pizzaria: ['lanche', 'acai', 'porcao'],
+  acaiteria: ['pizza', 'lanche', 'porcao'], restaurante: ['pizza', 'lanche', 'acai', 'porcao'],
+};
+/* Acima disso é quase certo erro de digitação (2.590,00 em vez de 25,90):
+   não serve de preço base para o montador. */
+const PRECO_BASE_MAXIMO = 50000;
 const BUILDER_EXCLUDE = /bebida|refrigerante|suco|agua|cerveja|sobremesa|doce|sorvete|milk/;
 function builderFromData(store, products) {
   const segment = builderSegment(store, products);
   if (!segment) return null;
   const def = BUILDER_DEFS[segment];
-  const elegiveis = products.filter((p) => p.available && p.priceCents > 0
-    && !BUILDER_EXCLUDE.test(plainKey(`${p.categoryName || ''} ${p.name}`)));
+  const elegiveis = products.filter((p) => p.available && p.priceCents > 0 && p.priceCents <= PRECO_BASE_MAXIMO
+    && !FORA_DO_MONTADOR[segment].includes(foodKind(p)) && !BUILDER_EXCLUDE.test(plainKey(`${p.categoryName || ''} ${p.name}`)));
   if (!elegiveis.length) return null;
   const existente = elegiveis.find((p) => /monte|montar|montagem|do seu jeito/.test(plainKey(p.name)));
   const priceCents = existente ? existente.priceCents
@@ -299,7 +329,7 @@ function builderFromData(store, products) {
 async function builderForStore(db, store) {
   const rows = await all(db, `
     SELECT c.name AS cname, p.id AS pid, p.name AS pname, p.description,
-           p.price_cents, p.available, p.base_ingredients,
+           p.price_cents, p.available, p.base_ingredients, p.model_kind,
            a.id AS aid, a.name AS aname, a.price_cents AS aprice, a.max_qty
     FROM categories c
     LEFT JOIN products p ON p.category_id = c.id
@@ -312,7 +342,7 @@ async function builderForStore(db, store) {
     if (!prod) {
       prod = {
         id: r.pid, name: r.pname, description: r.description, priceCents: r.price_cents,
-        available: !!r.available, categoryName: r.cname, addons: [],
+        available: !!r.available, categoryName: r.cname, modelKind: r.model_kind, addons: [],
         baseIngredients: baseIngredientsOf(r),
       };
       byProd.set(r.pid, prod);
@@ -351,6 +381,7 @@ async function menuFor(db, store, publico = false) {
   }
   if (publico) {
     const flat = categories.flatMap((cat) => cat.products.map((p) => ({ ...p, categoryName: cat.name })));
+    for (const cat of categories) for (const p of cat.products) p.foodKind = foodKind({ ...p, categoryName: cat.name });
     const builder = builderFromData(store, flat);
     if (builder) {
       let entry;

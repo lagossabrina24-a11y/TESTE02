@@ -1283,6 +1283,7 @@ try {
   check('montagem: carga preguiçosa, forma pelo nome do produto e foto quando não há montagem',
     r.text.includes('carregarMontagem') && r.text.includes('formaDaComida') && r.text.includes('lancheTemImagem')
     && r.text.includes('product-photo') && r.text.includes('imageUrl(product.image)') && !/comida3d|three/.test(r.text));
+  check('tamanho é escolha única: não se repete na lista de adicionais', r.text.includes('!itensTamanho.includes(a)') && r.text.includes('gradeIngredientes(soltos)'));
   check('adicionais: lista desenhada ao abrir, com e sem etapas',
     /desenharTamTopo\(\);\s+if \(montarPorEtapas\) desenharMontador\(\);\s+else desenharGradeSimples\(\);\s+document/.test(r.text));
   check('montador: etapas por nicho com adicionais reais mapeados por palavra-chave',
@@ -1318,7 +1319,7 @@ try {
     && r.text.includes('sincronizarMontagem'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versao nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261225c') && r.text.includes('/cliente/style.css?v=20261225c'));
+    && r.text.includes('/cliente/app.js?v=20261225d') && r.text.includes('/cliente/style.css?v=20261225d'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 
@@ -1463,6 +1464,31 @@ try {
     r = await req('GET', `/api/owner/${semId}/products`, { cookie: semCookie });
     check('montador automatico nao polui o painel do dono',
       !r.data.categories.flatMap((c) => c.products).some((x) => x.id === 'monte'));
+  }
+
+  /* loja que vende lanche e pizza: um não contamina o outro */
+  {
+    r = await req('POST', '/api/stores/register', {
+      body: { name: 'Lanches e Pizzas', slug: 'mista', kind: 'hamburgueria', whatsapp: '(11) 96666-1111', password: 'mista12345' },
+    });
+    const ck = cookieOf(r, 'session'); const mid = r.data.store.id;
+    r = await req('GET', `/api/owner/${mid}/categories`, { cookie: ck }); const cat = r.data.categories[0].id;
+    r = await req('POST', `/api/owner/${mid}/categories`, { cookie: ck, body: { name: 'Sabores' } });
+    r = await req('GET', `/api/owner/${mid}/categories`, { cookie: ck }); const sab = r.data.categories.find((c) => c.name === 'Sabores').id;
+    const tam = [{ name: 'Tamanho Média', priceCents: 1000, maxQty: 1 }, { name: 'Tamanho Grande', priceCents: 2000, maxQty: 1 }];
+    const por = (categoryId, name, priceCents, addons = []) => req('POST', `/api/owner/${mid}/products`, { cookie: ck, body: { categoryId, name, description: '', priceCents, addons } });
+    await por(sab, 'Marguerita', 4500, tam); await por(sab, 'Calabresa', 1500, tam); await por(cat, 'Lanchinho', 259000);
+    r = await req('GET', '/api/stores/mista/menu');
+    check('loja mista: só pizza e lanche com preço absurdo não geram "Monte seu lanche"', !r.data.categories.some((c) => c.id === 'monte'), JSON.stringify(r.data.categories[0]).slice(0, 200));
+    check('loja mista: sabor de pizza é reconhecido em hamburgueria',
+      r.data.categories.find((c) => c.name === 'Sabores').products.every((p) => p.foodKind === 'pizza'));
+    await por(cat, 'X-Salada', 2200, [{ name: 'Bacon', priceCents: 500, maxQty: 2 }]); await por(cat, 'Batata frita', 900, [{ name: 'Queijo ralado', priceCents: 300, maxQty: 1 }]);
+    r = await req('GET', '/api/stores/mista/menu'); const m = r.data.categories[0].products[0];
+    check('loja mista: "Monte seu lanche" usa preço e adicionais só de lanche',
+      m.id === 'monte' && m.priceCents === 2200 && m.addons.map((a) => a.name).join() === 'Bacon', JSON.stringify(m).slice(0, 300));
+    r = await req('POST', '/api/stores/mista/orders', { body: { customerName: 'Ana', customerWhatsapp: '11999998888', fulfillment: 'retirada', paymentMethod: 'dinheiro',
+      items: [{ productId: 'monte', qty: 1, addons: [{ addonId: m.addons[0].id, qty: 2 }] }] } });
+    check('loja mista: pedido do montador cobra o mesmo preço mostrado', r.status === 201 && r.data.order.totalCents === 2200 + 1000 + 99, JSON.stringify(r.data).slice(0, 200));
   }
 
   /* bootstrap completo: banco zerado (sem migrations) cria tabelas + lojas */

@@ -67,7 +67,7 @@ function menuNeedsPizzaImages(menu) {
   const store = menu.store || {};
   if (store.kind === 'pizzaria' || /pizza/.test(plainText(store.name))) return true;
   return (menu.categories || []).some((cat) => /pizza/.test(plainText(cat.name))
-    || cat.products.some((p) => !p.image && /pizza/.test(plainText(p.name))));
+    || cat.products.some((p) => !p.image && (p.foodKind === 'pizza' || /pizza/.test(plainText(p.name)))));
 }
 function plainText(s) {
   return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -87,7 +87,7 @@ function productImageUrl(product, categoryName) {
   const name = plainText(product && product.name);
   const cat = plainText(categoryName);
   const store = state.store || {};
-  const isPizzeria = store.kind === 'pizzaria' || /pizza/.test(plainText(store.name)) || /pizza/.test(cat) || /pizza/.test(name);
+  const isPizzeria = (product && product.foodKind === 'pizza') || (product && product.foodKind === 'lanche' ? false : store.kind === 'pizzaria') || /pizza/.test(plainText(store.name)) || /pizza/.test(cat) || /pizza/.test(name);
   if (isPizzeria) {
     if (/bebida|refrigerante|suco|agua|cerveja/.test(cat) || /refrigerante|suco|agua mineral|cerveja/.test(name)) {
       return /refrigerante/.test(name) ? '/cliente/assets/refrigerante.jpg' : '/cliente/assets/placeholder-drink.svg';
@@ -410,7 +410,7 @@ function updateCartBar() {
    tirado, sai. Ingrediente que ainda não tem imagem aparece só com nome
    e preço. Pizza, açaí e pratos usam a foto do produto até ganharem as
    próprias imagens. */
-const VISUAL_VERSION = '20261225c';
+const VISUAL_VERSION = '20261225d';
 const FORMAS_DE_COMIDA = [
   ['bebida', /refrigerante|\bsucos?\b|\bagua\b|cerveja|\blata\b|guarana|coca|long neck|chopp|drink|caipirinha|\bcha\b|\bcafe\b/],
   ['hotdog', /hot ?dog|cachorro.?quente|dogao/],
@@ -430,6 +430,7 @@ function formaDaComida(product, categoryName) {
   /* o nome manda; "Brownie com Sorvete" é brownie, não sorvete */
   const achadas = FORMAS_DE_COMIDA.map(([forma, re]) => [forma, nome.search(re)]).filter(([, i]) => i >= 0);
   if (achadas.length) return achadas.sort((a, b) => a[1] - b[1])[0][0];
+  if (product && product.foodKind === 'pizza') return 'pizza'; /* sabor de pizza em loja que também vende lanche */
   for (const [forma, re] of FORMAS_DE_COMIDA) if (re.test(cat)) return forma;
   if (/bebida/.test(cat)) return 'bebida';
   if (product && product.modelKind === 'burger') return 'lanche';
@@ -446,6 +447,7 @@ function segmentoDoProduto(product, categoryName) {
   const cat = plainText(categoryName);
   const nomeLoja = plainText(loja.name);
   const texto = `${prod} ${cat}`;
+  if (product && product.foodKind === 'pizza') return 'pizzaria';
   if (/acai/.test(texto) || /acai/.test(nomeLoja) || loja.theme === 'acai-roxo') return 'acaiteria';
   if (/pizza/.test(texto)) return 'pizzaria';
   if ((product && product.modelKind === 'burger') || /burger|hamburg|smash|lanche/.test(texto)) return 'hamburgueria';
@@ -813,11 +815,13 @@ function openProduct(productId) {
   function desenharGradeSimples() {
     const caixa = document.getElementById('addonList');
     if (!caixa) return;
-    caixa.innerHTML = mostrarVisual && product.addons.length
+    /* tamanho é escolha única, nas pílulas do topo: aqui duplicaria a cobrança */
+    const soltos = product.addons.filter((a) => !itensTamanho.includes(a));
+    caixa.innerHTML = mostrarVisual && soltos.length
       ? `<div class="montador-titulo">Adicionais</div>
          <div class="montador-dica">Toque no ingrediente para adicionar</div>
-         ${gradeIngredientes(product.addons)}`
-      : product.addons.map((a) => `
+         ${gradeIngredientes(soltos)}`
+      : soltos.map((a) => `
         <div class="addon-row">
           <div>
             <div class="name">${esc(a.name)}</div>
