@@ -37,3 +37,10 @@ export async function batch(db, statements) {
 export function lastId(result) {
   return Number(result?.meta?.last_row_id || 0);
 }
+/** Várias leituras numa única ida ao banco. Devolve a lista de linhas de
+ *  cada uma, na ordem. Cada ida custa a distância até o banco, então a
+ *  tela que lê 7 coisas deve fazer 1 viagem, não 7. */
+export async function readMany(db, statements) {
+  const res = await db.batch(statements.map(([sql, ...params]) => db.prepare(sql).bind(...params)));
+  return res.map((r) => r.results || []);
+}

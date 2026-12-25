@@ -29,7 +29,7 @@ const CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'u
    foto nunca termina. Não é 'unsafe-eval' — só permite compilar Wasm. */
 const CSP_PAINEL = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
   + "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdn.jsdelivr.net; "
-  + "connect-src 'self' https://cdn.jsdelivr.net https://tessdata.projectnaptha.com; "
+  + "connect-src 'self' https://cdn.jsdelivr.net; "
   + "base-uri 'self'; frame-ancestors 'self'";
 
 function securityHeaders(area) {
@@ -95,10 +95,11 @@ async function serveAsset(env, request, url, area) {
     const req = path === url.pathname ? request : new Request(new URL(path, url.origin), { method: 'GET' });
     const res = await env.ASSETS.fetch(req);
     if (res.status !== 404) {
-      const isHtml = (res.headers.get('content-type') || '').includes('text/html');
+      /* arquivo com ?v= muda de endereço a cada versão: pode ficar guardado */
+      const versionado = url.searchParams.has('v') && !(res.headers.get('content-type') || '').includes('text/html');
       return withHeaders(res, {
         ...securityHeaders(area),
-        'Cache-Control': 'no-cache',
+        'Cache-Control': versionado ? 'public, max-age=31536000, immutable' : (url.pathname.startsWith('/painel/ocr/') ? 'public, max-age=604800' : 'no-cache'),
       });
     }
   }

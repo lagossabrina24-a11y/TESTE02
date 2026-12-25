@@ -7,7 +7,7 @@
  * - consultas econômicas (JOINs e batch) para o limite de 50 consultas
  *   por invocação do D1 gratuito.
  */
-import { one, all, run, batch, lastId } from './db.js';
+import { one, all, run, batch, lastId, readMany } from './db.js';
 import {
   nowIso, json, fail, str, intIn, slugify, secureEqual, sha256Hex, randomToken,
   clientIp, parseCookies, requestToken, sessionCookie, clearCookie,
@@ -17,7 +17,7 @@ import * as auth from './auth.js';
 import * as payments from './payments.js';
 import * as whatsapp from './whatsapp.js';
 import { parseFinanceQuestion, answerFinanceQuestion, neededMonths, shiftMonth } from './finance-ai.js';
-import { VISION_MODEL, MENU_VISION_PROMPT, parseVisionMenu } from './menu-vision.js';
+import { VISION_MODEL, visionRequests, visionText, parseVisionMenu } from './menu-vision.js';
 
 /* Taxa de serviço fixa de R$ 0,99 em toda finalização de pedido pelo
    cardápio (entrega e retirada), recalculada no servidor. Pedido manual
@@ -492,10 +492,14 @@ async function syncTableOccupied(db, tableId) {
   await run(db, 'UPDATE dining_tables SET occupied = ? WHERE id = ?', open.n > 0 ? 1 : 0, tableId);
 }
 async function salonView(db, store, tz) {
-  const tableRows = await all(db, `
-    SELECT * FROM dining_tables WHERE establishment_id = ? ORDER BY sort, id`, store.id);
-  const openRows = await all(db, "SELECT * FROM tabs WHERE establishment_id = ? AND status = 'aberta' ORDER BY opened_at, id", store.id);
-  const openTabs = await tabViews(db, openRows);
+  const today = dayKey(nowIso(), tz);
+  const [tableRows, openRows, historyRows] = await readMany(db, [
+    ['SELECT * FROM dining_tables WHERE establishment_id = ? ORDER BY sort, id', store.id],
+    ["SELECT * FROM tabs WHERE establishment_id = ? AND status = 'aberta' ORDER BY opened_at, id", store.id],
+    [`SELECT * FROM tabs WHERE establishment_id = ? AND status != 'aberta' AND date(closed_at, '-3 hours') = ?
+      ORDER BY closed_at DESC, id DESC LIMIT 100`, store.id, today],
+  ]);
+  const [openTabs, historyToday] = await Promise.all([tabViews(db, openRows), tabViews(db, historyRows)]);
   // Tempos da mesa: desde quando está no local (comanda aberta mais antiga),
   // último pedido lançado e se já pediu alguma coisa.
   const tables = tableRows.map((r) => {
@@ -513,11 +517,7 @@ async function salonView(db, store, tz) {
       hasOrdered: tabsHere.some((t) => t.hasOrdered),
     };
   });
-  const today = dayKey(nowIso(), tz);
-  const historyRows = await all(db, `
-    SELECT * FROM tabs WHERE establishment_id = ? AND status != 'aberta' AND date(closed_at, '-3 hours') = ?
-    ORDER BY closed_at DESC, id DESC LIMIT 100`, store.id, today);
-  return { tables, openTabs, historyToday: await tabViews(db, historyRows) };
+  return { tables, openTabs, historyToday };
 }
 function defaultTableStatements(storeId) {
   return Array.from({ length: 8 }, (_, i) => [
@@ -662,20 +662,37 @@ function monthUtcRange(month) {
  */
 async function financeSummary(db, storeId, month) {
   const [start, end] = monthUtcRange(month);
-  const orders = await one(db, `
+  const lidos = await readMany(db, [
+    [`
     SELECT COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS revenue,
            COALESCE(SUM(service_fee_cents), 0) AS service_fees,
            COALESCE(SUM(delivery_fee_cents), 0) AS delivery_fees
     FROM orders WHERE establishment_id = ? AND status != 'cancelado' AND created_at >= ? AND created_at < ?`,
-    storeId, start, end);
-  const tabs = await one(db, `
+    storeId, start, end],
+    [`
     SELECT COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS revenue
     FROM tabs WHERE establishment_id = ? AND status = 'fechada' AND closed_at >= ? AND closed_at < ?`,
-    storeId, start, end);
-  const entries = await all(db, `
+    storeId, start, end],
+    [`
     SELECT kind, category, COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS total
     FROM finance_entries WHERE establishment_id = ? AND entry_date LIKE ?
-    GROUP BY kind, category`, storeId, `${month}-%`);
+    GROUP BY kind, category`, storeId, `${month}-%`],
+    [`
+    SELECT name, SUM(qty) AS qty, SUM(total_cents) AS total_cents FROM (
+      SELECT i.product_name AS name, i.qty AS qty, i.line_total_cents AS total_cents
+      FROM order_items i JOIN orders o ON o.id = i.order_id
+      WHERE o.establishment_id = ? AND o.status != 'cancelado' AND o.created_at >= ? AND o.created_at < ?
+      UNION ALL
+      SELECT ti.product_name AS name, ti.qty AS qty, ti.line_total_cents AS total_cents
+      FROM tab_items ti JOIN tabs t ON t.id = ti.tab_id
+      WHERE t.establishment_id = ? AND t.status = 'fechada' AND t.closed_at >= ? AND t.closed_at < ?
+    ) GROUP BY name ORDER BY qty DESC, total_cents DESC LIMIT 5`,
+    storeId, start, end, storeId, start, end],
+  ]);
+  const orders = lidos[0][0];
+  const tabs = lidos[1][0];
+  const entries = lidos[2];
+  const topRows = lidos[3];
   let manualIncomeCents = 0;
   let expensesCents = 0;
   const expensesByCategory = [];
@@ -687,17 +704,6 @@ async function financeSummary(db, storeId, month) {
     }
   }
   expensesByCategory.sort((a, b) => b.totalCents - a.totalCents);
-  const topRows = await all(db, `
-    SELECT name, SUM(qty) AS qty, SUM(total_cents) AS total_cents FROM (
-      SELECT i.product_name AS name, i.qty AS qty, i.line_total_cents AS total_cents
-      FROM order_items i JOIN orders o ON o.id = i.order_id
-      WHERE o.establishment_id = ? AND o.status != 'cancelado' AND o.created_at >= ? AND o.created_at < ?
-      UNION ALL
-      SELECT ti.product_name AS name, ti.qty AS qty, ti.line_total_cents AS total_cents
-      FROM tab_items ti JOIN tabs t ON t.id = ti.tab_id
-      WHERE t.establishment_id = ? AND t.status = 'fechada' AND t.closed_at >= ? AND t.closed_at < ?
-    ) GROUP BY name ORDER BY qty DESC, total_cents DESC LIMIT 5`,
-    storeId, start, end, storeId, start, end);
   const ordersRevenueCents = orders.revenue;
   const tabsRevenueCents = tabs.revenue;
   const revenueCents = ordersRevenueCents + tabsRevenueCents + manualIncomeCents;
@@ -729,12 +735,13 @@ function validEntryDate(value) {
 }
 
 async function requireOwner(env, db, request, storeId) {
-  const session = await auth.getSession(db, requestToken(request));
+  /* sessão e loja na mesma ida ao banco; storeId vazio = loja da sessão */
+  const token = requestToken(request);
+  const { session, store } = token ? await auth.getSessionAndStore(db, token) : {};
   if (!session) return { error: fail(401, 'Sessão expirada ou ausente. Faça login no painel.', 'unauthorized') };
-  if (Number(session.establishment_id) !== Number(storeId)) {
+  if (storeId !== null && Number(session.establishment_id) !== Number(storeId)) {
     return { error: fail(403, 'Esta sessão não tem acesso a esta loja.', 'forbidden_tenant') };
   }
-  const store = await getStoreById(db, storeId);
   if (!store) return { error: fail(404, 'Loja não encontrada.', 'not_found') };
   if (store.suspended) return { error: storeSuspended() };
   return { session, store };
@@ -1192,15 +1199,14 @@ async function readMenuPhotoWithVision(env, db, store, body) {
     return visionErrorResponse(new Error('binding AI ausente neste servidor (env.AI.run indisponível)'));
   }
   const cleanDataUrl = imageDataUrl.replace(/\s/g, '');
-  const rawBase64 = imageMatch[1].replace(/\s/g, '');
 
   /* Aceite único da licença Meta, autorizado pela dona da plataforma em
-     2026-12-22: enviado ANTES da primeira leitura de cada isolate (não
-     só depois de um erro classificado como licença — se a mensagem de
-     erro upstream vier diferente do esperado, o aceite já foi feito).
+     2026-12-22: enviado só quando o modelo de reserva (Llama) for usado,
+     antes da primeira leitura dele em cada isolate.
      Idempotente e barato; falha aqui não bloqueia a tentativa de leitura,
      mas fica registrada com o detalhe upstream. */
-  if (!visionLicenseAgreeSent) {
+  const acceptLicense = async () => {
+    if (visionLicenseAgreeSent) return;
     try {
       await env.AI.run(VISION_MODEL, { prompt: 'agree' });
       visionLicenseAgreeSent = true;
@@ -1210,51 +1216,21 @@ async function readMenuPhotoWithVision(env, db, store, body) {
     } catch (agreeErr) {
       console.error(`vision: envio do aceite da licença falhou: ${visionUpstreamDetail(agreeErr)}`);
     }
-  }
+  };
 
-  /* Formatos aceitos pela documentação oficial do modelo, em ordem:
-     1) tutorial oficial: messages + image como data URL completa;
-     2) schema ImageToText: prompt + image como array de bytes (uint8);
-     3) messages + image como base64 puro (sem prefixo data:).
-     Se um formato falhar ou voltar sem itens estruturados, tenta o
-     próximo e registra o detalhe upstream de cada tentativa. */
   const attempts = [];
-  const formats = [
-    ['messages+dataUrl', () => env.AI.run(VISION_MODEL, {
-      messages: [{ role: 'user', content: MENU_VISION_PROMPT }],
-      image: cleanDataUrl,
-      max_tokens: 4096,
-    })],
-    ['prompt+bytes', () => {
-      const bytes = b64ToBytes(rawBase64);
-      if (bytes.length > 1_500_000) throw new Error(`imagem de ${bytes.length} bytes grande demais para o formato em bytes`);
-      return env.AI.run(VISION_MODEL, {
-        prompt: MENU_VISION_PROMPT,
-        image: Array.from(bytes),
-        max_tokens: 4096,
-      });
-    }],
-    ['messages+base64', () => env.AI.run(VISION_MODEL, {
-      messages: [{ role: 'user', content: MENU_VISION_PROMPT }],
-      image: rawBase64,
-      max_tokens: 4096,
-    })],
-  ];
   let lastErr = null;
-  for (const [formatName, runFormat] of formats) {
+  for (const { name: formatName, model, input, needsLicense } of visionRequests(cleanDataUrl)) {
     try {
-      const response = await runFormat();
-      const text = typeof response === 'string'
-        ? response
-        : (response && (response.response
-          ?? (response.result && (response.result.response ?? response.result))
-          ?? response));
+      if (needsLicense) await acceptLicense();
+      const response = await env.AI.run(model, input);
+      const text = visionText(response);
       const { categories } = parseVisionMenu(text);
       const totalProducts = categories.reduce((sum, cat) => sum + cat.products.length, 0);
       if (totalProducts) {
         await auth.audit(db, store.id, 'menu_import_photo_vision',
-          `${categories.length} categorias, ${totalProducts} produtos lidos (${VISION_MODEL}, formato ${formatName})`);
-        return json(200, { ok: true, categories, model: VISION_MODEL, source: 'vision', visionFormat: formatName });
+          `${categories.length} categorias, ${totalProducts} produtos lidos (${model})`);
+        return json(200, { ok: true, categories, model, source: 'vision', visionFormat: formatName });
       }
       lastErr = new Error(`modelo respondeu sem itens estruturados (formato ${formatName}): ${String(text ?? '').replace(/\s+/g, ' ').slice(0, 200)}`);
       attempts.push(`${formatName}: sem itens`);
@@ -1731,14 +1707,13 @@ export async function handleApi(env, request, url) {
       storeId = Number(seg[2]);
       rest = seg.slice(3);
     } else {
-      const session = await auth.getSession(db, requestToken(request));
-      if (!session) return fail(401, 'Sessão expirada ou ausente. Faça login no painel.', 'unauthorized');
-      storeId = Number(session.establishment_id);
+      storeId = null;
       rest = seg.slice(2);
     }
     const ctx = await requireOwner(env, db, request, storeId);
     if (ctx.error) return ctx.error;
     const { store } = ctx;
+    storeId = Number(store.id);
 
     if (method === 'GET' && rest.length === 1 && rest[0] === 'store') return json(200, { store: ownerStore(store) });
     /* Resumo da aba Início: só números reais da loja (hoje no fuso de
@@ -1748,28 +1723,38 @@ export async function handleApi(env, request, url) {
       const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
       const start = `${today}T03:00:00.000Z`;
       const end = new Date(new Date(start).getTime() + 86400000).toISOString();
-      const ordersToday = await one(db, `
+      /* sete leituras, uma ida ao banco */
+      const lidos = await readMany(db, [
+        [`
         SELECT COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS revenue,
                SUM(CASE WHEN status = 'novo' THEN 1 ELSE 0 END) AS new_count
         FROM orders WHERE establishment_id = ? AND status != 'cancelado'
-          AND created_at >= ? AND created_at < ?`, store.id, start, end);
-      const tabsToday = await one(db, `
+          AND created_at >= ? AND created_at < ?`, store.id, start, end],
+        [`
         SELECT COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS revenue
         FROM tabs WHERE establishment_id = ? AND status = 'fechada'
-          AND closed_at >= ? AND closed_at < ?`, store.id, start, end);
-      const tables = await one(db, `
+          AND closed_at >= ? AND closed_at < ?`, store.id, start, end],
+        [`
         SELECT COUNT(*) AS total,
                SUM(CASE WHEN occupied = 1 OR EXISTS (
                  SELECT 1 FROM tabs t WHERE t.table_id = dining_tables.id AND t.status = 'aberta'
                ) THEN 1 ELSE 0 END) AS occupied
-        FROM dining_tables WHERE establishment_id = ?`, store.id);
-      const low = await all(db, `SELECT name, qty, unit FROM inventory_items
-        WHERE establishment_id = ? AND qty <= min_qty ORDER BY name LIMIT 4`, store.id);
-      const lowCount = await one(db, `SELECT COUNT(*) AS n FROM inventory_items
-        WHERE establishment_id = ? AND qty <= min_qty`, store.id);
-      const recent = await all(db, `SELECT id, customer_name, fulfillment, status, total_cents, created_at
-        FROM orders WHERE establishment_id = ? ORDER BY id DESC LIMIT 5`, store.id);
-      const products = await one(db, 'SELECT COUNT(*) AS n FROM products WHERE establishment_id = ?', store.id);
+        FROM dining_tables WHERE establishment_id = ?`, store.id],
+        [`SELECT name, qty, unit FROM inventory_items
+        WHERE establishment_id = ? AND qty <= min_qty ORDER BY name LIMIT 4`, store.id],
+        [`SELECT COUNT(*) AS n FROM inventory_items
+        WHERE establishment_id = ? AND qty <= min_qty`, store.id],
+        [`SELECT id, customer_name, fulfillment, status, total_cents, created_at
+        FROM orders WHERE establishment_id = ? ORDER BY id DESC LIMIT 5`, store.id],
+        ['SELECT COUNT(*) AS n FROM products WHERE establishment_id = ?', store.id],
+      ]);
+      const ordersToday = lidos[0][0];
+      const tabsToday = lidos[1][0];
+      const tables = lidos[2][0];
+      const low = lidos[3];
+      const lowCount = lidos[4][0];
+      const recent = lidos[5];
+      const products = lidos[6][0];
       return json(200, {
         date: today,
         ordersToday: ordersToday.n || 0,
@@ -2051,7 +2036,7 @@ export async function handleApi(env, request, url) {
         if (!question) return fail(400, 'Faça uma pergunta sobre o financeiro da loja.', 'question_required');
         const parsed = parseFinanceQuestion(question, currentMonthKey(tz));
         const summaries = {};
-        for (const month of neededMonths(parsed)) summaries[month] = await financeSummary(db, store.id, month);
+        await Promise.all([...neededMonths(parsed)].map(async (month) => { summaries[month] = await financeSummary(db, store.id, month); }));
         const lowRows = await all(db, 'SELECT * FROM inventory_items WHERE establishment_id = ? AND qty <= min_qty ORDER BY name', store.id);
         const lowStock = lowRows.map((r) => ({ id: r.id, name: r.name, qty: r.qty, unit: r.unit, minQty: r.min_qty }));
         return json(200, answerFinanceQuestion(parsed, { summaries, lowStock }));
@@ -2060,7 +2045,8 @@ export async function handleApi(env, request, url) {
       if (method === 'GET' && rest.length === 1) {
       const today = dayKey(nowIso(), tz);
       // created_at é UTC; America/Sao_Paulo é UTC-3 sem horário de verão desde 2019.
-      const agg = await one(db, `
+      const lidos = await readMany(db, [
+        [`
         SELECT
           COALESCE(SUM(CASE WHEN date(created_at, '-3 hours') = ? THEN total_cents ELSE 0 END), 0) AS today_cents,
           SUM(CASE WHEN date(created_at, '-3 hours') = ? THEN 1 ELSE 0 END) AS today_orders,
@@ -2070,24 +2056,16 @@ export async function handleApi(env, request, url) {
           SUM(CASE WHEN date(created_at, '-3 hours') >= ? THEN 1 ELSE 0 END) AS month_orders,
           SUM(CASE WHEN status = 'novo' THEN 1 ELSE 0 END) AS pending
         FROM orders WHERE establishment_id = ? AND status != 'cancelado'`,
-        today, today, shiftDay(today, -6), shiftDay(today, -6), shiftDay(today, -29), shiftDay(today, -29), store.id);
-      const dailyRows = await all(db, `
+        today, today, shiftDay(today, -6), shiftDay(today, -6), shiftDay(today, -29), shiftDay(today, -29), store.id],
+        [`
         SELECT day, COALESCE(SUM(total), 0) AS total FROM (
           SELECT date(created_at, '-3 hours') AS day, total_cents AS total
           FROM orders WHERE establishment_id = ? AND status != 'cancelado' AND date(created_at, '-3 hours') >= ?
           UNION ALL
           SELECT date(closed_at, '-3 hours') AS day, total_cents AS total
           FROM tabs WHERE establishment_id = ? AND status = 'fechada' AND date(closed_at, '-3 hours') >= ?
-        ) GROUP BY day`, store.id, shiftDay(today, -6), store.id, shiftDay(today, -6));
-      const dailyByKey = new Map(dailyRows.map((r) => [r.day, r.total]));
-      const daily = [];
-      for (let i = 6; i >= 0; i--) {
-        const key = shiftDay(today, -i);
-        daily.push({ day: dayLabel(key), totalCents: dailyByKey.get(key) || 0 });
-      }
-      // Comandas fechadas do salão entram como venda na data do fechamento
-      // (sem dupla contagem: pedido e comanda são registros distintos).
-      const tabAgg = await one(db, `
+        ) GROUP BY day`, store.id, shiftDay(today, -6), store.id, shiftDay(today, -6)],
+        [`
         SELECT
           COALESCE(SUM(CASE WHEN date(closed_at, '-3 hours') = ? THEN total_cents ELSE 0 END), 0) AS today_cents,
           SUM(CASE WHEN date(closed_at, '-3 hours') = ? THEN 1 ELSE 0 END) AS today_count,
@@ -2096,8 +2074,8 @@ export async function handleApi(env, request, url) {
           COALESCE(SUM(CASE WHEN date(closed_at, '-3 hours') >= ? THEN total_cents ELSE 0 END), 0) AS month_cents,
           SUM(CASE WHEN date(closed_at, '-3 hours') >= ? THEN 1 ELSE 0 END) AS month_count
         FROM tabs WHERE establishment_id = ? AND status = 'fechada'`,
-        today, today, shiftDay(today, -6), shiftDay(today, -6), shiftDay(today, -29), shiftDay(today, -29), store.id);
-      const topProducts = await all(db, `
+        today, today, shiftDay(today, -6), shiftDay(today, -6), shiftDay(today, -29), shiftDay(today, -29), store.id],
+        [`
         SELECT name, SUM(qty) AS qty, SUM(total_cents) AS total_cents FROM (
           SELECT i.product_name AS name, i.qty AS qty, i.line_total_cents AS total_cents
           FROM order_items i JOIN orders o ON o.id = i.order_id
@@ -2106,7 +2084,20 @@ export async function handleApi(env, request, url) {
           SELECT ti.product_name AS name, ti.qty AS qty, ti.line_total_cents AS total_cents
           FROM tab_items ti JOIN tabs t ON t.id = ti.tab_id
           WHERE t.establishment_id = ? AND t.status = 'fechada' AND date(t.closed_at, '-3 hours') >= ?
-        ) GROUP BY name ORDER BY qty DESC LIMIT 5`, store.id, shiftDay(today, -29), store.id, shiftDay(today, -29));
+        ) GROUP BY name ORDER BY qty DESC LIMIT 5`, store.id, shiftDay(today, -29), store.id, shiftDay(today, -29)],
+      ]);
+      const agg = lidos[0][0];
+      const dailyRows = lidos[1];
+      const tabAgg = lidos[2][0];
+      const topProducts = lidos[3];
+      const dailyByKey = new Map(dailyRows.map((r) => [r.day, r.total]));
+      const daily = [];
+      for (let i = 6; i >= 0; i--) {
+        const key = shiftDay(today, -i);
+        daily.push({ day: dayLabel(key), totalCents: dailyByKey.get(key) || 0 });
+      }
+      // Comandas fechadas do salão entram como venda na data do fechamento
+      // (sem dupla contagem: pedido e comanda são registros distintos).
       const todayCents = agg.today_cents + tabAgg.today_cents;
       const todayOrders = (agg.today_orders || 0) + (tabAgg.today_count || 0);
       const weekCents = agg.week_cents + tabAgg.week_cents;
@@ -2126,9 +2117,12 @@ export async function handleApi(env, request, url) {
       };
         const month = validMonth(url.searchParams.get('month')) || currentMonthKey(tz);
         const compareMonth = validMonth(url.searchParams.get('compare')) || shiftMonth(month, -1);
-        const summary = await financeSummary(db, store.id, month);
-        const previous = await financeSummary(db, store.id, shiftMonth(month, -1));
-        const compareSummary = compareMonth === previous.month ? previous : await financeSummary(db, store.id, compareMonth);
+        const anterior = shiftMonth(month, -1);
+        const [summary, previous, outro] = await Promise.all([
+          financeSummary(db, store.id, month), financeSummary(db, store.id, anterior),
+          compareMonth === anterior ? null : financeSummary(db, store.id, compareMonth),
+        ]);
+        const compareSummary = outro || previous;
         const catMap = new Map();
         for (const c of summary.expensesByCategory) catMap.set(c.category, { category: c.category, currentCents: c.totalCents, compareCents: 0 });
         for (const c of compareSummary.expensesByCategory) {

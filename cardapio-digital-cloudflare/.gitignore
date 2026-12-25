@@ -4,4 +4,3 @@ node_modules/
 .dev.vars.*
 # Gerados pelo build (scripts/build-assets.mjs) a partir de src/assets-data.js
 public/cliente/assets/*.jpg
-public/cliente/three.module.min.js

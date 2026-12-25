@@ -9,7 +9,8 @@
  * com as proteções anti-bugado no servidor (preço suspeito e nome com lixo
  * não sobem). Se a visão estiver indisponível, o painel cai para o OCR.
  *
- * Modelo: @cf/meta/llama-3.2-11b-vision-instruct (Workers AI).
+ * Modelos: gemma-4-26b-a4b-it e, de reserva, llama-3.2-11b-vision-instruct
+ * (Workers AI). As notas de licença abaixo valem só para o de reserva.
  * - Plano gratuito: 10.000 neurons/dia na conta (sem cartão). Estourou o
  *   limite do dia, a chamada falha e o endpoint responde 503
  *   `vision_limit` — o painel usa a leitura simples (OCR).
@@ -38,6 +39,34 @@
  */
 
 export const VISION_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
+/* Primeira opção: modelo mais novo, com leitura de imagem e sem o aceite
+   de licença da Meta. O llama acima continua como reserva. */
+export const VISION_MODEL_PRINCIPAL = '@cf/google/gemma-4-26b-a4b-it';
+
+/* Texto da resposta nos formatos que o Workers AI devolve:
+   { response }, { result: { response } } ou { choices: [{ message }] }. */
+export function visionText(response) {
+  if (typeof response === 'string' || !response) return response;
+  const r = response.result && typeof response.result === 'object' ? response.result : response;
+  const choice = Array.isArray(r.choices) && r.choices[0];
+  if (choice) return (choice.message && choice.message.content) ?? choice.text ?? '';
+  return r.response ?? r;
+}
+
+/* Pedidos na ordem em que são tentados. A documentação do Workers AI
+   marca o campo "image" solto como obsoleto: a imagem vai dentro da
+   mensagem (image_url). O formato antigo fica só como último recurso. */
+export function visionRequests(dataUrl) {
+  const messages = [{ role: 'user', content: [
+    { type: 'text', text: MENU_VISION_PROMPT },
+    { type: 'image_url', image_url: { url: dataUrl } },
+  ] }];
+  return [
+    { name: 'gemma', model: VISION_MODEL_PRINCIPAL, input: { messages, max_tokens: 8192, temperature: 0, chat_template_kwargs: { enable_thinking: false } } },
+    { name: 'llama', model: VISION_MODEL, needsLicense: true, input: { messages, max_tokens: 4096, temperature: 0 } },
+    { name: 'llama-formato-antigo', model: VISION_MODEL, needsLicense: true, input: { messages: [{ role: 'user', content: MENU_VISION_PROMPT }], image: dataUrl, max_tokens: 4096, temperature: 0 } },
+  ];
+}
 
 export const MENU_VISION_PROMPT = `Você lê a foto de um cardápio de restaurante/pizzaria/lanchonete brasileiro e devolve os itens estruturados.
 

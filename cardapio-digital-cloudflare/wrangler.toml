@@ -16,6 +16,11 @@ not_found_handling = "none"
 html_handling = "none"
 run_worker_first = ["/api/*", "/loja/*", "/painel", "/painel/*", "/admin", "/admin/*", "/portal", "/portal/*", "/"]
 
+# Roda o Worker perto do banco: cada tela lê o banco mais de uma vez, e a
+# distância até ele é o que mais pesa no tempo de resposta.
+[placement]
+mode = "smart"
+
 # Banco D1 (SQLite gerenciado). Crie o banco e cole o ID aqui:
 #   npx wrangler d1 create cardapio-digital
 [[d1_databases]]

@@ -293,6 +293,20 @@ export async function ensureDemoData(env) {
   return true;
 }
 
+/* Marca no banco que tabelas, colunas e dados de demonstração já foram
+   conferidos nesta versão. Sem ela, todo Worker que "acorda" repetia
+   mais de uma dúzia de consultas antes de responder ao primeiro clique.
+   Mudou tabela/coluna/índice? Aumente o número. */
+const SCHEMA_MARK = '2026-12-25.1';
+const INDEX_STATEMENTS = [
+  'CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS idx_categories_est ON categories(establishment_id, sort)',
+  'CREATE INDEX IF NOT EXISTS idx_products_est ON products(establishment_id, category_id)',
+  'CREATE INDEX IF NOT EXISTS idx_products_cat ON products(category_id)',
+  'CREATE INDEX IF NOT EXISTS idx_addons_product ON addons(product_id)',
+  'CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id)',
+  'CREATE INDEX IF NOT EXISTS idx_tab_items_tab ON tab_items(tab_id)',
+];
 let seedPromise = null;
 /**
  * Prepara o banco uma vez por isolate: cria as tabelas se ainda não
@@ -303,6 +317,9 @@ let seedPromise = null;
 export function ensureSeed(env) {
   if (!seedPromise) {
     seedPromise = (async () => {
+      const mark = `${SCHEMA_MARK}|${env.PASSWORD_PEPPER ? 'p' : ''}`;
+      const done = await one(env.DB, "SELECT value FROM app_meta WHERE key = 'schema'").catch(() => null);
+      if (done && done.value === mark) return false;
       const table = await one(env.DB, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'establishments'");
       if (!table) {
         await batch(env.DB, SCHEMA_STATEMENTS.map((sql) => [sql]));
@@ -315,6 +332,8 @@ export function ensureSeed(env) {
         seeded = true;
       }
       await ensureDemoData(env);
+      await batch(env.DB, INDEX_STATEMENTS.map((sql) => [sql]));
+      await batch(env.DB, [["INSERT INTO app_meta (key, value) VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", mark]]);
       return seeded;
     })().catch((err) => { seedPromise = null; throw err; });
   }

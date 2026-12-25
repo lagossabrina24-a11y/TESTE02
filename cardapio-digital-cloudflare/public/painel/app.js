@@ -8,7 +8,7 @@ const app = document.getElementById('app');
 const state = {
   store: null, tab: 'inicio', ordersTimer: null, tickTimer: null, config: null,
   manualOpen: false, financeMonth: null, financeCompare: null, financeChat: [],
-  pendingProductId: null,
+  pendingProductId: null, visita: 0,
 };
 
 function esc(s) {
@@ -46,7 +46,49 @@ async function api(path, opts = {}) {
   }
   return data;
 }
-function ownerApi(path, opts) { return api(`/api/owner/${state.store.id}${path}`, opts); }
+/* ---------- dados guardados entre as abas ----------
+   Leitura já feita aparece na hora e é conferida no servidor por trás;
+   se algo mudou, a aba se atualiza sozinha (nunca em cima de um campo que
+   o dono está preenchendo). Qualquer gravação esvazia tudo. */
+const guardado = new Map(); // caminho -> { data, texto, em }
+const pedindo = new Map();  // leitura em andamento, para não pedir duas vezes
+const FRESCO_MS = 4000;
+let versaoDados = 0;
+function esquecerDados() { guardado.clear(); pedindo.clear(); versaoDados++; }
+function buscarNoServidor(path) {
+  if (pedindo.has(path)) return pedindo.get(path);
+  const versao = versaoDados;
+  const p = api(`/api/owner/${state.store.id}${path}`).then((data) => {
+    if (versao === versaoDados) guardado.set(path, { data, texto: JSON.stringify(data), em: Date.now() });
+    return data;
+  }).finally(() => { if (pedindo.get(path) === p) pedindo.delete(path); });
+  pedindo.set(path, p);
+  return p;
+}
+function editando() {
+  const el = document.activeElement; const box = document.getElementById('tabContent');
+  return state.manualOpen || !!document.querySelector('.modal-overlay')
+    || !!(el && box && box.contains(el) && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))
+    || !!(box && box.dataset.mexido);
+}
+const nuncaTermina = new Promise(() => {});
+function ownerApi(path, opts) {
+  if (opts && opts.method && opts.method !== 'GET') {
+    esquecerDados();
+    return api(`/api/owner/${state.store.id}${path}`, opts).finally(esquecerDados);
+  }
+  const visita = state.visita;
+  /* o dono já foi para outra aba: a resposta atrasada não desenha nada */
+  const seAinda = (data) => (visita === state.visita ? structuredClone(data) : nuncaTermina);
+  const temos = guardado.get(path);
+  if (!temos) return buscarNoServidor(path).then(seAinda, (err) => { if (visita !== state.visita) return nuncaTermina; throw err; });
+  if (Date.now() - temos.em > FRESCO_MS) {
+    buscarNoServidor(path).then((data) => {
+      if (visita === state.visita && JSON.stringify(data) !== temos.texto && !editando()) desenharAba();
+    }).catch((err) => { if (err.status === 401 && visita === state.visita) tabError(err); });
+  }
+  return Promise.resolve(structuredClone(temos.data));
+}
 
 /* ---------- modal próprio (sem confirm/alert/prompt nativos) ----------
    A confirmação nativa do navegador não aparece para automação e
@@ -276,7 +318,7 @@ function applyDashboardTheme(store) {
 }
 
 /* Carrega biblioteca externa sob demanda (QR Code, OCR) — só quando o
-   dono abre a função, como o 3D preguiçoso do cardápio do cliente. */
+   dono abre a função, como a montagem do cardápio do cliente. */
 const loadedScripts = {};
 function loadScriptOnce(src) {
   if (!loadedScripts[src]) {
@@ -340,14 +382,18 @@ function renderPanel() {
   backdrop.addEventListener('click', closeDrawer);
   document.getElementById('logout').addEventListener('click', async () => {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
-    state.store = null;
+    esquecerDados();
+    state.store = null; state.tab = 'inicio';
+    history.replaceState(null, '', location.pathname);
     applyDashboardTheme(null);
     renderAuth('login');
   });
-  app.querySelectorAll('[data-tab]').forEach((btn) => btn.addEventListener('click', () => {
-    state.tab = btn.dataset.tab;
-    renderPanel();
-  }));
+  app.querySelectorAll('[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => irPara(btn.dataset.tab));
+    /* o dedo ou o mouse chegou no botão: já vai buscando */
+    btn.addEventListener('pointerenter', () => adiantar(btn.dataset.tab));
+    btn.addEventListener('pointerdown', () => adiantar(btn.dataset.tab));
+  });
   /* Abrir/fechar: imposto no servidor — loja fechada recusa pedido do
      cliente (409); pedido manual do dono continua permitido. */
   document.getElementById('openSwitch').addEventListener('change', async (event) => {
@@ -362,9 +408,68 @@ function renderPanel() {
       await avisoModal(err.message);
     }
   });
+  desenharAba();
+  adiantarTudo();
+}
+
+/* Leituras que cada aba faz ao abrir. */
+function leiturasDaAba(tab) {
+  const mes = state.financeMonth || new Date().toLocaleDateString('en-CA').slice(0, 7);
+  return {
+    inicio: ['/home-summary'], pedidos: ['/orders?limit=60'],
+    financeiro: [`/finance?month=${mes}${state.financeCompare ? `&compare=${state.financeCompare}` : ''}`, `/finance/entries?month=${mes}`],
+    salao: ['/salon', '/categories'], produtos: ['/categories'], categorias: ['/categories'], adicionais: ['/categories'],
+    estoque: ['/inventory'], mercado: ['/shopping'], avaliacoes: ['/reviews'], personalizacao: ['/store'],
+    configuracoes: ['/store', '/audit'],
+  }[tab] || [];
+}
+function adiantar(tab) {
+  for (const path of leiturasDaAba(tab)) if (!guardado.has(path) && state.store) buscarNoServidor(path).catch(() => {});
+}
+/* Depois que a primeira aba aparece, busca as outras uma a uma, com calma. */
+let adiantando = false;
+async function adiantarTudo() {
+  if (adiantando || (navigator.connection && navigator.connection.saveData)) return;
+  adiantando = true;
+  await new Promise((r) => { setTimeout(r, 700); });
+  const loja = state.store && state.store.id;
+  for (const tab of ['pedidos', 'produtos', 'salao', 'financeiro', 'estoque', 'mercado', 'personalizacao', 'avaliacoes']) {
+    for (const path of leiturasDaAba(tab)) {
+      if (!state.store || state.store.id !== loja) { adiantando = false; return; }
+      if (!guardado.has(path)) await buscarNoServidor(path).catch(() => {});
+    }
+  }
+  adiantando = false;
+}
+
+/* Troca de aba sem redesenhar o painel inteiro: só o conteúdo muda. */
+function irPara(tab, { historico = true } = {}) {
+  if (!TABS.some(([id]) => id === tab)) return;
+  const mudou = state.tab !== tab;
+  state.tab = tab;
+  app.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  const titulo = app.querySelector('.topbar-left h1');
+  if (titulo) titulo.textContent = (TABS.find(([id]) => id === tab) || [])[1];
+  const lateral = document.getElementById('sidebar'); if (lateral) lateral.classList.remove('open');
+  const fundo = document.getElementById('drawerBackdrop'); if (fundo) fundo.hidden = true;
+  if (mudou && historico) history.pushState({ tab }, '', `#${tab}`);
+  desenharAba();
+  if (mudou) window.scrollTo(0, 0);
+}
+window.addEventListener('popstate', () => {
+  const tab = location.hash.slice(1) || 'inicio';
+  if (state.store && document.getElementById('tabContent')) irPara(tab, { historico: false });
+});
+
+function desenharAba() {
+  const visita = ++state.visita;
   clearInterval(state.ordersTimer);
   clearInterval(state.tickTimer);
   state.tickTimer = setInterval(updateSinceLabels, 30000);
+  const box = document.getElementById('tabContent');
+  if (!box) return;
+  delete box.dataset.mexido;
+  box.oninput = () => { box.dataset.mexido = '1'; };
   const renderers = {
     inicio: renderHome, pedidos: renderOrders, financeiro: renderFinance, salao: renderSalao,
     produtos: renderProducts, categorias: renderCategories, adicionais: renderAddons,
@@ -372,7 +477,10 @@ function renderPanel() {
     personalizacao: renderPersonalizacao,
     importar: renderImport, configuracoes: renderStoreSettings,
   };
-  (renderers[state.tab] || renderHome)();
+  /* só mostra que está carregando se passar de um piscar de olhos */
+  const espera = setTimeout(() => { if (visita === state.visita) box.classList.add('esperando'); }, 120);
+  Promise.resolve((renderers[state.tab] || renderHome)()).catch((err) => { if (visita === state.visita) tabError(err); })
+    .finally(() => { clearTimeout(espera); if (visita === state.visita) box.classList.remove('esperando'); });
 }
 
 /* Atualiza só os rótulos de tempo ([data-since]) a cada 30s, sem apagar
@@ -396,8 +504,9 @@ function updateSinceLabels() {
 }
 
 function tabError(err) {
-  if (err.status === 401) { state.store = null; renderAuth('login'); return; }
-  document.getElementById('tabContent').innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+  if (err.status === 401) { esquecerDados(); state.store = null; renderAuth('login'); return; }
+  const box = document.getElementById('tabContent');
+  if (box) box.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
 }
 
 
@@ -432,7 +541,6 @@ async function renderHome() {
   const menuUrl = `${location.origin}/loja/${s.slug}`;
   let d = null;
   try { d = await ownerApi('/home-summary'); } catch (err) { tabError(err); return; }
-  if (state.tab !== 'inicio') return;
   const badge = document.getElementById('newBadge');
   if (badge) { badge.hidden = !d.newOrders; badge.textContent = d.newOrders; }
   const heroBg = s.coverUrl || s.logoUrl || '';
@@ -495,8 +603,7 @@ async function renderHome() {
     </div>`;
   box.querySelectorAll('[data-go]').forEach((el) => el.addEventListener('click', () => {
     if (el.dataset.manual) state.manualOpen = true;
-    state.tab = el.dataset.go;
-    renderPanel();
+    irPara(el.dataset.go);
   }));
   const copy = document.getElementById('homeCopyLink');
   if (copy) copy.addEventListener('click', async () => {
@@ -895,8 +1002,7 @@ async function renderAddons() {
     }));
     box.querySelectorAll('[data-edit-product-addons]').forEach((btn) => btn.addEventListener('click', () => {
       state.pendingProductId = Number(btn.dataset.editProductAddons);
-      state.tab = 'produtos';
-      renderPanel();
+      irPara('produtos');
     }));
   } catch (err) { tabError(err); }
 }
@@ -923,13 +1029,13 @@ function renderProductForm(categories, product, categoryId) {
       <div class="grid-2">
         <div class="field"><label>Categoria</label>
           <select id="pfCategory">${categories.map((c) => `<option value="${c.id}" ${c.id === categoryId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
-        <div class="field"><label>Visualização 3D</label>
+        <div class="field"><label>Tipo de visual</label>
           <select id="pfModel">
-            <option value="burger" ${product?.modelKind === 'burger' ? 'selected' : ''}>Lanche (3D com adicionais)</option>
+            <option value="burger" ${product?.modelKind === 'burger' ? 'selected' : ''}>Lanche (monta com os adicionais)</option>
             <option value="fries" ${product?.modelKind === 'fries' ? 'selected' : ''}>Porção</option>
             <option value="drink" ${product?.modelKind === 'drink' ? 'selected' : ''}>Bebida</option>
             <option value="dessert" ${product?.modelKind === 'dessert' ? 'selected' : ''}>Sobremesa</option>
-            <option value="plate" ${!product || product.modelKind === 'plate' ? 'selected' : ''}>Prato (sem 3D)</option>
+            <option value="plate" ${!product || product.modelKind === 'plate' ? 'selected' : ''}>Prato (foto)</option>
           </select></div>
       </div>
       <div class="field"><label>Foto do produto</label>
@@ -1954,19 +2060,15 @@ async function renderImport() {
   const STEPS = ['Lendo a foto', 'Organizando categorias e preços', 'Subindo para o cardápio', 'Pronto'];
   let progressTimer = null;
 
-  /* Leitor de foto com versão e caminhos fixos (nada de "latest": o worker,
-     o núcleo Wasm e o idioma precisam casar com a biblioteca). */
-  const OCR_SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js';
-  const OCR_WORKER_PATH = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/worker.min.js';
-  const OCR_CORE_PATH = 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0';
-  const OCR_LANG_PATH = 'https://tessdata.projectnaptha.com/4.0.0';
-  const OCR_TIMEOUT_MS = 90_000; // por foto, incluindo preparo e download
-  const OCR_MAX_SIDE_PX = 1600;
+  /* Leitor de foto hospedado no próprio site (/painel/ocr/): não depende
+     de CDN, não manda a foto para terceiros e casa sempre a versão. */
+  const OCR_SCRIPT_URL = '/painel/ocr/tesseract.min.js';
+  const OCR_TIMEOUT_MS = 120_000; // por foto, incluindo o preparo
+  const OCR_MAX_SIDE_PX = 2000;   // foto que vai para a leitura avançada
   const VISION_TIMEOUT_MS = 90_000; // por foto, na leitura avançada
+  let visaoForaDoAr = false; // falhou nesta importação: não insiste foto a foto
 
-  /* Pré-carrega a biblioteca ao abrir a aba, sem bloquear a tela: quando a
-     foto for anexada, sobra baixar só o núcleo e o idioma. Se falhar aqui,
-     tenta de novo na hora de ler (loadScriptOnce limpa o cache no erro). */
+  /* Pré-carrega o leitor ao abrir a aba, sem bloquear a tela. */
   loadScriptOnce(OCR_SCRIPT_URL).catch(() => {});
 
   /* Progresso honesto: tempo estimado em segundos + contagem regressiva +
@@ -2214,44 +2316,26 @@ async function renderImport() {
     }
   }
 
-  /* Lê uma foto com limite de tempo: preparo + download do leitor/idioma +
-     leitura têm 90s no total. Estourou, encerra o worker do Tesseract e
-     devolve erro marcado (ocrTimeout) para a tela liberar com aviso claro.
-     O worker é encerrado também no sucesso e em qualquer erro. */
+  /* Lê uma foto com limite de tempo. Estourou, encerra o leitor e devolve
+     erro marcado (ocrTimeout) para a tela liberar com aviso claro. */
   async function ocrPhoto(file, progress, prefix) {
     let worker = null;
     let timedOut = false;
+    let timer = null;
     const timeoutError = new Error('A leitura da foto demorou demais e foi cancelada.');
     timeoutError.ocrTimeout = true;
     const work = (async () => {
       progress.setStep(0, `${prefix}preparando o leitor (só na primeira vez)`);
       await loadScriptOnce(OCR_SCRIPT_URL);
-      if (timedOut) throw timeoutError;
-      if (!window.Tesseract || !window.Tesseract.createWorker) throw new Error('Leitor de foto indisponível.');
-      const image = await resizePhotoForOcr(file);
-      if (timedOut) throw timeoutError;
-      worker = await window.Tesseract.createWorker('por', undefined, {
-        workerPath: OCR_WORKER_PATH,
-        corePath: OCR_CORE_PATH,
-        langPath: OCR_LANG_PATH,
-        logger: (m) => {
-          if (!m || typeof m.progress !== 'number') return;
-          if (m.status === 'recognizing text') {
-            progress.setStep(0, `${prefix}lendo a foto · ${Math.round(m.progress * 100)}%`);
-          } else {
-            progress.setStep(0, `${prefix}preparando o leitor (só na primeira vez)`);
-          }
-        },
+      if (!window.Tesseract || !window.MenuOcr) throw new Error('Leitor de foto indisponível.');
+      const lido = await window.MenuOcr.ler(file, {
+        cancelado: () => timedOut,
+        registrar: (w) => { worker = w; if (timedOut) w.terminate(); },
+        aoProgredir: (etapa, fracao) => progress.setStep(0, `${prefix}${etapa}${fracao ? ` · ${Math.round(fracao * 100)}%` : ''}`),
       });
-      if (timedOut) { // o limite estourou enquanto o leitor preparava
-        try { await worker.terminate(); } catch { /* já encerrado */ }
-        worker = null;
-        throw timeoutError;
-      }
-      const result = await worker.recognize(image);
-      return (result && result.data && result.data.text) || '';
+      if (!lido) throw timeoutError;
+      return lido;
     })();
-    let timer = null;
     try {
       return await Promise.race([
         work,
@@ -2261,10 +2345,7 @@ async function renderImport() {
       ]);
     } finally {
       clearTimeout(timer);
-      if (worker) {
-        try { await worker.terminate(); } catch { /* já encerrado */ }
-        worker = null;
-      }
+      if (worker) { try { await worker.terminate(); } catch { /* já encerrado */ } }
     }
   }
 
@@ -2288,7 +2369,7 @@ async function renderImport() {
     }
     const upstream = err && err.data && err.data.upstreamError
       ? ` Detalhe do servidor: ${esc(String(err.data.upstreamError).slice(0, 220))}` : '';
-    notice.innerHTML = `<div class="notice-box">Aviso: ${esc(reason)}. Usando a leitura simples aqui no navegador — confira os itens no resumo final. Se a leitura simples ficar lixo, nada sobe automático.${upstream}</div>`;
+    notice.innerHTML = `<div class="notice-box">Aviso: ${esc(reason)}. Lendo a foto aqui no navegador — confira os itens no resumo final. Se a leitura não ficar confiável, nada sobe automático.${upstream}</div>`;
   }
 
   function blobToDataUrl(blob) {
@@ -2375,24 +2456,31 @@ async function renderImport() {
     /* Estimativa realista: a leitura avançada leva alguns segundos por
        foto; se cair para a leitura simples, a primeira ainda baixa o
        leitor e o idioma português. */
-    const estimate = 40 + files.length * 15;
+    visaoForaDoAr = false;
+    const estimate = 15 + files.length * 12;
     const progress = showProgress(0, estimate, files.length > 1 ? `foto 1 de ${files.length} · ` : '', 'Lendo a foto (leitura avançada)');
     try {
       const groups = [];
       const ocrTexts = [];
       for (let i = 0; i < files.length; i++) {
         const prefix = files.length > 1 ? `foto ${i + 1} de ${files.length} · ` : '';
-        try {
-          groups.push(await visionPhoto(files[i], progress, prefix));
-        } catch (visionErr) {
-          /* 503/erro/timeout na leitura avançada: avisa o MOTIVO na tela
-             e lê a mesma foto com a leitura simples (OCR no navegador). */
-          showVisionFallbackNotice(visionErr);
-          progress.setStep(0, `${prefix}lendo a foto (leitura simples)`);
-          const text = await ocrPhoto(files[i], progress, prefix);
-          ocrTexts.push(text);
-          groups.push(window.MenuParser.parseMenuText(text).categories);
+        let avancada = null;
+        if (!visaoForaDoAr) {
+          try {
+            avancada = await visionPhoto(files[i], progress, prefix);
+          } catch (visionErr) {
+            visaoForaDoAr = true;
+            showVisionFallbackNotice(visionErr);
+          }
         }
+        const notaAvancada = avancada && window.MenuParser.assessImportQuality(avancada);
+        if (notaAvancada && notaAvancada.ok) { groups.push(avancada); continue; }
+        /* Avançada fora do ar ou com leitura ruim: lê no navegador e fica
+           com a que trouxe mais produtos válidos. */
+        const simples = await ocrPhoto(files[i], progress, prefix);
+        if (notaAvancada && notaAvancada.valid > simples.quality.valid) { groups.push(avancada); continue; }
+        ocrTexts.push(simples.text);
+        groups.push(simples.categories);
       }
       if (ocrTexts.length) textInput.value = ocrTexts.join('\n');
       draft = { categories: mergeImportCategories(groups) };
@@ -2405,7 +2493,7 @@ async function renderImport() {
           ou cole o texto do cardápio abaixo, que ele sobe automaticamente do mesmo jeito.</div>`);
       } else {
         showError(`<div class="error-box">Não consegui ler a foto (${esc(err.message)}).
-          Nada foi publicado. Tente uma foto mais nítida e reta — ou cole o texto do cardápio abaixo,
+          Nada foi publicado. Tente uma foto mais nítida — ou cole o texto do cardápio abaixo,
           que ele sobe automaticamente do mesmo jeito.</div>`);
       }
       textInput.focus();
@@ -2717,12 +2805,11 @@ async function renderStoreSettings() {
 
 /* ---------- início ---------- */
 (async () => {
-  try { state.config = await api('/api/config'); } catch { state.config = null; }
-  try {
-    const me = await api('/api/auth/me');
-    state.store = me.store;
-    renderPanel();
-  } catch {
-    renderAuth('login');
-  }
+  const [config, me] = await Promise.all([api('/api/config').catch(() => null), api('/api/auth/me').catch(() => null)]);
+  state.config = config;
+  if (!me) { renderAuth('login'); return; }
+  state.store = me.store;
+  const tab = location.hash.slice(1);
+  if (TABS.some(([id]) => id === tab)) state.tab = tab;
+  renderPanel();
 })();

@@ -138,75 +138,23 @@ body {
 .sheet h2 { margin: 4px 40px 6px 0; font-size: 22px; }
 .sheet .desc { color: var(--ink-dim); margin: 0 0 12px; line-height: 1.45; }
 .product-photo { width: 100%; height: 220px; object-fit: cover; border-radius: 16px; margin-bottom: 12px; }
-/* Modelo 3D do produto: fundo NEUTRO cinza claro limpo (como a
-   referência), objeto contínuo girando em qualquer direção com
-   sombra suave no chão da cena. O restante da tela mantém o padrão
-   translúcido da loja. */
-.visual-realista {
-  position: relative; width: 100%; height: 340px; border-radius: 18px;
-  margin-bottom: 12px; overflow: hidden; touch-action: none; cursor: grab;
-  background: radial-gradient(circle at 50% 46%, rgba(255, 122, 26, 0.22) 0%, rgba(255, 122, 26, 0.06) 42%, transparent 68%);
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  user-select: none; -webkit-user-select: none;
-}
-.visual-realista:active { cursor: grabbing; }
-.vr-canvas { position: absolute; inset: 0; touch-action: none; z-index: 2; }
-.vr-canvas canvas { display: block; width: 100%; height: 100%; touch-action: none; }
-/* Enquanto o 3D carrega: foto pequena e redonda flutuando no fundo
-   neutro com margem — nunca o quadrado inteiro cortado. */
-.vr-fallback {
-  position: absolute; left: 50%; top: 44%; width: min(230px, 62%);
-  aspect-ratio: 1; object-fit: cover; translate: -50% -50%;
-  border-radius: 50%; pointer-events: none; z-index: 1;
-  box-shadow: 0 24px 34px rgba(30, 25, 20, 0.28);
-  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 78%, transparent 99%);
-  mask-image: radial-gradient(circle at 50% 50%, #000 78%, transparent 99%);
-}
-.vr-carregando {
-  z-index: 5;
-  position: absolute; left: 50%; bottom: 52px; translate: -50% 0;
-  background: rgba(255, 255, 255, 0.88); color: #33302c;
-  border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 999px;
-  padding: 4px 12px; font-size: 12px; font-weight: 600;
-  pointer-events: none; transition: opacity 0.3s;
-}
-.visual-realista.vr-pronto .vr-carregando,
-.visual-realista.vr-sem3d .vr-carregando { opacity: 0; }
-/* Camadas montadas: a foto de espera some SEMPRE — nunca fica por
-   cima da montagem (defeito do print de 23/12 17:50). Ela só
-   aparece enquanto carrega ou se o visual falhar (vr-sem3d). */
-.visual-realista.vr-pronto .vr-fallback { display: none !important; }
+/* Montagem do lanche (montagem.js): o canvas é transparente e passa por
+   trás do título, para o ingrediente cair de cima da tela. */
+.visual-realista { position: relative; width: 100%; height: 340px; user-select: none; -webkit-user-select: none; }
+.vr-canvas { position: absolute; inset: -96px 0 0; pointer-events: none; }
+.vr-canvas canvas { display: block; width: 100%; height: 100%; }
+/* Foto do produto: só se a montagem não abrir neste aparelho. */
+.vr-fallback { display: none; }
+.vr-semvisual .vr-fallback { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 16px; }
 .vr-selos {
-  z-index: 5;
-  position: absolute; left: 10px; bottom: 44px; display: flex;
-  flex-direction: column; align-items: flex-start; gap: 5px;
-  max-width: 62%; pointer-events: none;
+  position: absolute; left: 12px; right: 12px; top: 4px; display: flex; flex-wrap: wrap;
+  justify-content: center; gap: 5px; pointer-events: none;
 }
 .vr-selo {
-  background: rgba(255, 255, 255, 0.88); color: #33302c;
-  border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 999px;
-  padding: 3px 10px; font-size: 12px; font-weight: 600;
-  box-shadow: 0 4px 12px rgba(30, 25, 20, 0.16);
+  background: #fffaf1; color: #2b1710; border: 1px solid rgba(43, 23, 16, 0.16);
+  border-radius: 999px; padding: 4px 11px; font-size: 12.5px; font-weight: 700;
 }
-.vr-controles {
-  z-index: 5;
-  position: absolute; right: 10px; bottom: 10px; display: flex; gap: 6px;
-}
-.vr-controles button {
-  border: 1px solid rgba(0, 0, 0, 0.1); cursor: pointer;
-  background: rgba(255, 255, 255, 0.88); color: #33302c;
-  border-radius: 999px; min-width: 34px; height: 34px; padding: 0 12px;
-  font-size: 15px; font-weight: 700;
-  box-shadow: 0 4px 12px rgba(30, 25, 20, 0.14);
-}
-.vr-dica {
-  z-index: 5;
-  position: absolute; left: 12px; bottom: 16px; max-width: 58%;
-  font-size: 11.5px; line-height: 1.35; color: rgba(51, 48, 44, 0.62);
-  pointer-events: none; transition: opacity 0.4s;
-}
-.visual-realista.vr-mexeu .vr-dica { opacity: 0; }
-@media (max-width: 430px) { .visual-realista { height: 308px; } }
+.vr-dica { position: absolute; right: 20px; bottom: -2px; font-size: 11.5px; color: rgba(43, 23, 16, 0.55); pointer-events: none; }
 .addon-row {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 11px 0; border-bottom: 1px solid var(--line);
@@ -379,7 +327,7 @@ body {
 }
 
 /* Montador passo a passo: etapas claras no celular, preço ao vivo,
-   sem poluir — o modelo 3D em fundo neutro continua o destaque. */
+   sem poluir — a montagem continua o destaque. */
 .montador { margin-bottom: 6px; }
 .montador-topo {
   display: flex; align-items: flex-start; justify-content: space-between;
@@ -430,114 +378,58 @@ body {
 .base-chip.removido { opacity: 0.55; text-decoration: line-through; }
 .base-chip.removido .base-chip-x { text-decoration: none; }
 
-/* Composição fotorrealista em camadas: fotos dos ingredientes
-   empilhadas com profundidade sobre fundo neutro claro. */
-.vr-canvas { perspective: 900px; }
-.cam-sombra {
-  position: absolute; left: 50%; top: 76%; width: 62%; height: 34px;
-  translate: -50% -50%; border-radius: 50%;
-  background: radial-gradient(ellipse at center, rgba(40,32,24,0.32), transparent 68%);
-  filter: blur(6px); pointer-events: none;
-}
-.cam-pilha {
-  position: absolute; inset: 0; transform-style: preserve-3d;
-  /* sem transition: movimento fisico via rAF, 1:1 com o dedo */
-  transition: none; will-change: transform; transform-origin: 50% 52%;
-}
-.cam-camada {
-  position: absolute; /* translate -50% vai no transform inline do camadas-v2.js */
-  pointer-events: none; user-select: none; -webkit-user-drag: none;
-  filter: drop-shadow(0 10px 14px rgba(50, 36, 22, 0.22));
-}
-@keyframes cam-cai {
-  0% { opacity: 0; margin-top: -46%; scale: 0.82; }
-  55% { opacity: 1; }
-  72% { margin-top: 1.6%; scale: 1.02 0.97; }
-  86% { margin-top: -0.8%; scale: 1; }
-  100% { opacity: 1; margin-top: 0; scale: 1; }
-}
-.cam-cai { animation: cam-cai 0.62s cubic-bezier(0.34, 0.9, 0.4, 1) both; }
-@keyframes cam-sai {
-  from { opacity: 1; margin-top: 0; }
-  to { opacity: 0; margin-top: -34%; }
-}
-.cam-sai { animation: cam-sai 0.3s ease-in both; }
-@media (prefers-reduced-motion: reduce) {
-  .cam-cai, .cam-sai { animation: none; }
-}
-
-/* Sem mix-blend-mode em nenhuma camada: alpha proprio e opaco,
-   compativel com Samsung Internet e CSS antigo em cache. */
-/* Itens vivos e opacos: sombra suave integra à cobertura. */
-.cam-camada[data-camada="cebola"], .cam-camada[data-camada="manjericao"],
-.cam-camada[data-camada="oregano"], .cam-camada[data-camada="azeitona"],
-.cam-camada[data-camada="presunto"], .cam-camada[data-camada="pimentao"],
-.cam-camada[data-camada="cogumelo"], .cam-camada[data-camada="alface"] {
-  filter: drop-shadow(0 2px 2px rgba(60, 35, 10, 0.35));
-}
-
-/* ===== Tela do produto/montador premium (padrao visual do reel) =====
-   Fundo azul-marinho bem escuro, titulo grande em duas cores,
-   produto grande centralizado com sombra e profundidade, pilulas
-   de categoria com contador, ingredientes em circulos com foto e
-   botao laranja grande com preco. Nada de caixa clara ("folha de
-   papel", rejeitado em 23/12). */
-.sheet:has(.produto-tela) {
-  background: linear-gradient(180deg, #0d1b3e 0%, #0a1430 46%, #070f26 100%);
-  border-color: rgba(255, 255, 255, 0.1);
-  padding: 0;
-}
+/* ===== Tela do produto (visual aprovado em 25/12) =====
+   Fundo claro e quente, título grande em duas cores, comida grande no
+   centro com sombra, etapas com contador, ingredientes com foto e botão
+   grande com o preço. */
+.sheet:has(.produto-tela) { background: #f3e6d2; border-color: transparent; padding: 0; overflow-x: hidden; color-scheme: light; }
 .produto-tela {
-  padding: 28px 20px 0;
-  background:
-    radial-gradient(circle at 85% -6%, rgba(255, 122, 26, 0.16), transparent 46%),
-    linear-gradient(180deg, #0d1b3e 0%, #0a1430 46%, #070f26 100%);
+  --pt-tinta: #2b1710; --pt-suave: #75584a; --pt-linha: rgba(43, 23, 16, 0.16); --pt-papel: #fffaf1;
+  --pt-forte: color-mix(in srgb, var(--accent) 62%, #2b1000);
+  position: relative; padding: 28px 20px 0; color: var(--pt-tinta); min-height: 100%;
+  background: #f3e6d2;
   border-radius: 24px 24px 0 0;
-  min-height: 100%;
 }
 @media (min-width: 720px) { .produto-tela { border-radius: 24px; } }
+.produto-kicker, .produto-titulo, .produto-sub, .tam-topo { position: relative; z-index: 5; }
 .produto-kicker {
   font-size: 12px; font-weight: 800; letter-spacing: 0.22em;
-  text-transform: uppercase; color: var(--accent-2);
+  text-transform: uppercase; color: var(--pt-forte); padding-right: 48px;
 }
 .produto-titulo {
-  margin: 6px 40px 4px 0; font-size: clamp(34px, 9.5vw, 46px);
-  font-weight: 900; line-height: 1.04; letter-spacing: -0.02em; color: #fff;
+  margin: 6px 40px 4px 0; font-size: clamp(28px, 7.8vw, 40px);
+  font-weight: 900; line-height: 1.04; letter-spacing: -0.02em; color: var(--pt-tinta);
 }
-.produto-titulo em { font-style: normal; color: var(--accent); }
-.produto-sub { margin: 0 0 2px; color: rgba(255, 255, 255, 0.62); font-size: 14.5px; line-height: 1.4; }
+.produto-titulo em { font-style: normal; color: var(--pt-forte); }
+.produto-sub { margin: 0 0 2px; color: var(--pt-suave); font-size: 14.5px; line-height: 1.4; }
+/* Fica presa no topo: o cliente vê cada adicional cair enquanto escolhe. */
 .produto-tela .visual-realista {
-  height: 372px; margin: 2px -20px 0; border: none; border-radius: 0;
-  background: radial-gradient(circle at 50% 46%, rgba(255, 122, 26, 0.22) 0%, rgba(255, 122, 26, 0.06) 42%, transparent 68%);
+  position: sticky; top: 0; z-index: 4; width: auto; height: min(400px, 42vh); min-height: 230px; margin: 6px -20px 8px;
+  background: radial-gradient(56% 58% at 50% 50%, #fffaf0 0, #f3e6d2 100%);
 }
-.produto-tela .vr-carregando {
-  background: rgba(255, 255, 255, 0.12); color: #fff;
-  border-color: rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px);
+.produto-tela .product-photo { margin: 14px 0 12px; position: relative; }
+.sheet:has(.produto-tela) .sheet-close {
+  position: sticky; top: 10px; float: right; margin: 10px 12px -46px 0; z-index: 8;
+  background: #fffaf1; color: #2b1710; border-color: rgba(43, 23, 16, 0.16);
 }
-.produto-tela .vr-selo {
-  background: rgba(10, 20, 48, 0.82); color: #fff;
-  border-color: rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px);
-}
-.produto-tela .vr-dica { color: rgba(255, 255, 255, 0.5); }
-.produto-tela .montador-titulo { font-size: 18px; font-weight: 800; color: #fff; }
-.produto-tela .montador-dica { color: rgba(255, 255, 255, 0.55); font-size: 13.5px; }
+.produto-tela .montador-titulo { font-size: 18px; font-weight: 800; color: var(--pt-tinta); }
+.produto-tela .montador-dica { color: var(--pt-suave); font-size: 13.5px; }
 .produto-tela .base-ingredientes { margin: 10px 0 18px; }
 .produto-tela .base-chip {
-  background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.18);
-  color: #fff; padding: 9px 15px; font-weight: 700;
+  background: var(--pt-papel); border-color: var(--pt-linha);
+  color: var(--pt-tinta); padding: 9px 15px; font-weight: 700;
 }
 .produto-tela .montador-topo { align-items: center; margin: 6px 0 12px; }
-.produto-tela .montador-total { color: var(--accent-2); font-size: 22px; }
+.produto-tela .montador-total { color: var(--pt-forte); font-size: 22px; }
 .produto-tela .montador-etapas { padding: 2px 2px 14px; gap: 8px; }
 .produto-tela .montador-chip {
   display: inline-flex; align-items: center; gap: 7px;
-  background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.78); padding: 10px 16px; font-size: 14px;
+  background: var(--pt-papel); border-color: var(--pt-linha);
+  color: var(--pt-suave); padding: 10px 16px; font-size: 14px;
 }
 .produto-tela .montador-chip.ativa {
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
   color: var(--on-accent, #1c0f04); border-color: transparent;
-  box-shadow: 0 8px 22px rgba(255, 122, 26, 0.35);
 }
 .chip-contador {
   display: inline-flex; align-items: center; justify-content: center;
@@ -546,7 +438,7 @@ body {
   font-size: 12px; font-weight: 900;
 }
 .produto-tela .montador-chip.ativa .chip-contador { background: rgba(0, 0, 0, 0.28); color: #fff; }
-/* Grade de ingredientes em circulos com foto real */
+/* Grade de ingredientes em circulos com a foto do ingrediente */
 .ing-grade {
   display: grid; grid-template-columns: repeat(4, 1fr);
   gap: 18px 10px; padding: 6px 0 4px;
@@ -556,25 +448,24 @@ body {
   position: relative; display: block; margin: 0 auto;
   width: min(76px, 19vw); height: min(76px, 19vw);
   border-radius: 50%; padding: 0; cursor: pointer; overflow: hidden;
-  border: 2px solid rgba(255, 255, 255, 0.16);
-  background: radial-gradient(circle at 50% 38%, #f3cd85 0%, #dfa94f 72%);
-  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  border: 2px solid var(--pt-linha);
+  background: var(--pt-papel);
+  box-shadow: 0 3px 10px rgba(80, 40, 10, 0.14);
   transition: transform 0.16s, border-color 0.16s, box-shadow 0.16s;
 }
 .ing-circulo img {
   width: 100%; height: 100%; object-fit: cover; border-radius: 50%;
-  transform: scale(1.55); pointer-events: none;
-  filter: saturate(1.12) contrast(1.05);
+  pointer-events: none;
 }
 .ing-circulo:active { transform: scale(0.94); }
 .ing-circulo:disabled { cursor: default; }
 .ing.escolhido .ing-circulo {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(255, 122, 26, 0.35), 0 12px 26px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 0 0 3px rgba(255, 122, 26, 0.35), 0 3px 10px rgba(80, 40, 10, 0.14);
 }
 .ing-inicial {
   display: flex; align-items: center; justify-content: center; height: 100%;
-  font-size: 28px; font-weight: 900; color: var(--accent-2);
+  font-size: 28px; font-weight: 900; color: var(--pt-forte);
 }
 .ing-selo {
   position: absolute; top: 1px; right: 1px; z-index: 2;
@@ -582,34 +473,34 @@ body {
   display: inline-flex; align-items: center; justify-content: center;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
   color: var(--on-accent, #1c0f04); font-size: 13.5px; font-weight: 900;
-  border: 2px solid #0a1430; box-shadow: 0 6px 14px rgba(0, 0, 0, 0.45);
+  border: 2px solid var(--pt-papel); box-shadow: 0 3px 10px rgba(80, 40, 10, 0.14);
 }
 .ing-menos {
   position: absolute; top: -5px; left: calc(50% - 46px); z-index: 2;
   width: 25px; height: 25px; border-radius: 50%; cursor: pointer;
-  border: 2px solid #0a1430; background: rgba(255, 255, 255, 0.92);
-  color: #0a1430; font-size: 16px; font-weight: 900; line-height: 1;
-  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.45);
+  border: 2px solid var(--pt-papel); background: var(--pt-tinta);
+  color: #fff; font-size: 16px; font-weight: 900; line-height: 1;
+  box-shadow: 0 3px 10px rgba(80, 40, 10, 0.14);
 }
-.ing-nome { margin-top: 8px; font-size: 13px; font-weight: 700; color: #fff; line-height: 1.2; }
-.ing-preco { margin-top: 2px; font-size: 12px; color: rgba(255, 255, 255, 0.55); }
-.ing.escolhido .ing-preco { color: var(--accent-2); font-weight: 700; }
+.ing-nome { margin-top: 8px; font-size: 13px; font-weight: 700; color: var(--pt-tinta); line-height: 1.2; }
+.ing-preco { margin-top: 2px; font-size: 12px; color: var(--pt-suave); }
+.ing.escolhido .ing-preco { color: var(--pt-forte); font-weight: 700; }
 /* Pilulas de tamanho P/M/G */
 .tam-pilulas { display: flex; gap: 10px; padding: 4px 0 8px; }
 .tam-pilula {
   flex: 1; cursor: pointer; text-align: center;
-  border: 2px solid rgba(255, 255, 255, 0.16); border-radius: 20px;
-  background: rgba(255, 255, 255, 0.06); color: #fff; padding: 14px 8px;
+  border: 2px solid var(--pt-linha); border-radius: 20px;
+  background: var(--pt-papel); color: var(--pt-tinta); padding: 14px 8px;
   transition: border-color 0.16s, background 0.16s, transform 0.16s;
 }
 .tam-pilula strong { display: block; font-size: 26px; font-weight: 900; line-height: 1.05; }
-.tam-pilula span { display: block; margin-top: 4px; font-size: 12px; color: rgba(255, 255, 255, 0.6); }
+.tam-pilula span { display: block; margin-top: 4px; font-size: 12px; color: var(--pt-suave); }
 .tam-pilula.ativa {
   border-color: var(--accent);
   background: linear-gradient(160deg, rgba(255, 122, 26, 0.28), rgba(255, 122, 26, 0.1));
   box-shadow: 0 10px 24px rgba(255, 122, 26, 0.28);
 }
-.tam-pilula.ativa span { color: var(--accent-2); }
+.tam-pilula.ativa span { color: var(--pt-forte); }
 .tam-pilula:active { transform: scale(0.97); }
 .produto-tela .montador-nav { margin-top: 18px; }
 .produto-tela .montador-continuar {
@@ -617,51 +508,62 @@ body {
   box-shadow: 0 12px 28px rgba(255, 122, 26, 0.35);
 }
 .produto-tela .montador-voltar {
-  border-radius: 999px; background: rgba(255, 255, 255, 0.07);
-  border-color: rgba(255, 255, 255, 0.16); color: #fff;
+  border-radius: 999px; background: var(--pt-papel);
+  border-color: var(--pt-linha); color: var(--pt-tinta);
 }
 .produto-tela .montador-resumo { border-top: none; }
-.produto-tela .addon-row { border-bottom-color: rgba(255, 255, 255, 0.1); }
-.produto-tela .addon-row .name { color: #fff; font-weight: 600; }
-.produto-tela .addon-row .sub { color: rgba(255, 255, 255, 0.55); }
+.produto-tela .addon-row { border-bottom-color: var(--pt-linha); }
+.produto-tela .addon-row .name { color: var(--pt-tinta); font-weight: 600; }
+.produto-tela .addon-row .sub { color: var(--pt-suave); }
 .produto-tela .stepper button {
-  background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.2); color: #fff;
+  background: var(--pt-papel); border-color: var(--pt-linha); color: var(--pt-tinta);
 }
 .produto-tela .produto-obs { margin-top: 20px; }
-.produto-tela .field label { color: rgba(255, 255, 255, 0.6); }
+.produto-tela .field label { color: var(--pt-suave); }
 .produto-tela .field input {
-  background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.16);
-  color: #fff; border-radius: 16px; padding: 14px;
+  background: var(--pt-papel); border-color: var(--pt-linha);
+  color: var(--pt-tinta); border-radius: 16px; padding: 14px;
 }
 .produto-tela .produto-qtd { border-bottom: none; padding: 6px 0 4px; }
 .produto-rodape {
   position: sticky; bottom: 0; z-index: 6;
   margin: 10px -20px 0; padding: 12px 20px calc(16px + env(safe-area-inset-bottom));
-  background: linear-gradient(180deg, rgba(7, 15, 38, 0), rgba(7, 15, 38, 0.94) 34%);
+  background: linear-gradient(180deg, rgba(243, 230, 210, 0), #f3e6d2 34%);
 }
 .produto-add {
   margin-top: 0; border-radius: 999px; padding: 18px;
   font-size: 17.5px; font-weight: 900; letter-spacing: 0.01em;
   box-shadow: 0 16px 34px rgba(255, 122, 26, 0.42);
 }
+/* No celular o espaço vai para as opções: o progresso já aparece nas
+   pílulas das etapas e o preço no botão. */
+@media (max-width: 480px) {
+  .produto-tela { padding-top: 20px; }
+  .produto-tela .montador-progresso, .produto-tela .montador-topo .montador-dica { display: none; }
+  .produto-tela .montador-topo { margin: 10px 0 8px; }
+  .produto-tela .montador-total { font-size: 18px; }
+  .produto-tela .montador-etapas { padding-bottom: 10px; }
+  .produto-add { padding: 15px; font-size: 16.5px; }
+  .produto-rodape { padding-top: 10px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+}
 /* Montador estilo reel: tamanho P/M/G em pilulas no topo e
    indicadores de progresso das etapas (pontinhos) */
 .tam-topo { display: flex; justify-content: flex-end; gap: 6px; margin: 10px 0 0; }
 .tam-topo-pilula {
   min-width: 52px; height: 40px; padding: 0 14px; cursor: pointer;
-  border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.8);
+  border-radius: 999px; border: 1px solid var(--pt-linha);
+  background: var(--pt-papel); color: var(--pt-suave);
   font-size: 15px; font-weight: 800; transition: transform 0.16s, background 0.16s, color 0.16s;
 }
 .tam-topo-pilula.ativa {
-  background: #fff; color: #0a1430; border-color: #fff;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
+  background: var(--accent); color: var(--on-accent, #1c0f04); border-color: transparent;
+  box-shadow: 0 3px 10px rgba(80, 40, 10, 0.14);
 }
 .tam-topo-pilula:active { transform: scale(0.95); }
 .montador-progresso { display: flex; gap: 22px; padding: 2px 4px 12px; }
 .progresso-ponto {
   width: 15px; height: 15px; border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.35);
+  border: 2px solid var(--pt-linha);
   background: transparent; transition: background 0.25s, border-color 0.25s, transform 0.25s;
 }
 .progresso-ponto.feito { background: var(--accent); border-color: var(--accent); }
@@ -670,3 +572,20 @@ body {
   background: radial-gradient(circle, var(--accent) 0 42%, transparent 48%);
   box-shadow: 0 0 0 4px rgba(255, 122, 26, 0.22);
 }
+
+.produto-tela .montador-chip.com-escolha:not(.ativa) { color: var(--pt-tinta); }
+.produto-tela .montador-add { background: var(--pt-papel); color: var(--pt-forte); }
+.produto-tela .field input::placeholder { color: var(--pt-suave); }
+
+/* Abas de categoria presas abaixo do topo */
+.cat-abas {
+  position: sticky; top: 58px; z-index: 15; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none;
+  margin: 12px -14px 0; padding: 10px 14px; background: rgba(18, 11, 7, 0.82); backdrop-filter: blur(14px);
+}
+.cat-abas::-webkit-scrollbar { display: none; }
+.cat-aba {
+  flex: none; cursor: pointer; border: 1px solid var(--line); border-radius: 999px; padding: 9px 15px;
+  background: rgba(255, 255, 255, 0.07); color: var(--ink); font-size: 14px; font-weight: 700; white-space: nowrap;
+}
+.cat-aba.ativa { background: var(--accent); color: var(--on-accent, #1c0f04); border-color: transparent; }
+.cat-title { scroll-margin-top: 124px; }

@@ -5,8 +5,27 @@ gratuito e **sem cartão**. Mesmo comportamento da versão Node: modelo de
 3 links (cliente, painel do dono, controle da plataforma), pedido com
 formulário completo para o WhatsApp da loja, Pix real via Asaas (quando
 configurado), avaliação pós-entrega, salão (mesas e comandas no painel),
-upload de fotos pelo painel e 3D do lanche com adicionais empilhando em
+upload de fotos pelo painel e montagem do lanche com adicionais empilhando em
 tempo real.
+
+## Montagem do lanche e importação por foto (25/12/2026)
+
+- **Montagem** (`public/cliente/montagem.js` + `montagem/*.webp`): cada
+  ingrediente é uma imagem realista com fundo transparente, todas no mesmo
+  ângulo e luz. Cai, empilha, faz sombra e sai na hora. Hoje cobre pão,
+  carne, cheddar, queijo prato, mussarela, bacon, ovo e alface. O que
+  ainda não tem imagem aparece com nome e preço; lanche de outro recheio
+  (frango, peixe, calabresa...), pizza, açaí e pratos usam a foto do produto.
+- **Ingrediente novo:** salve `<nome>.webp` e `mini-<nome>.webp` em
+  `montagem/`, meça em `MEDIDAS` e ensine o nome em `RECONHECER`.
+- **Leitor de foto** (`public/painel/menu-ocr.js` + `ocr/`): roda no
+  navegador, sem CDN. Corrige foto torta, sombra e fundo escuro, e junta
+  nome e preço pela posição na foto. Preço com alinhamento duvidoso não
+  sobe: o item volta como "falta de preço".
+- **Leitura avançada:** tenta `gemma-4-26b-a4b-it` e, de reserva, o Llama
+  3.2 Vision. Só dá para testar com a conta Cloudflare publicada.
+
+Os itens abaixo que citam fotos em camadas descrevem a versão anterior.
 
 Nova versão (22/12/2026):
 
@@ -216,8 +235,7 @@ responde 404 para `/painel` e `/admin`).
 - `migrations/` — schema + seed para quem prefere aplicar pelo wrangler
   (`npm run db:migrate:remote`).
 - `scripts/build-assets.mjs` — extrai as fotos de `assets-data.js`
-  (texto base64; o repositório não carrega binários) e copia o
-  `three.module.min.js` do pacote npm `three`.
+  (texto base64; o repositório não carrega binários).
 
 ## Variáveis e segredos
 
@@ -249,7 +267,7 @@ Fontes oficiais conferidas em 09/12/2026 (links no roteiro de publicação):
 - **Workers Free:** 100.000 requisições/dia (arquivos estáticos são
   gratuitos e não contam), **10 ms de CPU por requisição** (com
   flexibilidade para estouros raros), 50 subrequisições, script de até
-  64 MiB (este Worker tem ~101 KiB; fotos e 3D vão como arquivos
+  64 MiB (este Worker tem ~101 KiB; fotos vão como arquivos
   estáticos, não dentro do script).
 - **D1 Free:** 5 milhões de linhas lidas/dia, 100 mil escritas/dia,
   5 GB no total (500 MB por banco), 50 consultas por invocação,
@@ -302,7 +320,7 @@ com a licença da Meta aceita) e as integrações reais com Asaas/Meta.
 
 ```bash
 npm install
-npm run build        # extrai fotos + copia o three.js + gera seed/schema
+npm run build        # extrai fotos + gera seed/schema
 npm run dev          # wrangler dev em http://127.0.0.1:8799
 npm test             # suíte completa
 ```

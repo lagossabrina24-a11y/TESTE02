@@ -362,3 +362,7 @@ small.dim { color: var(--ink-dim); }
   .modal-actions { flex-direction: column-reverse; }
   .modal-actions button { width: 100%; }
 }
+
+/* troca de aba: o conteúdo anterior só esmaece se a resposta demorar */
+#tabContent { transition: opacity 0.12s; }
+#tabContent.esperando { opacity: 0.45; pointer-events: none; }

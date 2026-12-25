@@ -14,7 +14,7 @@
  * Com PASSWORD_PEPPER definido, a senha é pré-misturada com HMAC-SHA256
  * antes do PBKDF2 (protege se o banco vazar sem os segredos).
  */
-import { one, run } from './db.js';
+import { one, run, readMany } from './db.js';
 import { nowIso, sha256Hex, randomToken, bytesToB64, b64ToBytes } from './util.js';
 
 const enc = new TextEncoder();
@@ -80,6 +80,17 @@ export async function getSession(db, token) {
     return null;
   }
   return row;
+}
+/** Sessão válida e a loja dela, numa única ida ao banco. */
+export async function getSessionAndStore(db, token) {
+  const hash = await sha256Hex(token);
+  const [sessions, stores] = await readMany(db, [
+    ['SELECT * FROM sessions WHERE token_hash = ?', hash],
+    ['SELECT * FROM establishments WHERE id = (SELECT establishment_id FROM sessions WHERE token_hash = ?)', hash],
+  ]);
+  if (!sessions[0]) return {};
+  if (new Date(sessions[0].expires_at).getTime() < Date.now()) { await destroySession(db, token); return {}; }
+  return { session: sessions[0], store: stores[0] || null };
 }
 export async function destroySession(db, token) {
   if (token) await run(db, 'DELETE FROM sessions WHERE token_hash = ?', await sha256Hex(token));

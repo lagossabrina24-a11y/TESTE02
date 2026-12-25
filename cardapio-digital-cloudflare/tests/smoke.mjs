@@ -22,7 +22,7 @@ const VALID_CPF = '52998224725'; // CPF de teste com dígitos verificadores vál
 const TINY_JPEG = '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwcJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AvwH/2Q==';
 
 import { parseFinanceQuestion } from '../src/finance-ai.js';
-import { parseVisionMenu, MENU_VISION_PROMPT, VISION_MODEL } from '../src/menu-vision.js';
+import { parseVisionMenu, MENU_VISION_PROMPT, VISION_MODEL, visionRequests, visionText } from '../src/menu-vision.js';
 
 let passed = 0;
 let failed = 0;
@@ -130,6 +130,10 @@ try {
   /* leitura avançada (visão): normalização da resposta do modelo, com
      cercas de markdown e a regra de tamanhos já convertida pelo prompt
      (menor tamanho + adicionais com a diferença) */
+  check('leitura avançada: imagem dentro da mensagem e resposta lida nos 3 formatos',
+    visionRequests('data:image/png;base64,AA')[0].input.messages[0].content[1].image_url.url === 'data:image/png;base64,AA'
+    && visionText({ response: 'a' }) === 'a' && visionText({ result: { response: 'b' } }) === 'b'
+    && visionText({ choices: [{ message: { content: 'c' } }] }) === 'c');
   const visionParsed = parseVisionMenu([
     '```json',
     JSON.stringify({
@@ -1181,10 +1185,15 @@ try {
     r.text.includes('sidebar') && r.text.includes('Personalização') && r.text.includes('Importar Cardápio')
     && r.text.includes('Loja aberta') && !r.text.includes("['whatsapp', 'WhatsApp']")
     && !r.text.includes('renderWhatsApp'));
-  check('OCR da importação com versão fixa, foto reduzida e limite de 90s por foto',
-    r.text.includes('tesseract.js@5.1.0') && r.text.includes('tesseract.js-core@5.1.0')
-    && r.text.includes('createWorker') && r.text.includes('OCR_TIMEOUT_MS = 90_000')
-    && r.text.includes('resizePhotoForOcr') && !r.text.includes('Tesseract.recognize'));
+  check('leitor de foto no próprio site, com limite de tempo e sem CDN',
+    r.text.includes("'/painel/ocr/tesseract.min.js'") && r.text.includes('window.MenuOcr.ler')
+    && r.text.includes('OCR_TIMEOUT_MS = 120_000') && !r.text.includes('npm/tesseract')
+    && !cspPainel.includes('projectnaptha'));
+  for (const arquivo of ['menu-ocr.js', 'ocr/worker.min.js', 'ocr/tesseract-core-simd-lstm.wasm.js', 'ocr/por.traineddata.gz']) {
+    const resposta = await fetch(`${BASE}/painel/${arquivo}`);
+    check(`leitor de foto: ${arquivo} servido pelo site`, resposta.status === 200);
+    await resposta.arrayBuffer();
+  }
   r = await req('GET', '/painel/menu-parser.js');
   r = await req('GET', '/painel/app.js');
   check('painel barra leitura lixo e mostra motivo da visão indisponível',
@@ -1234,43 +1243,43 @@ try {
     && r.text.includes('ensurePizzaImages') && r.text.includes('menuNeedsPizzaImages')
     && !r.text.includes('pizza-generica.jpg')
     && r.text.includes('if (product && product.image) return imageUrl(product.image)'));
-  /* composicao fotorrealista em camadas: fotos de cada ingrediente
-     com transparencia embutidas em texto, carregadas so ao abrir o
-     produto. O 3D procedural foi abandonado (rejeitado no aparelho). */
-  for (const [segmento, camadas] of Object.entries({
-    hamburgueria: ['paoBaixo', 'paoTopo', 'carne', 'ovo', 'bacon', 'queijo', 'alface', 'tomate'],
-    pizzaria: ['massa', 'molho', 'queijo', 'calabresa', 'cebola', 'catupiry', 'frango', 'milho', 'oregano', 'massaCrua', 'molhoEspiral', 'queijoRalado'],
-    acaiteria: ['acai', 'morango', 'banana', 'granola', 'leite', 'chocolate'],
-    restaurante: ['arroz', 'feijao', 'carne', 'salada', 'fritas', 'frango', 'farofa', 'ovo'],
-    generico: ['massa', 'queijo', 'calabresa', 'chocolate', 'fritas'],
-  })) {
-    r = await req('GET', `/cliente/visual-${segmento}.js`);
-    check(`camadas fotorrealistas ${segmento}: base e ingredientes embutidos em texto`,
-      r.status === 200 && r.text.includes(`window.VISUAL_REALISTA.${segmento}`)
-      && r.text.includes("base: 'data:image/webp;base64,")
-      && camadas.every((c) => r.text.includes(`${c}:`))
-      && r.text.includes('data:image/webp;base64,')
-      && !r.text.includes('angulos'));
+  {
+    const caixa = {}; caixa.window = caixa; vm.runInNewContext(readFileSync(path.join(root, 'public/painel/menu-parser.js'), 'utf8'), caixa);
+    const ler = (t) => caixa.MenuParser.parseMenuText(t).categories;
+    const resumo = (c) => c.map((k) => `${k.name}>${k.products.map((q) => `${q.name}=${q.priceCents}`).join(',')}`).join('|');
+    let c = ler('PIZZAS\nP M G\nCalabresa 35,00 45,00 55,00\nMussarela 33,00 43,00 53,00');
+    check('parser: preço por tamanho vira adicional com a diferença', resumo(c) === 'Pizzas>Calabresa=3500,Mussarela=3300'
+      && c[0].products[0].addons.map((a) => `${a.name}${a.priceCents}`).join() === 'Tamanho Média1000,Tamanho Grande2000', JSON.stringify(c));
+    c = ler('LANCHES\nX-Burger R$ 18,00\nX-Bacon R$ 25,00\nADICIONAIS\nOvo R$ 3,00\nBacon R$ 6,00\nBEBIDAS\nSuco R$ 9,00');
+    check('parser: seção Adicionais vai para os lanches, não para bebidas', resumo(c) === 'Lanches>X-Burger=1800,X-Bacon=2500|Bebidas>Suco=900'
+      && c[0].products[1].addons.length === 2 && c[1].products[0].addons.length === 0, JSON.stringify(c));
+    c = ler('Bebidas\nRefrigerante\nR$ 7,00\nSuco Natural\nR$ 10,00\nBurgers\nBacon Lovers\nMuito bacon e cheddar\nR$ 29,90');
+    check('parser: preço embaixo do nome', resumo(c) === 'Bebidas>Refrigerante=700,Suco Natural=1000|Burgers>Bacon Lovers=2990', JSON.stringify(c));
+    c = ler('PORÇÕES\nBatata frita 28\nMandioca 26\nCalabresa 35');
+    check('parser: preço sem centavos', resumo(c) === 'Porções>Batata frita=2800,Mandioca=2600,Calabresa=3500', JSON.stringify(c));
+  }
+  /* montagem do lanche com imagens dos ingredientes */
+  const fonteMontagem = readFileSync(path.join(root, 'public/cliente/montagem.js'), 'utf8');
+  const mont = await import(`data:text/javascript;base64,${Buffer.from(fonteMontagem).toString('base64')}`);
+  const reconhece = (n) => mont.reconhecer(n);
+  check('montagem: reconhece os ingredientes que têm imagem',
+    [['Pão brioche', 'pao'], ['smash de 90 g', 'carne'], ['Hambúrguer extra', 'carne'], ['Cheddar extra', 'queijo'], ['Queijo prato', 'prato'],
+      ['Queijo extra', 'prato'], ['Muçarela', 'mussarela'], ['Bacon crocante', 'bacon'], ['Ovo frito', 'ovo'], ['X-Egg', 'ovo'], ['Alface e tomate', 'alface']]
+      .every(([n, t]) => reconhece(n) === t));
+  check('montagem: ingrediente sem imagem não vira outro parecido',
+    ['Catupiry', 'Cheddar cremoso', 'Frango desfiado', 'Carne seca', 'Hambúrguer de soja', 'Presunto', 'Picles', 'Molho barbecue', 'Bacon bits', 'Povo']
+      .every((n) => !reconhece(n) && mont.miniatura(n) === ''));
+  for (const f of ['montagem.js', 'assets/monte-hamburgueria.webp', ...['base', 'topo', 'carne', 'carne2', 'queijo', 'queijo2', 'prato', 'prato2', 'mussarela', 'mussarela2', 'bacon', 'bacon2', 'alface', 'alface2', 'ovo'].map((n) => `montagem/${n}.webp`),
+    ...['base', 'carne', 'queijo', 'prato', 'mussarela', 'bacon', 'alface', 'ovo'].map((n) => `montagem/mini-${n}.webp`)]) {
+    const resposta = await fetch(`${BASE}/cliente/${f}`);
+    check(`montagem: ${f} servido`, resposta.status === 200); await resposta.arrayBuffer();
   }
   r = await req('GET', '/cliente/app.js');
-  check('camadas: segmento automatico, carga preguicosa do pack e do visualizador, sem three.js',
-    r.text.includes('segmentoDoProduto') && r.text.includes('ensureVisualPack')
-    && r.text.includes('/cliente/visual-${segmento}.js')
-    && r.text.includes('ensureCamadas') && r.text.includes('/cliente/camadas-v2.js')
-    && !r.text.includes('modelo3d') && !r.text.includes('three')
-    && r.text.includes('vr-fallback') && r.text.includes('imageUrl(product.image)'));
-  check('camadas: ingredientes por palavra-chave, selo sem camada',
-    r.text.includes('CAMADAS_POR_SEGMENTO') && r.text.includes('camadaDoAdicional')
-    && r.text.includes('vr-selo'));
-  check('camadas: escala por tamanho, ml, duplo e adicionais',
-    r.text.includes('escalaDoModelo') && r.text.includes('ehAdicionalDeTamanho')
-    && r.text.includes('escalaPorMl') && r.text.includes('adicionais * 0.02'));
-  check('camadas: oregano e batata frita mapeados em pizzaria e hamburgueria',
-    (r.text.match(/\[\/oregano\/, 'oregano'\]/g) || []).length === 2
-    && (r.text.match(/\[\/batata frita\|fritas\|batata\/, 'fritas'\]/g) || []).length === 2);
-  check('camadas: dica e aria de inclinar; versao atualizada',
-    r.text.includes('Arraste para inclinar') && r.text.includes('Produto montado em camadas')
-    && r.text.includes("VISUAL_VERSION = '20261223aa'"));
+  check('montagem: carga preguiçosa, forma pelo nome do produto e foto quando não há montagem',
+    r.text.includes('carregarMontagem') && r.text.includes('formaDaComida') && r.text.includes('lancheTemImagem')
+    && r.text.includes('product-photo') && r.text.includes('imageUrl(product.image)') && !/comida3d|three/.test(r.text));
+  check('adicionais: lista desenhada ao abrir, com e sem etapas',
+    /desenharTamTopo\(\);\s+if \(montarPorEtapas\) desenharMontador\(\);\s+else desenharGradeSimples\(\);\s+document/.test(r.text));
   check('montador: etapas por nicho com adicionais reais mapeados por palavra-chave',
     r.text.includes('ETAPAS_POR_SEGMENTO') && r.text.includes('etapaDoAdicional')
     && r.text.includes("titulo: 'Pão'") && r.text.includes("titulo: 'Carne'")
@@ -1293,56 +1302,18 @@ try {
     && r.text.includes('pilulaTamanho') && r.text.includes('data-tamanho')
     && r.text.includes('produto-rodape'));
   r = await req('GET', '/cliente/style.css');
-  check('montador premium: fundo azul-marinho, grade de circulos, botao laranja grande',
-    r.text.includes('#0a1430') && r.text.includes('.ing-grade')
+  check('montador: fundo claro aprovado, grade de circulos, botao grande',
+    r.text.includes('#f3e6d2') && !r.text.includes('#0a1430') && r.text.includes('.ing-grade')
     && r.text.includes('.tam-pilula') && r.text.includes('.produto-add')
     && !r.text.includes('#e7e7ea'));
   r = await req('GET', '/cliente/app.js');
-  check('montador: ordem de empilhamento por etapa enviada ao visualizador',
-    r.text.includes('ordemDeEmpilhamento') && r.text.includes('ordemDoAdicional'));
   check('montador reel: massa crua, molho em espiral, queijo ralado, tamanho no topo, progresso',
     r.text.includes('ehProdutoMontador') && r.text.includes('circuloVirtual')
-    && r.text.includes('molhoEspiral') && r.text.includes('queijoRalado')
     && r.text.includes('tam-topo') && r.text.includes('montador-progresso')
     && r.text.includes('sincronizarMontagem'));
-  r = await req('GET', '/cliente/camadas-v2.js');
-  check('camadas: estrutura sempre por baixo, ordem canonica de montagem',
-    r.status === 200 && r.text.includes('ESTRUTURA') && r.text.includes('ORDEM_CAMADA')
-    && r.text.includes('mountCamadas') && !r.text.includes('THREE'));
-  check('camadas: ingrediente cai e pousa, excluido sobe e sai',
-    r.text.includes("'cam-cai'") && r.text.includes("'cam-sai'")
-    && r.text.includes('animationDelay'));
-  check('camadas: arrastar inclina o conjunto sem separar ingredientes, pinca/rolagem zoom, centralizar',
-    r.text.includes('inclinacaoY') && r.text.includes('* 1.5')
-    && r.text.includes('distanciaPinca')
-    && r.text.includes("'wheel'") && r.text.includes('data-vr-zoom')
-    && r.text.includes('data-vr-reset') && r.text.includes('function centralizar()'));
-  check('camadas: gesto fisico 1:1 com inercia e retorno elastico, sem transition travando',
-    r.text.includes('MAX_Y = 14') && r.text.includes('passoFisica')
-    && r.text.includes('requestAnimationFrame(passoFisica)')
-    && r.text.includes('limiteSuave') && r.text.includes('velY')
-    && r.text.includes('transition:none')
-    && !r.text.includes('transition:transform 0.18s')
-    && r.text.includes('cam-brilho') && r.text.includes('function renderizar()'));
-  check('camadas: foto de espera some ao montar, nunca sobrepoe a montagem',
-    r.text.includes("querySelector('.vr-fallback')") && r.text.includes('fotoEspera.remove()')
-    && r.text.includes('dataset.camada'));
-  check('camadas: palco escuro premium e geometria inline, imune a CSS antigo em cache',
-    r.text.includes('radial-gradient(circle at 50% 46%,rgba(255,122,26,0.22)')
-    && r.text.includes('mix-blend-mode:normal') && r.text.includes('opacity:1'));
-  r = await req('GET', '/cliente/style.css');
-  check('camadas: nenhum mix-blend-mode no visualizador (Samsung Internet)',
-    !r.text.includes('mix-blend-mode: multiply') && !r.text.includes('mix-blend-mode:multiply'));
-  check('camadas: fallback escondido no vr-pronto e canvas acima dele',
-    r.text.includes('.visual-realista.vr-pronto .vr-fallback { display: none !important; }')
-    && r.text.includes('.vr-canvas { position: absolute; inset: 0; touch-action: none; z-index: 2; }'));
-  check('camadas: palco escuro, pilha de fotos e animacao de queda',
-    r.text.includes('.visual-realista') && r.text.includes('#0a1430')
-    && r.text.includes('.cam-pilha') && r.text.includes('@keyframes cam-cai')
-    && !r.text.includes('.vr-base-alt'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versao nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261223aa') && r.text.includes('/cliente/style.css?v=20261223aa'));
+    && r.text.includes('/cliente/app.js?v=20261225b') && r.text.includes('/cliente/style.css?v=20261225b'));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 
@@ -1413,10 +1384,9 @@ try {
     r = await req('GET', '/painel/app.js');
     check('painel: campo o que ja vem no produto',
       r.text.includes('O que já vem no produto') && r.text.includes('pfBase'));
-    r = await req('GET', '/cliente/camadas-v2.js');
-    check('camadas: ingredientes base montam e excluem no visual',
-      r.text.includes('baseIngredients') && r.text.includes('removidos')
-      && r.text.includes('ESTRUTURA'));
+    r = await req('GET', '/cliente/app.js');
+    check('montagem: ingredientes base montam e excluem no visual',
+      r.text.includes('ingredientesDoVisual') && r.text.includes('!removidos.has(n)'));
   }
 
 

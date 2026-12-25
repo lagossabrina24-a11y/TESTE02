@@ -4,16 +4,11 @@
  *    texto — o repositório não carrega binários) para public/cliente/assets/.
  *    O arquivo é lido como TEXTO e interpretado por expressão regular;
  *    nenhum código dele é executado.
- * O visual do produto é o modelo 3D (three.js) com texturas
- * fotorrealistas embutidas em texto nos arquivos
- * public/cliente/visual-<segmento>.js (carregados sob demanda ao
- * abrir o produto). O build copia o three.module.min.js da
- * dependência para public/cliente/ (texto, carga preguiçosa).
  *
  * Procura o assets-data.js em: ./src/, ../src/ (mesmo repositório da versão
  * Node) e ../cardapio-digital-externo/src/ (workspace local).
  */
-import { readFile, writeFile, mkdir, copyFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,17 +51,3 @@ if (!count) {
   process.exit(1);
 }
 console.log(`${count} fotos extraídas (${totalBytes} bytes) de ${sourcePath}`);
-
-/* O three.module.min.js importa ./three.core.min.js (build dividido
-   das versões novas): os DOIS arquivos precisam ir para public/cliente/,
-   senão o import() no navegador falha e o 3D nunca carrega. */
-const threeFiles = ['three.module.min.js', 'three.core.min.js'];
-if (threeFiles.every((f) => existsSync(path.join(root, 'node_modules', 'three', 'build', f)))) {
-  for (const f of threeFiles) {
-    await copyFile(path.join(root, 'node_modules', 'three', 'build', f), path.join(root, 'public', 'cliente', f));
-    console.log(`${f} copiado para public/cliente/`);
-  }
-} else {
-  console.error('three não instalado (npm install); modelo 3D ficaria sem biblioteca.');
-  process.exit(1);
-}

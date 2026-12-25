@@ -55,7 +55,7 @@ function ensurePizzaImages() {
   if (!pizzaImagesPromise) {
     pizzaImagesPromise = new Promise((resolve) => {
       const script = document.createElement('script');
-      script.src = '/cliente/pizza-images.js?v=20261223aa';
+      script.src = '/cliente/pizza-images.js?v=20261225a';
       script.onload = () => resolve();
       script.onerror = () => resolve();
       document.head.appendChild(script);
@@ -72,8 +72,18 @@ function menuNeedsPizzaImages(menu) {
 function plainText(s) {
   return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 }
+/* Na lista a foto aparece com 96 px: usa a versão leve (15 KB em vez de
+   200 KB) das fotos de exemplo. Foto enviada pelo dono vai como está. */
+function fotoDaLista(url) {
+  return url.replace(/^\/cliente\/assets\/([\w-]+)\.jpg$/, '/cliente/assets/mini/$1.webp');
+}
 function productImageUrl(product, categoryName) {
   if (product && product.image) return imageUrl(product.image);
+  if (product && product.builder) {
+    const segmento = segmentoDoProduto(product, categoryName);
+    if (segmento === 'hamburgueria') return '/cliente/assets/monte-hamburgueria.webp';
+    if (segmento !== 'pizzaria') return fotoDaCasa();
+  }
   const name = plainText(product && product.name);
   const cat = plainText(categoryName);
   const store = state.store || {};
@@ -88,7 +98,15 @@ function productImageUrl(product, categoryName) {
     if (/doce/.test(cat)) return demoPizzaData('doce') || '/cliente/assets/placeholder-drink.svg';
     return demoPizzaData('generica') || '/cliente/assets/placeholder-drink.svg';
   }
+  if (product && formaDaComida(product, categoryName) === 'lanche' && lancheTemImagem(product)) return '/cliente/assets/monte-hamburgueria.webp';
   return imageUrl(product && product.image);
+}
+/* "Monte seu açaí/prato" sem foto própria usa a de um produto da loja. */
+function fotoDaCasa() {
+  const outro = (state.menu ? state.menu.categories : [])
+    .filter((c) => !/bebida|suco|refrigerante/.test(plainText(c.name)))
+    .flatMap((c) => c.products).find((p) => p.image && !p.builder);
+  return outro ? imageUrl(outro.image) : '/cliente/assets/placeholder-dessert.svg';
 }
 function categoryNameOf(productId) {
   for (const cat of (state.menu ? state.menu.categories : [])) {
@@ -125,6 +143,7 @@ async function api(path, opts = {}) {
 function openSheet(html) {
   sheetContent.innerHTML = html;
   sheetBackdrop.hidden = false;
+  sheetContent.closest('.sheet').scrollTop = 0; /* não herda a rolagem do produto anterior */
   document.body.style.overflow = 'hidden';
 }
 function closeSheet() {
@@ -132,6 +151,7 @@ function closeSheet() {
   document.body.style.overflow = '';
   if (state.productView) { state.productView.dispose(); state.productView = null; }
   if (state.trackTimer) { clearInterval(state.trackTimer); state.trackTimer = null; }
+  if (state.menuNovo) { const f = state.menuNovo; state.menuNovo = null; f(); }
 }
 document.getElementById('sheetClose').addEventListener('click', closeSheet);
 sheetBackdrop.addEventListener('click', (e) => { if (e.target === sheetBackdrop) closeSheet(); });
@@ -183,22 +203,51 @@ async function renderStoreList() {
 }
 
 /* ---------- cardápio ---------- */
+/* O último cardápio visto abre na hora e é conferido por trás. O preço
+   que vale é sempre o do servidor, recalculado no pedido. */
+function cardapioGuardado(slug) {
+  try { return JSON.parse(localStorage.getItem(`menu:${slug}`) || 'null'); } catch { return null; }
+}
 async function renderMenu(slug) {
-  app.innerHTML = '<div class="loading">Carregando cardápio…</div>';
   state.cart = loadCart(slug);
-  try {
-    const menu = await api(`/api/stores/${encodeURIComponent(slug)}/menu`);
+  let naTela = '';
+  const mostrar = (menu, texto) => {
+    naTela = texto;
     state.menu = menu;
     state.store = menu.store;
     applyStoreTheme(menu.store);
     footer.textContent = `${menu.store.name} · cardápio digital`;
     drawMenu();
     if (menuNeedsPizzaImages(menu) && !window.DEMO_PIZZA_DATA) {
-      ensurePizzaImages().then(() => { if (state.menu === menu) drawMenu(); });
+      ensurePizzaImages().then(() => { if (state.menu === menu && sheetBackdrop.hidden) drawMenu(); });
     }
+  };
+  const antigo = cardapioGuardado(slug);
+  if (antigo && antigo.store && Array.isArray(antigo.categories)) mostrar(antigo, JSON.stringify(antigo));
+  else app.innerHTML = '<div class="loading">Carregando cardápio…</div>';
+  try {
+    const menu = await api(`/api/stores/${encodeURIComponent(slug)}/menu`);
+    const texto = JSON.stringify(menu);
+    try { localStorage.setItem(`menu:${slug}`, texto); } catch { /* sem espaço: segue sem guardar */ }
+    if (texto !== naTela) {
+      /* não troca a tela debaixo de um produto aberto */
+      if (naTela && !sheetBackdrop.hidden) { state.menuNovo = () => mostrar(menu, texto); } else mostrar(menu, texto);
+    }
+    prepararMotor();
   } catch (err) {
+    try { localStorage.removeItem(`menu:${slug}`); } catch { /* ok */ }
     app.innerHTML = `<div class="glass"><h1 style="margin-top:0">Cardápio indisponível</h1><p>${esc(err.message)}</p><p><a href="/" style="color:var(--accent-2)">Ver outras lojas</a></p></div>`;
   }
+}
+/* Com o cardápio na tela e o aparelho livre, já baixa a montagem: o
+   primeiro lanche abre sem espera. Só em loja que vende lanche, e
+   respeitando o modo de economia de dados. */
+function prepararMotor() {
+  if (navigator.connection && navigator.connection.saveData) return;
+  const temLanche = state.menu.categories.some((c) => c.products.some((p) => (p.builder ? segmentoDoProduto(p, c.name) === 'hamburgueria' : formaDaComida(p, c.name) === 'lanche')));
+  if (!temLanche) return;
+  const quandoLivre = window.requestIdleCallback || ((f) => setTimeout(f, 1200));
+  quandoLivre(() => carregarMontagem().then((m) => m && m.preparar(['Queijo', 'Alface']).catch(() => {})), { timeout: 4000 });
 }
 
 function loadCart(slug) {
@@ -220,12 +269,13 @@ function drawMenu() {
     ${storeHero(s)}
     ${s.isOpen ? '' : '<div class="closed-banner" role="status">A loja está fechada no momento. Você pode ver o cardápio, mas os pedidos voltam quando ela abrir.</div>'}
     <input class="search" id="search" type="search" placeholder="Buscar no cardápio…" value="${esc(state.search)}">
-    ${cats.length ? cats.map((cat) => `
-      <h2 class="cat-title">${esc(cat.name)}</h2>
+    ${cats.length > 1 ? `<nav class="cat-abas" id="catAbas" aria-label="Categorias">${cats.map((cat, i) => `<button type="button" class="cat-aba ${i ? '' : 'ativa'}" data-cat="${i}">${esc(cat.name)}</button>`).join('')}</nav>` : ''}
+    ${cats.length ? cats.map((cat, i) => `
+      <h2 class="cat-title" id="cat-${i}">${esc(cat.name)}</h2>
       <div class="product-grid ${s.productLayout === 'grade' ? 'layout-grade' : 'layout-lista'}">
         ${cat.products.map((p) => `
           <button class="product-card ${p.builder ? 'monte-card' : ''} ${p.available ? '' : 'unavailable'}" type="button" data-product="${p.id}" ${p.available ? '' : 'disabled'}>
-            <img src="${esc(productImageUrl(p, cat.name))}" alt="${esc(p.name)}" loading="lazy">
+            <img src="${esc(fotoDaLista(productImageUrl(p, cat.name)))}" alt="${esc(p.name)}" loading="lazy" decoding="async">
             <span class="info">
               <h3>${esc(p.name)}${p.builder ? ' <span class="monte-selo">Monte do seu jeito</span>' : ''}</h3>
               <p>${esc(p.description)}</p>
@@ -246,7 +296,34 @@ function drawMenu() {
   app.querySelectorAll('[data-product]').forEach((btn) => {
     btn.addEventListener('click', () => openProduct(btn.dataset.product));
   });
+  ligarAbasDeCategoria();
   updateCartBar();
+}
+/* Abas de categoria: tocar rola até ela; rolar acende a aba certa. */
+let observadorCategorias = null;
+function ligarAbasDeCategoria() {
+  if (observadorCategorias) observadorCategorias.disconnect();
+  const barra = document.getElementById('catAbas');
+  if (!barra) return;
+  let travaAte = 0;
+  const acender = (i) => {
+    barra.querySelectorAll('.cat-aba').forEach((b) => b.classList.toggle('ativa', b.dataset.cat === String(i)));
+    const aba = barra.querySelector('.ativa');
+    if (aba) barra.scrollTo({ left: aba.offsetLeft - barra.clientWidth / 2 + aba.clientWidth / 2, behavior: 'smooth' });
+  };
+  barra.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cat]');
+    if (!b) return;
+    travaAte = Date.now() + 900;
+    acender(b.dataset.cat);
+    document.getElementById(`cat-${b.dataset.cat}`).scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  observadorCategorias = new IntersectionObserver((itens) => {
+    if (Date.now() < travaAte) return;
+    const visivel = itens.find((k) => k.isIntersecting);
+    if (visivel) acender(visivel.target.id.slice(4));
+  }, { rootMargin: '-120px 0px -65% 0px' });
+  app.querySelectorAll('.cat-title').forEach((t) => observadorCategorias.observe(t));
 }
 
 
@@ -327,19 +404,42 @@ function updateCartBar() {
   bar.onclick = openCheckout;
 }
 
-/* ---------- produto montado em camadas ----------
-   Composição fotorrealista em camadas (camadas.js, carregado sob
-   demanda só ao abrir o produto): cada ingrediente é uma foto com
-   transparência do pack do segmento (visual-<segmento>.js),
-   empilhada com profundidade em fundo neutro claro. Arrastar
-   inclina o conjunto com parallax, pinça/rolagem dá zoom e
-   Centralizar volta. Ingrediente adicionado CAI de cima e pousa
-   (3 ovos = 3 quedas), excluído sobe e sai, e o conjunto aumenta/
-   diminui com o tamanho escolhido. O 3D procedural foi abandonado
-   (rejeitado no aparelho). Segmento automático (loja/produto/
-   categoria); foto própria do dono é prioridade na lista e
-   fallback enquanto as camadas carregam. */
-const VISUAL_VERSION = '20261223aa';
+/* ---------- montagem do lanche ----------
+   montagem.js (baixado só quando precisa) empilha imagens realistas dos
+   ingredientes: cada adicional tocado cai no lanche (3 ovos = 3 quedas);
+   tirado, sai. Ingrediente que ainda não tem imagem aparece só com nome
+   e preço. Pizza, açaí e pratos usam a foto do produto até ganharem as
+   próprias imagens. */
+const VISUAL_VERSION = '20261225b';
+const FORMAS_DE_COMIDA = [
+  ['bebida', /refrigerante|\bsucos?\b|\bagua\b|cerveja|\blata\b|guarana|coca|long neck|chopp|drink|caipirinha|\bcha\b|\bcafe\b/],
+  ['hotdog', /hot ?dog|cachorro.?quente|dogao/],
+  ['copo', /milk.?shake|vitamina|smoothie|frappe|acai.*(copo|\d{3} ?ml)|copo.*acai|sorvete|sundae|casquinha/],
+  ['tigela', /acai|cupuacu/],
+  ['pizza', /pizza|esfiha/],
+  ['sushi', /sushi|sashimi|temaki|uramaki|hossomaki|hot roll|niguiri|japones/],
+  ['lanche', /burger|hamburg|smash|lanche|sanduiche|\bx[- ]|misto quente|beirute|bauru/],
+  ['porcao', /porcao|fritas|batatas? frita|onion|nugget|coxinha|bolinho|croquete|pastel|pasteis|salgad|isca|mandioca frita|polenta frita|aneis de/],
+  ['massa', /macarr|espaguete|spaghetti|nhoque|lasanha|talharim|penne|yakisoba|ravioli|fettuccine/],
+  ['sobremesa', /brownie|\bbolos?\b|torta|pudim|mousse|petit gateau|cheesecake|sobremesa/],
+  ['marmita', /marmita|marmitex|quentinha/],
+  ['prato', /prato|almoco|janta|executivo|refeicao|\bpf\b|strogonoff|estrogonofe|feijoada|parmegiana|churrasco|grelhad|\bfile\b|\bbife\b|peixe|arroz|salada|picanha|omelete/],
+];
+function formaDaComida(product, categoryName) {
+  const nome = plainText(product && product.name); const cat = plainText(categoryName);
+  /* o nome manda; "Brownie com Sorvete" é brownie, não sorvete */
+  const achadas = FORMAS_DE_COMIDA.map(([forma, re]) => [forma, nome.search(re)]).filter(([, i]) => i >= 0);
+  if (achadas.length) return achadas.sort((a, b) => a[1] - b[1])[0][0];
+  for (const [forma, re] of FORMAS_DE_COMIDA) if (re.test(cat)) return forma;
+  if (/bebida/.test(cat)) return 'bebida';
+  if (product && product.modelKind === 'burger') return 'lanche';
+  if (product && ['drink', 'dessert'].includes(product.modelKind)) return null;
+  return { hamburgueria: 'lanche', pizzaria: 'pizza', acaiteria: 'tigela', restaurante: 'prato' }[segmentoDoProduto(product, categoryName)] || null;
+}
+const SEGMENTO_DA_FORMA = {
+  lanche: 'hamburgueria', hotdog: 'hamburgueria', pizza: 'pizzaria', tigela: 'acaiteria', copo: 'acaiteria',
+  prato: 'restaurante', marmita: 'restaurante',
+};
 function segmentoDoProduto(product, categoryName) {
   const loja = state.store || {};
   const prod = plainText(product && product.name);
@@ -355,60 +455,10 @@ function segmentoDoProduto(product, categoryName) {
   if (loja.kind === 'restaurante') return 'restaurante';
   return 'generico';
 }
-const CAMADAS_POR_SEGMENTO = {
-  hamburgueria: [
-    [/pao|brioche|australiano/, 'pao'],
-    [/carne|hamburguer|blend|file/, 'carne'],
-    [/ovo/, 'ovo'], [/bacon/, 'bacon'],
-    [/queijo|cheddar|mussarela|catupiry|requeijao/, 'queijo'],
-    [/tomate/, 'tomate'], [/alface|salada/, 'alfaceTomate'], [/cebola/, 'cebola'],
-    [/molho|maionese|barbecue|ketchup|mostarda/, 'molho'],
-    [/oregano/, 'oregano'], [/batata frita|fritas|batata/, 'fritas'],
-  ],
-  pizzaria: [
-    [/massa/, 'massa'], [/molho/, 'molho'],
-    [/cebola/, 'cebola'], [/azeitona/, 'azeitona'], [/presunto/, 'presunto'],
-    [/tomate/, 'tomate'], [/manjericao/, 'manjericao'], [/pimentao/, 'pimentao'],
-    [/cogumelo|champignon/, 'cogumelo'], [/pimenta/, 'oregano'],
-    [/borda/, 'borda'], [/catupiry|requeijao|cream cheese/, 'catupiry'],
-    [/bacon/, 'bacon'], [/ovo/, 'ovo'], [/palmito/, 'palmito'],
-    [/carne moida|carne/, 'carneMoida'],
-    [/calabresa|pepperoni|lombo|salame/, 'calabresa'],
-    [/frango/, 'frango'], [/milho|ervilha/, 'milho'],
-    [/queijo|mussarela|parmesao|cheddar|gorgonzola|provolone/, 'queijo'],
-    [/oregano/, 'oregano'], [/batata frita|fritas|batata/, 'fritas'],
-  ],
-  acaiteria: [
-    [/acai/, 'acai'],
-    [/morango/, 'morango'], [/banana/, 'banana'],
-    [/granola|aveia|pacoca|castanha|amendoim/, 'granola'],
-    [/leite ninho|leite condensado|ninho|condensado/, 'leite'],
-    [/chocolate|nutella|brigadeiro|calda|ovomaltine/, 'chocolate'],
-  ],
-  restaurante: [
-    [/arroz/, 'arroz'], [/feijao/, 'feijao'], [/carne|bife|file|linguica/, 'carne'],
-    [/fritas|batata/, 'fritas'], [/ovo/, 'ovo'],
-    [/salada|alface|tomate|vinagrete/, 'salada'], [/farofa/, 'farofa'],
-    [/frango/, 'frango'],
-  ],
-  generico: [
-    [/massa/, 'massa'], [/molho/, 'molho'], [/cebola/, 'cebola'],
-    [/calabresa|bacon|presunto/, 'calabresa'], [/frango/, 'frango'],
-    [/chocolate|nutella|brigadeiro/, 'chocolate'],
-    [/fritas|batata/, 'fritas'], [/queijo|cheddar|mussarela/, 'queijo'],
-  ],
-};
-function camadaDoAdicional(segmento, nomeAdicional) {
-  const nome = plainText(nomeAdicional);
-  for (const [padrao, camada] of (CAMADAS_POR_SEGMENTO[segmento] || [])) {
-    if (padrao.test(nome)) return camada;
-  }
-  return null;
-}
 /* ---------- montador passo a passo ----------
    Referência da Sabrina (reels do app Carte, "Build your burger"):
    etapas claras (Pão → Carne → Queijo → Adicionais → Molho), a cada
-   toque a camada cai e empilha no modelo 3D, que vai ficando alto,
+   toque a camada cai e empilha no lanche, que vai ficando alto,
    e o preço atualiza na hora. Os itens de cada etapa são os
    adicionais REAIS da loja, mapeados por palavra-chave — nenhum
    preço é inventado e adicional sem etapa conhecida cai em
@@ -470,9 +520,7 @@ function etapaDoAdicional(segmento, nomeAdicional) {
   }
   return 'adicionais';
 }
-/* Etapas que têm itens reais nesta loja (etapa vazia some do fluxo) e
-   a ordem de empilhamento no modelo: a camada da etapa anterior fica
-   embaixo da seguinte, como montar de verdade. */
+/* Etapas que têm itens reais nesta loja (etapa vazia some do fluxo). */
 function etapasDoProduto(segmento, product, montador) {
   const definicoes = ETAPAS_POR_SEGMENTO[segmento] || ETAPAS_POR_SEGMENTO.generico;
   return definicoes
@@ -488,128 +536,90 @@ function etapasDoProduto(segmento, product, montador) {
       && (etapa.itens.length
         || (montador && segmento === 'pizzaria' && ['molho', 'queijo'].includes(etapa.id))));
 }
-/* Produto "monte" (ou so com a estrutura cadastrada) monta etapa a
-   etapa a partir da massa crua; produto pronto do cardapio (ex.:
-   Calabresa) abre ja montado com o que ja vem. */
-function ehProdutoMontador(segmento, product) {
-  if (/monte|montar|montagem|do seu jeito/.test(plainText(product.name))) return true;
-  const base = Array.isArray(product.baseIngredients) ? product.baseIngredients : [];
-  if (segmento === 'pizzaria' && base.length
-    && base.every((n) => ['massa', 'molho', 'queijo'].includes(camadaDoAdicional(segmento, n)))) return true;
-  return false;
-}
-function ordemDeEmpilhamento(segmento, product) {
-  const etapas = etapasDoProduto(segmento, product);
-  const ordem = {};
-  etapas.forEach((etapa) => etapa.itens.forEach((a) => { ordem[a.id] = etapa.indice; }));
-  return (addon) => (ordem[addon.id] ?? 99);
+/* "Monte sua pizza/lanche/açaí" monta etapa a etapa; produto pronto do
+   cardápio abre já montado, com o próprio nome no título. */
+function ehProdutoMontador(product) {
+  return !!product.builder || /monte|montar|montagem|do seu jeito/.test(plainText(product.name));
 }
 function ehAdicionalDeTamanho(nome) {
   return /tamanho/.test(nome)
     || /^(pequena|media|grande|familia|gigante|broto)\b/.test(nome)
     || /\b(pizza|acai|copo|porcao)\s+(pequena|media|grande|familia|gigante)\b/.test(nome);
 }
-function escalaPorMl(ml) {
-  if (ml <= 300) return 0.86;
-  if (ml <= 400) return 0.95;
-  if (ml <= 500) return 1.04;
-  if (ml <= 700) return 1.14;
-  return 1.24;
-}
-/* O modelo aumenta ou diminui conforme a seleção: tamanho escolhido
-   (inclusive adicional "Tamanho Média/Grande"), volume em ml, lanche
-   simples/duplo/triplo e um crescimento suave por adicional empilhado. */
-function escalaDoModelo(product, chosen) {
-  let escala = 1;
-  let escalaMl = null;
-  let adicionais = 0;
-  const nomeProduto = plainText(product.name);
-  const mlProduto = /(\d{3,4})\s*ml/.exec(nomeProduto);
-  if (mlProduto) escalaMl = escalaPorMl(Number(mlProduto[1]));
-  if (/triplo/.test(nomeProduto)) escala *= 1.22;
-  else if (/duplo/.test(nomeProduto)) escala *= 1.12;
-  else if (/\bsimples\b/.test(nomeProduto)) escala *= 0.94;
-  for (const addon of product.addons) {
-    const qty = chosen[addon.id] || 0;
-    if (!qty) continue;
-    const nome = plainText(addon.name);
-    const ml = /(\d{3,4})\s*ml/.exec(nome);
-    if (ml) { escalaMl = escalaPorMl(Number(ml[1])); continue; }
-    if (ehAdicionalDeTamanho(nome)) {
-      if (/extra grande|gigante|familia/.test(nome)) escala *= 1.3;
-      else if (/grande/.test(nome)) escala *= 1.2;
-      else if (/media/.test(nome)) escala *= 1.02;
-      else if (/pequena|broto/.test(nome)) escala *= 0.84;
-      continue;
-    }
-    if (/carne extra|hamburguer extra|file extra|proteina extra/.test(nome)) escala *= 1 + 0.08 * qty;
-    adicionais += qty;
+let montagemPromise = null;
+let montador = null;
+function carregarMontagem() {
+  if (!montagemPromise) {
+    const baixar = () => import(`/cliente/montagem.js?v=${VISUAL_VERSION}`);
+    montagemPromise = baixar()
+      .catch(() => new Promise((ok) => { setTimeout(ok, 1200); }).then(() => import(`/cliente/montagem.js?v=${VISUAL_VERSION}b`)))
+      .then((m) => { montador = m; return m; })
+      .catch(() => { montagemPromise = null; return null; });
   }
-  if (escalaMl !== null) escala *= escalaMl;
-  escala *= 1 + Math.min(0.14, adicionais * 0.02);
-  return Math.max(0.72, Math.min(1.45, escala));
+  return montagemPromise;
 }
-function carregarScript(src) {
-  /* Tenta de novo uma vez: falha de rede/deploy não pode deixar o
-     visualizador travado na foto para sempre. */
-  return new Promise((resolve) => {
-    let tentativas = 0;
-    const tentar = () => {
-      tentativas++;
-      const script = document.createElement('script');
-      script.src = src;
-      script.onload = () => resolve(true);
-      script.onerror = () => {
-        if (tentativas < 2) setTimeout(tentar, 1200);
-        else resolve(false);
-      };
-      document.head.appendChild(script);
-    };
-    tentar();
-  });
+/* Lanche de frango, peixe, calabresa... ainda não tem imagem do recheio:
+   mostrar carne no lugar enganaria o cliente, então fica a foto. */
+const OUTRO_RECHEIO = /frango|chicken|peixe|tilapia|calabresa|linguica|salsicha|pernil|atum|camarao|soja|vegetarian|vegan|falafel|grao de bico|mortadela|presunto|misto quente|queijo quente|carne (seca|de sol|louca|desfiada)|desfiad|cupim|bauru|beirute|natural/;
+function lancheTemImagem(product) {
+  if (product.builder) return true;
+  const base = plainText((product.baseIngredients || []).join(', '));
+  const nome = plainText(product.name);
+  const detalhes = `${base} ${plainText(product.description)}`;
+  if (OUTRO_RECHEIO.test(nome)) return false;
+  return !OUTRO_RECHEIO.test(detalhes) || /carne|smash|blend|hamburguer/.test(detalhes);
 }
-const visualPackPromises = {};
-function ensureVisualPack(segmento) {
-  if (window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento]) return Promise.resolve();
-  if (!visualPackPromises[segmento]) {
-    visualPackPromises[segmento] = carregarScript(`/cliente/visual-${segmento}.js?v=${VISUAL_VERSION}`);
+/* Ingredientes que o lanche já traz: os cadastrados pelo dono ou os
+   citados no nome e na descrição. */
+function ingredientesDoVisual(product) {
+  const base = Array.isArray(product.baseIngredients) ? product.baseIngredients : [];
+  if (base.length) {
+    /* lista cadastrada sem pão ou carne reconhecidos: completa o desenho */
+    const tem = (t) => base.some((n) => montador.reconhecer(n) === t);
+    return [...(tem('pao') ? [] : ['Pão']), ...(tem('carne') ? [] : ['Carne']), ...base];
   }
-  return visualPackPromises[segmento];
+  const citados = product.builder ? [] : `${product.name}, ${product.description || ''}`
+    .split(/,|\bcom\b|\be\b|\/|\+|\bx-|\s-\s|[()]/i).map((n) => n.trim()).filter((n) => montador.reconhecer(n));
+  const tipos = new Set(); const lista = [];
+  const por = (nome) => { const t = montador.reconhecer(nome); if (!tipos.has(t)) { tipos.add(t); lista.push(nome); } };
+  por('Pão'); por('Carne'); citados.forEach(por);
+  const temQueijo = ['queijo', 'prato', 'mussarela'].some((t) => tipos.has(t));
+  /* sem descrição, o lanche comum leva queijo; com descrição, vale o que está escrito */
+  if (!temQueijo && (product.builder || lista.length <= 2 || /\bx[- ]/.test(plainText(product.name)))) por('Queijo');
+  return lista;
 }
-let camadasPromise = null;
-function ensureCamadas() {
-  if (window.mountCamadas) return Promise.resolve();
-  if (!camadasPromise) {
-    camadasPromise = carregarScript(`/cliente/camadas-v2.js?v=${VISUAL_VERSION}`);
-  }
-  return camadasPromise;
+function especificacaoDaMontagem(product, chosen, removidos) {
+  const nome = plainText(product.name);
+  const andares = /tripl/.test(nome) ? 3 : /dupl|double/.test(nome) ? 2 : 1;
+  const nCarnes = /\b([2-4]|dois|duas|tres)\s+(carnes|hamburgueres|smashs|smash|blends|burgers)/.exec(plainText(`${product.name} ${product.description || ''}`));
+  const carnes = nCarnes ? Number(nCarnes[1]) || (nCarnes[1] === 'tres' ? 3 : 2) : andares;
+  const itens = ingredientesDoVisual(product).filter((n) => !removidos.has(n)).map((n) => (
+    { id: `base:${n}`, nome: n, qtd: montador.reconhecer(n) === 'carne' ? carnes : ['queijo', 'prato', 'mussarela'].includes(montador.reconhecer(n)) ? andares : 1, adicional: false }));
+  for (const a of product.addons) if (chosen[a.id]) itens.push({ id: `extra:${a.id}`, nome: a.name, qtd: chosen[a.id], adicional: true });
+  return { itens, semPao: [...removidos].some((n) => montador.reconhecer(n) === 'pao') };
 }
-function mountProduto3D(container, product, categoryName, segmento, chosen, removidos, montagem) {
+function mountMontagem(container, product, chosen, removidos) {
   const selosEl = container.querySelector('.vr-selos');
   let view = null;
   let disposed = false;
-  Promise.all([ensureVisualPack(segmento), ensureCamadas()]).then(() => {
+  /* adicional escolhido que ainda não tem imagem: aparece escrito */
+  const mostrarSelos = () => {
+    selosEl.innerHTML = view.estado().semImagem.map((texto) => `<span class="vr-selo">${esc(texto)}</span>`).join('');
+  };
+  const semVisual = () => { container.classList.add('vr-semvisual'); };
+  carregarMontagem().then(async (m) => {
     if (disposed || !container.isConnected) return;
-    if (!window.mountCamadas) {
-      container.classList.add('vr-sem3d');
-      const dica = container.querySelector('.vr-dica');
-      if (dica) dica.textContent = 'Visual não carregou agora — feche e abra o produto de novo.';
-      return;
-    }
-    const pack = window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento];
-    view = window.mountCamadas(container, {
-      segmento, pack, product, chosen, removidos: removidos || new Set(), montagem: montagem || null,
-      fotoUrl: product.image ? imageUrl(product.image) : '',
-      camadaDoAdicional, escalaDoModelo,
-      ordemDoAdicional: ordemDeEmpilhamento(segmento, product),
-      onSelos(selos) {
-        selosEl.innerHTML = selos.map((texto) => `<span class="vr-selo">${esc(texto)}</span>`).join('');
-      },
-    });
+    if (!m) { semVisual(); return; }
+    try {
+      const v = await m.montar(container, especificacaoDaMontagem(product, chosen, removidos));
+      if (disposed) { v.destruir(); return; }
+      view = v; view.atualizar(especificacaoDaMontagem(product, chosen, removidos)).then(mostrarSelos);
+      m.preparar(product.addons.map((a) => a.name)).catch(() => {});
+    } catch (err) { console.error(err); semVisual(); }
   });
   return {
-    update() { if (view) view.update(); },
-    dispose() { disposed = true; if (view) view.dispose(); },
+    update() { if (view) view.atualizar(especificacaoDaMontagem(product, chosen, removidos)).then(() => { if (!disposed) mostrarSelos(); }); },
+    dispose() { disposed = true; if (view) view.destruir(); },
   };
 }
 function openProduct(productId) {
@@ -620,12 +630,16 @@ function openProduct(productId) {
   const ingredientesBase = Array.isArray(product.baseIngredients) ? product.baseIngredients : [];
   let qty = 1;
   const categoryName = categoryNameOf(product.id);
-  const segmento = segmentoDoProduto(product, categoryName);
-  const ehBebida = /bebida|refrigerante|suco|agua|cerveja/.test(plainText(`${product.name} ${categoryName}`));
-  const mostrarVisual = !!product.image || !ehBebida;
-  /* Montador passo a passo só onde há modelo 3D e adicionais reais;
+  const segmentoLoja = segmentoDoProduto(product, categoryName);
+  const formaDoBuilder = { hamburgueria: 'lanche', pizzaria: 'pizza', acaiteria: 'tigela', restaurante: 'prato' };
+  const forma = product.builder ? formaDoBuilder[segmentoLoja] : formaDaComida(product, categoryName);
+  const segmento = (forma && SEGMENTO_DA_FORMA[forma]) || (forma ? 'generico' : segmentoLoja);
+  /* bebida pronta e item que não dá para identificar ficam com a foto */
+  const mostrarVisual = !!forma && forma !== 'bebida';
+  const temMontagem = forma === 'lanche' && lancheTemImagem(product);
+  /* Montador passo a passo só onde há etapas e adicionais reais;
      bebida/sem visual mantém a lista simples de sempre. */
-  const ehMontador = mostrarVisual && ehProdutoMontador(segmento, product);
+  const ehMontador = mostrarVisual && ehProdutoMontador(product);
   /* Estado visual da montagem etapa a etapa (reel): nivel 0 = massa
      crua/tigela vazia/prato vazio, 1 = molho espalhado/acai na
      tigela, 2 = queijo ralado por cima; final = pao de cima fecha. */
@@ -649,23 +663,20 @@ function openProduct(productId) {
   }
   openSheet(`
     <div class="produto-tela">
-    <div class="produto-kicker">${esc(state.store ? state.store.name : '')}${montarPorEtapas ? ' · monte do seu jeito' : ''}</div>
-    <h2 class="produto-titulo">${tituloDuasCores(montarPorEtapas ? TITULO_MONTADOR[segmento] : product.name)}</h2>
-    <p class="produto-sub">${montarPorEtapas && plainText(product.name) !== plainText(TITULO_MONTADOR[segmento]) ? `${esc(product.name)} · ` : ''}${esc(product.description)}</p>
+    <div class="produto-kicker">${esc(state.store ? state.store.name : '')}</div>
+    <h2 class="produto-titulo">${tituloDuasCores(ehMontador ? TITULO_MONTADOR[segmento] : product.name)}</h2>
+    <p class="produto-sub">${esc(product.description)}</p>
     ${itensTamanho.length ? '<div class="tam-topo" id="tamTopo" aria-label="Tamanho"></div>' : ''}
-    ${mostrarVisual ? `
-    <div class="visual-realista" id="visualRealista" data-segmento="${segmento}" role="img" aria-label="Produto montado em camadas: ${esc(product.name)}. Arraste para inclinar e ver as camadas, pinça para zoom">
+    ${temMontagem ? `
+    <div class="visual-realista" id="visualRealista" role="img" aria-label="Montagem do lanche: ${esc(product.name)}">
       <div class="vr-canvas" aria-hidden="true"></div>
-      <div class="vr-carregando" aria-hidden="true">Montando seu produto…</div>
-      <img class="vr-fallback" src="${esc(product.image ? imageUrl(product.image) : productImageUrl(product, categoryName))}" alt="${esc(product.name)}" draggable="false">
+      <img class="vr-fallback" src="${esc(productImageUrl(product, categoryName))}" alt="" draggable="false">
       <div class="vr-selos" aria-hidden="true"></div>
-      <div class="vr-controles">
-        <button type="button" data-vr-zoom="-1" aria-label="Diminuir zoom">−</button>
-        <button type="button" data-vr-reset>Centralizar</button>
-        <button type="button" data-vr-zoom="1" aria-label="Aumentar zoom">+</button>
-      </div>
-      <div class="vr-dica">Arraste para inclinar · pinça para zoom</div>
-    </div>` : `<img class="product-photo" src="${esc(productImageUrl(product, categoryName))}" alt="${esc(product.name)}">`}
+      <div class="vr-dica">Imagem ilustrativa</div>
+    </div>` : /\/placeholder-/.test(productImageUrl(product, categoryName)) ? '' /* sem foto: melhor nada do que um desenho */
+      : `<img class="product-photo" src="${esc(productImageUrl(product, categoryName))}" alt="${esc(product.name)}">`}
+    ${montarPorEtapas ? '<div class="montador" id="montador"></div>' : `
+    <div id="addonList"></div>`}
     ${ingredientesBase.length ? `
     <div class="base-ingredientes" id="baseIngredientes">
       <div class="montador-titulo">O que já vem</div>
@@ -677,8 +688,6 @@ function openProduct(productId) {
           </button>`).join('')}
       </div>
     </div>` : ''}
-    ${montarPorEtapas ? '<div class="montador" id="montador"></div>' : `
-    <div id="addonList"></div>`}
     <div class="field produto-obs">
       <label for="itemNote">Observação (ex.: sem cebola, ponto da carne)</label>
       <input id="itemNote" type="text" maxlength="200" placeholder="Opcional">
@@ -714,25 +723,20 @@ function openProduct(productId) {
     if (totalMontador) totalMontador.textContent = money(lineTotal());
     if (state.productView) state.productView.update();
   }
-  /* Foto do ingrediente no círculo: a própria camada fotorrealista
-     do pack do segmento, recortada em círculo. Sem camada conhecida,
-     círculo com a inicial — nunca quebra. */
-  function fotoIngrediente(a) {
-    const pack = window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento];
-    if (!pack || !pack.camadas) return '';
-    let chave = camadaDoAdicional(segmento, a.name);
-    if (chave === 'pao') chave = 'paoTopo';
-    return (chave && pack.camadas[chave]) || '';
+  /* Foto do ingrediente; sem foto ainda, um + simples. */
+  function fotoIngrediente(nome) {
+    const foto = segmento === 'hamburgueria' && montador ? montador.miniatura(nome) : '';
+    return foto
+      ? `<img src="${foto}" alt="" draggable="false">`
+      : '<span class="ing-inicial" aria-hidden="true">+</span>';
   }
   function circuloIngrediente(a) {
     const qtd = chosen[a.id] || 0;
-    const foto = fotoIngrediente(a);
     return `
       <div class="ing ${qtd ? 'escolhido' : ''}">
         <button type="button" class="ing-circulo" data-inc="${a.id}"
           aria-label="Adicionar ${esc(a.name)}" ${qtd >= a.maxQty ? 'disabled' : ''}>
-          ${foto ? `<img src="${foto}" alt="" draggable="false">`
-            : `<span class="ing-inicial" aria-hidden="true">${esc((a.name.trim()[0] || '+').toUpperCase())}</span>`}
+          ${fotoIngrediente(a.name)}
           ${qtd ? `<span class="ing-selo" aria-hidden="true">${qtd > 1 ? qtd : '✓'}</span>` : ''}
         </button>
         ${qtd ? `<button type="button" class="ing-menos" data-dec="${a.id}" aria-label="Diminuir ${esc(a.name)}">−</button>` : ''}
@@ -746,15 +750,12 @@ function openProduct(productId) {
   /* Molho/queijo que ja vem incluido: circulo tocavel sem preco --
      o toque espalha o molho em espiral / derruba o queijo ralado. */
   function circuloVirtual(etapaId) {
-    const pack = window.VISUAL_REALISTA && window.VISUAL_REALISTA[segmento];
-    const chave = etapaId === 'molho' ? 'molhoEspiral' : 'queijoRalado';
-    const foto = pack && pack.camadas ? pack.camadas[chave] : '';
     const ativo = montagem && montagem.nivel >= (etapaId === 'molho' ? 1 : 2);
     const nome = etapaId === 'molho' ? 'Molho de tomate' : 'Mussarela ralada';
     return `<div class="ing-grade"><div class="ing ${ativo ? 'escolhido' : ''}">
       <button type="button" class="ing-circulo" data-virtual="${etapaId}"
         aria-label="${ativo ? 'Tirar' : 'Adicionar'} ${nome}" aria-pressed="${!!ativo}">
-        ${foto ? `<img src="${foto}" alt="" draggable="false">` : `<span class="ing-inicial" aria-hidden="true">${nome[0]}</span>`}
+        ${fotoIngrediente(nome)}
         ${ativo ? '<span class="ing-selo" aria-hidden="true">✓</span>' : ''}
       </button>
       ${ativo ? `<button type="button" class="ing-menos" data-virtual="${etapaId}" aria-label="Tirar ${nome}">−</button>` : ''}
@@ -919,14 +920,6 @@ function openProduct(productId) {
       chosen[id] = jaEscolhido ? 0 : 1;
       desenharTamTopo();
       if (montarPorEtapas) desenharMontador();
-  else desenharGradeSimples();
-  if (mostrarVisual) {
-    ensureVisualPack(segmento).then(() => {
-      if (document.getElementById('addToCart') !== addBtn) return;
-      if (montarPorEtapas) desenharMontador();
-      else desenharGradeSimples();
-    });
-  }
       refresh();
       return;
     }
@@ -985,6 +978,7 @@ function openProduct(productId) {
   });
   desenharTamTopo();
   if (montarPorEtapas) desenharMontador();
+  else desenharGradeSimples();
   document.getElementById('qtyInc').addEventListener('click', () => { qty = Math.min(50, qty + 1); document.getElementById('qtyMain').textContent = qty; refresh(); });
   document.getElementById('qtyDec').addEventListener('click', () => { qty = Math.max(1, qty - 1); document.getElementById('qtyMain').textContent = qty; refresh(); });
   addBtn.addEventListener('click', () => {
@@ -1001,9 +995,16 @@ function openProduct(productId) {
   });
   refresh();
 
-  if (mostrarVisual) {
+  if (temMontagem) {
     const container = document.getElementById('visualRealista');
-    if (container) state.productView = mountProduto3D(container, product, categoryName, segmento, chosen, removidos, montagem);
+    if (container) state.productView = mountMontagem(container, product, chosen, removidos);
+  }
+  /* abriu antes de as fotos dos ingredientes chegarem: redesenha uma vez */
+  if (segmento === 'hamburgueria' && !montador) {
+    carregarMontagem().then((m) => {
+      if (!m || document.getElementById('addToCart') !== addBtn) return;
+      if (montarPorEtapas) desenharMontador(); else if (mostrarVisual) desenharGradeSimples();
+    });
   }
 }
 
