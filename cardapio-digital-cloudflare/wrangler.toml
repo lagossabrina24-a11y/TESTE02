@@ -63,6 +63,7 @@ enabled = true
 # pedidos de teste nunca se misturarem com os do site real. O Worker cria
 # as tabelas e as lojas de exemplo sozinho na primeira visita.
 [previews.vars]
+GERADOR_HASH = "d86584fa25f923e4f062007af9424574fa9549555f51998fd53cae8cf295ed24"
 PUBLIC_TEST = "true"
 SERVICE_MODE = "single"
 TZ_NAME = "America/Sao_Paulo"

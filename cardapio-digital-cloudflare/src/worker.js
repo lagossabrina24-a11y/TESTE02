@@ -17,6 +17,7 @@
  * rotas de página e da API passam por aqui (run_worker_first).
  */
 import { handleApi } from './api.js';
+import { gerarImagem } from './gerador.js';
 import { ensureSeed } from './seed.js';
 import { json } from './util.js';
 
@@ -130,6 +131,7 @@ export default {
       const cors = corsHeaders(env, request);
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
 
+      if (url.pathname === '/api/gerador' && request.method === 'POST') return gerarImagem(request, env);
       if (url.pathname.startsWith('/api/')) {
         await ensureSeed(env);
         const res = await handleApi(env, request, url);
