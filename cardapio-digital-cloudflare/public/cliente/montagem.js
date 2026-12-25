@@ -5,7 +5,8 @@
    INGREDIENTE NOVO: salvar <nome>.webp e mini-<nome>.webp em
    /cliente/montagem/, medir em MEDIDAS (tamanho, ponto de apoio e quanto
    ele levanta a pilha) e ensinar o nome em RECONHECER. */
-const VERSAO = '2';
+import { Cena, VERSAO, descrever, prepararCena, retratoDaCena, miniaturaDaCena } from './cenas.js?v=3';
+
 const MEDIDAS = {
   base: { w: 817, h: 447, ax: 407, ay: 289, sobe: 121 },
   carne: { w: 829, h: 466, ax: 411, ay: 301, sobe: 130 },
@@ -18,34 +19,56 @@ const MEDIDAS = {
   bacon2: { w: 995, h: 374, ax: 501, ay: 173, sobe: 20 },
   topo: { w: 881, h: 536, ax: 440, ay: 354, sobe: 200 },
   ovo: { w: 946, h: 418, ax: 473, ay: 176, sobe: 18 },
+  empanado: { w: 826, h: 455, ax: 409, ay: 287, sobe: 116 },
+  grelhado: { w: 826, h: 460, ax: 409, ay: 292, sobe: 121 },
+  tomate: { w: 902, h: 398, ax: 465, ay: 186, sobe: 24 },
+  picles: { w: 897, h: 397, ax: 459, ay: 186, sobe: 18 },
+  cebola_l: { w: 873, h: 397, ax: 443, ay: 182, sobe: 16 },
+  calabresa_l: { w: 896, h: 394, ax: 453, ay: 185, sobe: 24 },
+  rucula_l: { w: 1052, h: 459, ax: 541, ay: 175, sobe: 24 },
+  cebolacar: { w: 1086, h: 486, ax: 543, ay: 179, sobe: 30 },
+  palha: { w: 1066, h: 488, ax: 533, ay: 187, sobe: 38 },
+  presunto_l: { w: 936, h: 442, ax: 474, ay: 171, sobe: 16 },
   prato: { w: 1053, h: 525, ax: 528, ay: 175, sobe: 12 },
   prato2: { w: 1057, h: 527, ax: 530, ay: 175, sobe: 12 },
   mussarela: { w: 1053, h: 525, ax: 528, ay: 175, sobe: 12 },
-  mussarela2: { w: 1057, h: 527, ax: 530, ay: 175, sobe: 12 }
+  mussarela2: { w: 1057, h: 527, ax: 530, ay: 175, sobe: 12 },
 };
 /* tipo: imagens que se alternam quando o ingrediente repete */
 const IMAGENS = {
-  carne: ['carne', 'carne2'], queijo: ['queijo', 'queijo2'], prato: ['prato', 'prato2'],
-  mussarela: ['mussarela', 'mussarela2'], bacon: ['bacon', 'bacon2'], alface: ['alface', 'alface2'], ovo: ['ovo'],
+  carne: ['carne', 'carne2'], empanado: ['empanado'], grelhado: ['grelhado'],
+  queijo: ['queijo', 'queijo2'], prato: ['prato', 'prato2'], mussarela: ['mussarela', 'mussarela2'],
+  presunto: ['presunto_l'], calabresa: ['calabresa_l'], bacon: ['bacon', 'bacon2'], ovo: ['ovo'], cebolacar: ['cebolacar'], palha: ['palha'],
+  cebola: ['cebola_l'], picles: ['picles'], tomate: ['tomate'], rucula: ['rucula_l'], alface: ['alface', 'alface2'],
 };
+const RECHEIO = ['carne', 'empanado', 'grelhado', 'calabresa', 'presunto'];
+const QUEIJOS = ['queijo', 'prato', 'mussarela'];
 const semAcento = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 /* A ordem importa: o primeiro que bater vale. null = não temos a imagem. */
 const RECONHECER = [
-  [/catupiry|requeijao|cremoso|cream cheese|gorgonzola|provolone|parmesao|coalho|brie|molho|maionese|geleia|farofa|bits/, null],
-  [/soja|vegetal|vegan|vegetarian|carne (seca|de sol|louca|moida|desfiada)|frango|peixe|tilapia|calabresa|linguica|salsicha|pernil|atum|camarao|falafel|grao de bico|desfiad|mortadela|presunto|cupim/, null],
-  [/\bpao\b|\bpaes\b|brioche|gergelim/, 'pao'],
-  [/bacon/, 'bacon'],
-  [/\bovos?\b|\begg\b/, 'ovo'],
-  [/cheddar/, 'queijo'],
-  [/mussarela|muzzarela|mozzarella|mucarela|queijo (branco|minas)/, 'mussarela'],
-  [/queijo/, 'prato'],
-  [/alface|salada/, 'alface'],
-  [/carne|hamburguer|burger|smash|blend|picanha|\bbife\b/, 'carne'],
+  [/catupiry|requeijao|cremoso|cream cheese|gorgonzola|parmesao|coalho|molho|maionese|ketchup|catchup|mostarda|barbecue|geleia|farofa/, null],
+  [/soja|vegetal|vegan|vegetarian|carne (seca|de sol|louca|moida|desfiada)|desfiad|atum|camarao|falafel|grao de bico|salsicha|cupim|costela/, null],
+  [/\bpao\b|\bpaes\b|brioche|gergelim|australiano/, 'pao'],
+  [/bacon|panceta/, 'bacon'], [/\bovos?\b|\begg\b/, 'ovo'],
+  [/batata palha|\bpalha\b/, 'palha'], [/cebola (caramelizada|crispy|frita|na chapa|empanada)|onion/, 'cebolacar'], [/cebola/, 'cebola'],
+  [/picles|pepino/, 'picles'], [/tomate/, 'tomate'], [/rucula|agriao|espinafre/, 'rucula'],
+  [/frango grelhado|file de frango|peito de frango(?!.*(empanad|crocante|crispy))/, 'grelhado'], [/frango|chicken|empanad|peixe|tilapia|fish/, 'empanado'],
+  [/calabresa|linguica|pepperoni|toscana/, 'calabresa'], [/presunto|peito de peru|mortadela|lombo|salame/, 'presunto'],
+  [/cheddar/, 'queijo'], [/mussarela|muzzarela|mozzarella|mucarela|provolone|queijo (branco|minas)/, 'mussarela'], [/queijo/, 'prato'],
+  [/alface|salada|\bfolhas\b/, 'alface'],
+  [/carne|hamburguer|burger|smash|blend|picanha|\bbife\b|contra ?file/, 'carne'],
 ];
 export function reconhecer(nome) {
   const n = semAcento(nome);
   const achado = RECONHECER.find(([re]) => re.test(n));
   return achado ? achado[1] : null;
+}
+/* "Alface e tomate" são duas camadas. */
+export function reconhecerTodos(nome) {
+  const partes = String(nome || '').split(/,|\/|\+|&|\be\b|\bcom\b/i).filter((p) => p.trim()); const lista = [];
+  for (const p of partes) { const t = reconhecer(p); if (t && !lista.includes(t)) lista.push(t); }
+  if (!lista.length) { const t = reconhecer(nome); if (t) lista.push(t); }
+  return lista;
 }
 /* Molho e creme vão num potinho ao lado do lanche, cada um com a sua cor. */
 const POTE = { w: 331, h: 246, ax: 165, ay: 192, sobe: 0 };
@@ -64,11 +87,13 @@ export function reconhecerMolho(nome) {
   const achado = MOLHOS.find(([, re]) => re.test(n));
   return achado ? achado[0] : null;
 }
-export function miniatura(nome) {
+const MINI_DA_CAMADA = { pao: 'base', presunto: 'presunto_l', calabresa: 'calabresa_l', cebola: 'cebola_l', rucula: 'rucula_l' };
+export function miniatura(nome, forma = 'lanche') {
+  if (forma !== 'lanche') return miniaturaDaCena(nome, forma);
   const molho = reconhecerMolho(nome);
   if (molho) return `/cliente/montagem/mini-pote-${molho}.webp?v=${VERSAO}`;
   const tipo = reconhecer(nome);
-  return tipo ? `/cliente/montagem/mini-${tipo === 'pao' ? 'base' : tipo}.webp?v=${VERSAO}` : '';
+  return tipo ? `/cliente/montagem/mini-${MINI_DA_CAMADA[tipo] || tipo}.webp?v=${VERSAO}` : miniaturaDaCena(nome, 'porcao');
 }
 
 const MAX_CAMADAS = 12;
@@ -99,33 +124,80 @@ function fazerSombra(img, m) {
 export async function preparar(nomes = []) {
   const chaves = new Set(['base', 'topo', 'carne']);
   for (const n of nomes) {
-    for (const k of IMAGENS[reconhecer(n)] || []) chaves.add(k);
+    for (const t of reconhecerTodos(n)) for (const k of IMAGENS[t] || []) chaves.add(k);
     const molho = reconhecerMolho(n); if (molho) chaves.add(`pote-${molho}`);
   }
   await Promise.all([...chaves].map(baixar));
 }
-/* spec: { itens: [{ id, nome, qtd, adicional }], semPao } */
+/* ---------- descrição do lanche ----------
+   O que vai entre os pães: o que a loja cadastrou ou, sem cadastro, o
+   que o nome e a descrição citam. null = recheio sem imagem. */
+const CLASSICOS = [[/x[- ]?tudo|completo|monstro/, 'Bacon, Ovo, Presunto, Alface, Tomate'], [/x[- ]?salada/, 'Alface, Tomate'], [/x[- ]?egg/, 'Ovo'], [/x[- ]?bacon/, 'Bacon'], [/x[- ]?frango/, 'Frango grelhado'], [/x[- ]?calabresa/, 'Calabresa']];
+const SEM_IMAGEM = /soja|vegetal|vegan|vegetarian|carne (seca|de sol|louca|moida|desfiada)|atum|camarao|falafel|grao de bico|cupim|costela|pulled|pernil|natural|misto quente|queijo quente/;
+function descreverLanche(produto, op) {
+  const nome = semAcento(produto.name); const tudo = `${nome} ${semAcento(produto.description)}`; const base = Array.isArray(produto.baseIngredients) ? produto.baseIngredients : [];
+  if (SEM_IMAGEM.test(nome)) return /misto|queijo quente/.test(nome) ? descrever(produto, 'porcao', op) : null;
+  const tirados = op.tirados || new Set(); const lista = []; const tipos = new Set();
+  const por = (n) => { const novos = reconhecerTodos(n).filter((t) => !tipos.has(t)); if (novos.length) { novos.forEach((t) => tipos.add(t)); lista.push(n); } };
+  (base.length ? base : produto.builder ? [] : String(produto.description || '').split(/,|;|\n/)).forEach(por);
+  if (!base.length && !produto.builder) {
+    const c = CLASSICOS.find(([re]) => re.test(nome)); if (c && lista.length < 2) c[1].split(', ').forEach(por);
+    if (/bacon|ovo|egg|cheddar|frango|chicken|calabresa|cebola|picles/.test(nome)) por(produto.name);
+  }
+  if (!RECHEIO.slice(0, 4).some((t) => tipos.has(t))) {
+    if (SEM_IMAGEM.test(tudo)) return null;
+    const t = reconhecerTodos(produto.name).find((x) => RECHEIO.includes(x)) || 'carne'; const n = { carne: 'Carne', empanado: 'Frango empanado', grelhado: 'Frango grelhado', calabresa: 'Calabresa', presunto: 'Presunto' }[t]; tipos.add(t); lista.push(n);
+  }
+  if (!tipos.has('pao')) lista.unshift('Pão');
+  if (!QUEIJOS.some((t) => tipos.has(t)) && (produto.builder || !base.length) && (produto.builder || lista.length <= 2 || /\bx[- ]/.test(nome))) lista.push('Queijo');
+  const andares = /tripl/.test(nome) ? 3 : /dupl|double/.test(nome) ? 2 : 1;
+  const nc = /\b([2-4]|dois|duas|tres)\s+(carnes|hamburgueres|smashs|smash|blends|burgers)/.exec(tudo); const carnes = nc ? Number(nc[1]) || (nc[1] === 'tres' ? 3 : 2) : andares;
+  const itens = lista.filter((n) => !tirados.has(n)).map((n) => { const t = reconhecer(n); return { id: `base:${n}`, nome: n, qtd: RECHEIO.slice(0, 3).includes(t) ? carnes : QUEIJOS.includes(t) ? andares : 1, adicional: false }; });
+  for (const e of op.extras || []) itens.push({ id: `extra:${e.id}`, nome: e.nome, qtd: e.qtd, adicional: true });
+  return { lanche: true, itens, semPao: [...tirados].some((n) => reconhecer(n) === 'pao') };
+}
+/* Produto + forma -> o que desenhar. null = usar a foto da loja. */
+export function cenaDoProduto(produto, forma, op = {}) {
+  if (!forma) return null;
+  return forma === 'lanche' ? descreverLanche(produto, op) : descrever(produto, forma, op);
+}
 export async function montar(caixa, spec) {
+  if (!spec.lanche) { await prepararCena(spec); return new Cena(caixa, spec); }
   await preparar(spec.itens.map((i) => i.nome));
   return new Montagem(caixa, spec);
 }
-const ORDEM = ['carne', 'queijo', 'prato', 'mussarela', 'bacon', 'ovo', 'alface'];
+/* Baixa antes o que os adicionais podem pedir. */
+export function adiantar(produto, forma, nomes) {
+  if (forma === 'lanche') return preparar(nomes);
+  const c = descrever(produto, forma, { extras: nomes.map((nome, i) => ({ id: i, nome, qtd: 1 })) });
+  return c ? prepararCena(c) : Promise.resolve();
+}
+/* Imagem parada do produto pronto, para a lista. */
+export async function retrato(spec, w, h) {
+  if (!spec.lanche) return retratoDaCena(spec, w, h);
+  await preparar(spec.itens.map((i) => i.nome));
+  for (const k of new Set(['base', 'topo', 'carne', ...spec.itens.flatMap((i) => reconhecerTodos(i.nome).flatMap((t) => IMAGENS[t] || []))])) prontas.set(k, await baixar(k));
+  const m = new Montagem(null, spec, { w, h }); for (let i = 0; i < 700 && m.passo(0.02); i++); m.desenhar(); return m.tela;
+}
+const ORDEM = ['carne', 'empanado', 'grelhado', 'calabresa', 'queijo', 'prato', 'mussarela', 'presunto', 'bacon', 'ovo', 'cebolacar', 'palha', 'cebola', 'picles', 'tomate', 'rucula', 'alface'];
+const POR_ANDAR = new Set(['carne', 'empanado', 'grelhado', 'queijo', 'prato', 'mussarela']);
 
 class Montagem {
-  constructor(caixa, spec) {
-    this.caixa = caixa;
+  constructor(caixa, spec, fixo) {
+    this.caixa = caixa; this.fixo = fixo;
     this.tela = document.createElement('canvas'); this.g = this.tela.getContext('2d');
     this.pilha = novaTela(1, 1); this.gp = this.pilha.getContext('2d');
-    caixa.querySelector('.vr-canvas').replaceChildren(this.tela);
+    if (!fixo) caixa.querySelector('.vr-canvas').replaceChildren(this.tela);
     this.camadas = []; this.potes = []; this.saindo = []; this.desvio = 0; this.semImagem = []; this.fim = false; this.quadroId = 0; this.vez = 0;
     this.quieto = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.medir(); this.zoom = 0;
-    this.observa = new ResizeObserver(() => { this.medir(); this.desenhar(); this.acordar(); }); this.observa.observe(caixa.querySelector('.vr-canvas'));
+    if (!fixo) this.observa = new ResizeObserver(() => { this.medir(); this.desenhar(); this.acordar(); }); if (!fixo) this.observa.observe(caixa.querySelector('.vr-canvas'));
     this.aplicar(spec, true);
-    caixa.classList.add('vr-pronto');
+    if (!fixo) caixa.classList.add('vr-pronto');
   }
 
   medir() {
+    if (this.fixo) { this.d = 1; this.w = this.fixo.w; this.h = this.fixo.h; this.folga = 0; for (const c of [this.tela, this.pilha]) { c.width = this.w; c.height = this.h; } return; }
     const r = this.caixa.querySelector('.vr-canvas').getBoundingClientRect();
     this.d = Math.min(2, window.devicePixelRatio || 1); this.w = r.width; this.h = r.height;
     this.folga = Math.max(0, r.height - this.caixa.clientHeight); /* o desenho passa por trás do título */
@@ -143,7 +215,6 @@ class Montagem {
     const quer = new Map(); this.semImagem = []; const querPotes = [];
     let total = 0;
     for (const it of spec.itens) {
-      const tipo = reconhecer(it.nome);
       const molho = it.adicional && reconhecerMolho(it.nome);
       if (molho) {
         const cabe = Math.min(it.qtd, MAX_POTES - querPotes.length);
@@ -151,10 +222,13 @@ class Montagem {
         if (cabe < it.qtd) this.semImagem.push(`${cabe ? '+ ' : ''}${it.qtd - cabe}x ${it.nome}`);
         continue;
       }
-      if (!IMAGENS[tipo]) { if (it.adicional) this.semImagem.push(it.qtd > 1 ? `${it.qtd}x ${it.nome}` : it.nome); continue; }
-      const cabe = Math.min(it.qtd, MAX_CAMADAS - total); total += cabe;
-      if (cabe < it.qtd) this.semImagem.push(`+ ${it.qtd - cabe}x ${it.nome}`);
-      if (cabe) quer.set(it.id, { tipo, qtd: cabe });
+      const tipos = reconhecerTodos(it.nome).filter((t) => IMAGENS[t]);
+      if (!tipos.length) { if (it.adicional) this.semImagem.push(it.qtd > 1 ? `${it.qtd}x ${it.nome}` : it.nome); continue; }
+      for (const tipo of tipos) {
+        const cabe = Math.min(it.qtd, MAX_CAMADAS - total); total += cabe;
+        if (cabe < it.qtd) this.semImagem.push(`+ ${it.qtd - cabe}x ${it.nome}`);
+        if (cabe) quer.set(`${it.id}|${tipo}`, { tipo, qtd: cabe });
+      }
     }
     for (let i = this.camadas.length - 1; i >= 0; i--) {
       const c = this.camadas[i]; if (c.pao) continue;
@@ -165,7 +239,7 @@ class Montagem {
     for (const [id, q] of quer) for (let n = this.camadas.filter((c) => c.id === id).length; n < q.qtd; n++) novos.push({ id, tipo: q.tipo, andar: n });
     /* na abertura monta por andares: carne e queijo, carne e queijo, o resto por cima */
     if (primeira) {
-      const nivel = (x) => (ORDEM.indexOf(x.tipo) <= 3 ? x.andar : 9);
+      const nivel = (x) => (POR_ANDAR.has(x.tipo) ? x.andar : 9);
       novos.sort((a, b) => nivel(a) - nivel(b) || ORDEM.indexOf(a.tipo) - ORDEM.indexOf(b.tipo));
     }
     const temPao = this.camadas.some((c) => c.pao);
@@ -293,7 +367,7 @@ class Montagem {
   }
 
   acordar() {
-    if (this.quadroId || this.fim) return;
+    if (this.quadroId || this.fim || this.fixo) return;
     let antes = 0;
     const quadro = (t) => {
       this.quadroId = 0; if (this.fim) return;
@@ -308,6 +382,6 @@ class Montagem {
 
   estado() { return { camadas: this.camadas.map((c) => c.k), potes: this.potes.map((p) => p.k), semImagem: this.semImagem, parado: !this.quadroId }; }
 
-  destruir() { this.fim = true; cancelAnimationFrame(this.quadroId); this.observa.disconnect(); this.tela.remove(); }
+  destruir() { this.fim = true; cancelAnimationFrame(this.quadroId); if (this.observa) this.observa.disconnect(); this.tela.remove(); }
 }
 const prontas = new Map();

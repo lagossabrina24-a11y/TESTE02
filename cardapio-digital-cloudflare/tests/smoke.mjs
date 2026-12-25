@@ -8,7 +8,7 @@
 import { spawn, execSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createHmac } from 'node:crypto';
-import { writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import vm from 'node:vm';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1179,7 +1179,7 @@ try {
     && r.text.includes("confirmarModal('Excluir este produto?', 'Excluir', true)")
     && r.text.includes("confirmarModal('Excluir esta categoria e todos os produtos dela?', 'Excluir', true)"));
   check('painel com quadro de pedidos, lançamento manual e IA financeira',
-    r.text.includes('Novos') && r.text.includes('Confirmados e preparando') && r.text.includes('Lançar pedido')
+    r.text.includes('Novos') && r.text.includes('AREAS') && r.text.includes('Confirmados e preparando') && r.text.includes('Lançar pedido')
     && r.text.includes('Pergunte ao financeiro') && r.text.includes('Taxa de serviço'));
   check('painel com menu lateral e abas novas (Personalização, Importar), sem aba WhatsApp',
     r.text.includes('sidebar') && r.text.includes('Personalização') && r.text.includes('Importar Cardápio')
@@ -1214,7 +1214,7 @@ try {
   r = await req('GET', '/cliente/app.js');
   check('cliente aplica tema/layout/logo e aviso de fechado do payload público',
     r.text.includes('THEME_VARS') && r.text.includes('layout-grade') && r.text.includes('logoUrl')
-    && r.text.includes('A loja está fechada no momento'));
+    && r.text.includes('A loja está fechada agora'));
   r = await req('GET', '/');
   check('portal na raiz com Criar conta, Entrar e demonstração',
     r.status === 200 && r.text.includes('Criar conta') && r.text.includes('Entrar')
@@ -1233,16 +1233,9 @@ try {
   check('/painel redireciona para /painel/', r.status === 302);
   r = await req('GET', '/cliente/assets/smash.jpg');
   check('foto do cardápio servida como arquivo estático', r.status === 200);
-  r = await req('GET', '/cliente/pizza-images.js');
-  check('fotos de demonstração de pizza embutidas em texto (data URI)',
-    r.status === 200 && ['doce', 'queijos', 'calabresa', 'portuguesa', 'mussarela', 'generica']
-      .every((k) => r.text.includes(`${k}: 'data:image/jpeg;base64,`)));
   r = await req('GET', '/cliente/app.js');
-  check('pizza sem foto própria ganha imagem do sabor; foto do dono tem prioridade; carga preguiçosa',
-    r.text.includes('DEMO_PIZZA_IMAGES') && r.text.includes("demoPizzaData('doce')")
-    && r.text.includes('ensurePizzaImages') && r.text.includes('menuNeedsPizzaImages')
-    && !r.text.includes('pizza-generica.jpg')
-    && r.text.includes('if (product && product.image) return imageUrl(product.image)'));
+  check('produto sem foto ganha o retrato montado; a foto da loja tem prioridade',
+    r.text.includes('data-retrato') && r.text.includes('m.cenaDoProduto(') && r.text.includes('product && product.image ? imageUrl(product.image)'));
   {
     const caixa = {}; caixa.window = caixa; vm.runInNewContext(readFileSync(path.join(root, 'public/painel/menu-parser.js'), 'utf8'), caixa);
     const ler = (t) => caixa.MenuParser.parseMenuText(t).categories;
@@ -1260,15 +1253,31 @@ try {
   }
   /* montagem do lanche com imagens dos ingredientes */
   const fonteMontagem = readFileSync(path.join(root, 'public/cliente/montagem.js'), 'utf8');
-  const mont = await import(`data:text/javascript;base64,${Buffer.from(fonteMontagem).toString('base64')}`);
+  const comoModulo = (t) => `data:text/javascript;base64,${Buffer.from(t).toString('base64')}`;
+  const fonteCenas = readFileSync(path.join(root, 'public/cliente/cenas.js'), 'utf8');
+  const cenas = await import(comoModulo(fonteCenas));
+  const mont = await import(comoModulo(fonteMontagem.replace(/'\.\/cenas\.js[^']*'/, `'${comoModulo(fonteCenas)}'`)));
+  const cena = (nome, forma, desc = '', op = {}) => mont.cenaDoProduto({ name: nome, description: desc, baseIngredients: op.base || [], builder: op.builder }, forma, op);
+  const ks = (c) => c.itens.map((i) => i.k).sort().join();
+  check('montagem: pizza mostra os ingredientes do sabor', ks(cena('Calabresa', 'pizza', 'Calabresa, cebola e mussarela')) === 'calabresa,cebola'
+    && ks(cena('Portuguesa', 'pizza')) === 'azeitona,cebola,ervilha,ovo_cozido,presunto' && ks(cena('Marguerita', 'pizza', '', { base: ['molho de tomate', 'mussarela', 'tomate em rodelas', 'manjericão'] })) === 'manjericao,tomate'
+    && cena('Chocolate com Morango', 'pizza').base === 'pz_doce' && cena('Monte sua pizza', 'pizza', '', { builder: true, nivel: 0, base: ['Massa', 'Molho de tomate', 'Mussarela'] }).base === 'pz_massa'
+    && cena('Monte sua pizza', 'pizza', '', { builder: true, nivel: 0, base: ['Massa', 'Molho de tomate', 'Mussarela'] }).itens.length === 0);
+  check('montagem: tirar ingrediente tira da pizza', !ks(cena('Calabresa', 'pizza', '', { base: ['calabresa', 'cebola'], tirados: new Set(['cebola']) })).includes('cebola'));
+  check('montagem: açaí, prato, marmita, hot dog, porção e vitrine', cena('Açaí 500 ml', 'copo').base === 'ac_copo' && ks(cena('Açaí na tigela', 'tigela', 'banana, granola e leite condensado')) === 'banana,condensado,granola'
+    && ks(cena('Prato feito', 'prato', 'arroz, feijão, fritas e bife')) === 'arroz,bife,feijao,fritas' && cena('Marmita de frango', 'marmita', 'arroz e feijão').base === 'pr_marmita'
+    && cena('Hot dog', 'hotdog').base === 'hotdog' && cena('Batata frita', 'porcao').base === 'po_fritas' && cena('Pudim', 'sobremesa').base === 'sb_pudim' && cena('Mousse', 'sobremesa') === null);
+  check('montagem: adicional sem imagem aparece escrito, não some', cena('Calabresa', 'pizza', '', { extras: [{ id: 1, nome: 'Aliche', qtd: 1 }] }).itens.some((i) => i.tipo === 'texto' && i.nome === 'Aliche'));
+  check('montagem: lanche de frango não leva carne; recheio sem imagem usa a foto', !cena('Frango Crocante', 'lanche', 'frango empanado, queijo').itens.some((i) => mont.reconhecer(i.nome) === 'carne') && cena('Hambúrguer de soja', 'lanche') === null);
+  for (const f of new Set([...fonteCenas.matchAll(/\b((?:pz|ac|pr|po|sb|su|mk|be|ms)_[a-z]+(?:_[a-z]+)*)(?=')/g)].map((m) => m[1]))) check(`imagem ${f} existe`, existsSync(path.join(root, `public/cliente/montagem/${f}.webp`)) && (f === 'pz_so_molho' || existsSync(path.join(root, `public/cliente/montagem/mini-${f}.webp`))));
+
   const reconhece = (n) => mont.reconhecer(n);
   check('montagem: reconhece os ingredientes que têm imagem',
     [['Pão brioche', 'pao'], ['smash de 90 g', 'carne'], ['Hambúrguer extra', 'carne'], ['Cheddar extra', 'queijo'], ['Queijo prato', 'prato'],
-      ['Queijo extra', 'prato'], ['Muçarela', 'mussarela'], ['Bacon crocante', 'bacon'], ['Ovo frito', 'ovo'], ['X-Egg', 'ovo'], ['Alface e tomate', 'alface']]
+      ['Queijo extra', 'prato'], ['Muçarela', 'mussarela'], ['Bacon crocante', 'bacon'], ['Ovo frito', 'ovo'], ['X-Egg', 'ovo'], ['Alface', 'alface'], ['Presunto', 'presunto'], ['Picles', 'picles'], ['Tomate', 'tomate'], ['Frango empanado', 'empanado']]
       .every(([n, t]) => reconhece(n) === t));
   check('montagem: ingrediente sem imagem não vira outro parecido',
-    ['Frango desfiado', 'Carne seca', 'Hambúrguer de soja', 'Presunto', 'Picles', 'Bacon bits', 'Povo']
-      .every((n) => !reconhece(n) && mont.miniatura(n) === ''));
+    ['Frango desfiado', 'Carne seca', 'Hambúrguer de soja', 'Povo'].every((n) => !reconhece(n)) && mont.reconhecerTodos('Alface e tomate').join() === 'alface,tomate');
   check('montagem: molho e creme vão para o potinho da cor certa',
     [['Molho barbecue', 'barbecue'], ['Maionese da casa', 'maionese'], ['Maionese verde', 'verde'], ['Molho extra', 'especial'], ['Molho da casa', 'especial'],
       ['Ketchup', 'ketchup'], ['Mostarda e mel', 'mostarda'], ['Cheddar cremoso', 'cheddar'], ['Catupiry', 'cremoso'], ['Geleia de pimenta', 'pimenta']]
@@ -1281,7 +1290,7 @@ try {
   }
   r = await req('GET', '/cliente/app.js');
   check('montagem: carga preguiçosa, forma pelo nome do produto e foto quando não há montagem',
-    r.text.includes('carregarMontagem') && r.text.includes('formaDaComida') && r.text.includes('lancheTemImagem')
+    r.text.includes('carregarMontagem') && r.text.includes('formaDaComida') && r.text.includes('formaDoProduto')
     && r.text.includes('product-photo') && r.text.includes('imageUrl(product.image)') && !/comida3d|three/.test(r.text));
   check('tamanho é escolha única: não se repete na lista de adicionais', r.text.includes('!itensTamanho.includes(a)') && r.text.includes('gradeIngredientes(soltos)'));
   check('adicionais: lista desenhada ao abrir, com e sem etapas',
@@ -1309,7 +1318,7 @@ try {
     && r.text.includes('produto-rodape'));
   r = await req('GET', '/cliente/style.css');
   check('montador: fundo claro aprovado, grade de circulos, botao grande',
-    r.text.includes('#f3e6d2') && !r.text.includes('#0a1430') && r.text.includes('.ing-grade')
+    r.text.includes('--fundo: #f6ecdc') && !r.text.includes('#0a1430') && r.text.includes('.ing-grade')
     && r.text.includes('.tam-pilula') && r.text.includes('.produto-add')
     && !r.text.includes('#e7e7ea'));
   r = await req('GET', '/cliente/app.js');
@@ -1319,7 +1328,7 @@ try {
     && r.text.includes('sincronizarMontagem'));
   r = await req('GET', '/cliente/index.html');
   check('cliente: index referencia app/style na versao nova', r.status === 200
-    && r.text.includes('/cliente/app.js?v=20261225d') && r.text.includes('/cliente/style.css?v=20261225d'));
+    && /\/cliente\/app\.js\?v=2026122\d[a-z]/.test(r.text) && /\/cliente\/style\.css\?v=2026122\d[a-z]/.test(r.text));
   r = await req('GET', '/loja/teste-01/avaliar/TEST-0010');
   check('página de avaliação abre pelo link do cliente', r.status === 200 && r.text.includes('Cardápio Digital'));
 
@@ -1392,7 +1401,7 @@ try {
       r.text.includes('O que já vem no produto') && r.text.includes('pfBase'));
     r = await req('GET', '/cliente/app.js');
     check('montagem: ingredientes base montam e excluem no visual',
-      r.text.includes('ingredientesDoVisual') && r.text.includes('!removidos.has(n)'));
+      r.text.includes('tirados: removidos'));
   }
 
 

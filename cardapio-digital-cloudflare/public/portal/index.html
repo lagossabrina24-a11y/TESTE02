@@ -5,10 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cardápio Digital — sua loja recebendo pedidos online</title>
 <meta name="description" content="Cardápio digital para hamburguerias, pizzarias e restaurantes: pedido cai no WhatsApp da loja, painel do dono com financeiro, estoque, mesas e comandas.">
-<link rel="stylesheet" href="/portal/style.css?v=20261222b">
+<link rel="stylesheet" href="/portal/style.css?v=20261225e">
 </head>
 <body>
-<div class="bg" aria-hidden="true"></div>
 <header class="topbar">
   <span class="brand">Cardápio Digital</span>
   <nav>
@@ -31,11 +30,7 @@
       </div>
       <div id="sessionBanner"></div>
     </div>
-    <div class="hero-photos" aria-hidden="true">
-      <img src="/cliente/assets/smash.jpg" alt="">
-      <img src="/cliente/assets/fritas.jpg" alt="">
-      <img src="/cliente/assets/brownie.jpg" alt="">
-    </div>
+    <div class="palco" id="palco" role="img" aria-label="Pratos sendo montados: hambúrguer, pizza, açaí e prato"><div class="vr-canvas"></div><span class="palco-nome" id="palcoNome"></span></div>
   </section>
 
   <section class="card" id="authCard">
@@ -88,7 +83,7 @@
     <h2>Demonstração</h2>
     <p>Veja como o cliente pede e como o dono acompanha, sem criar conta:</p>
     <ul class="demo-list">
-      <li><a href="/loja/brasa-burger">Cardápio da Brasa Burger (exemplo)</a> — monte um pedido com adicionais e 3D.</li>
+      <li><a href="/loja/brasa-burger">Cardápio da Brasa Burger (exemplo)</a> — monte um pedido e veja cada adicional cair no lugar.</li>
       <li><a href="/loja/teste-01">Cardápio da teste.01</a> — loja de teste dos sócios.</li>
       <li>Painel de teste: toque em <strong>Entrar</strong>, escolha <strong>teste.01</strong> e use a senha
       <strong>teste00</strong>. Lá dentro tem pedidos, salão, financeiro com dados de demonstração e a
@@ -99,7 +94,7 @@
   <section class="card" id="recursos">
     <h2>O que a plataforma faz</h2>
     <ul class="features">
-      <li>Cardápio do cliente com fotos, adicionais com quantidade e 3D do lanche.</li>
+      <li>Cardápio do cliente com fotos, adicionais com quantidade e o prato se montando na tela.</li>
       <li>Pedido com formulário completo no WhatsApp da loja; status e avaliação após a entrega.</li>
       <li>Taxa de serviço fixa de R$ 0,99 por pedido, mostrada no fechamento — sem comissão percentual.</li>
       <li>Painel do dono separado e com senha: pedidos em quadro estilo delivery e lançamento manual.</li>
@@ -116,5 +111,6 @@
 
 <footer class="footer">Cardápio Digital — feito para hamburguerias, pizzarias e restaurantes.</footer>
 <script src="/portal/app.js?v=20261222b"></script>
+<script type="module" src="/portal/palco.js?v=20261225e"></script>
 </body>
 </html>

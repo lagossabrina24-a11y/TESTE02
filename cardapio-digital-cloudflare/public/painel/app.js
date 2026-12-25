@@ -143,7 +143,7 @@ function renderAuth(mode = 'login') {
   const isRegister = mode === 'register';
   const isFirst = mode === 'first';
   app.innerHTML = `
-    <div class="card" style="max-width:520px;margin:40px auto">
+    <div class="card entrada">
       <h1>Painel do dono</h1>
       <p style="color:var(--ink-dim)">${isRegister
         ? 'Crie sua loja e comece a receber pedidos pelo cardápio digital.'
@@ -250,13 +250,30 @@ function renderAuth(mode = 'login') {
 }
 
 /* ---------- painel: menu lateral + topo com abrir/fechar ---------- */
+/* As 13 telas continuam existindo (e com o mesmo endereço), agrupadas em
+   sete áreas: cada área abre a primeira tela e mostra as outras no topo. */
 const TABS = [
-  ['inicio', 'Início'], ['pedidos', 'Pedidos'], ['financeiro', 'Financeiro'], ['salao', 'Mesas e Comandas'],
+  ['inicio', 'Início'], ['pedidos', 'Pedidos'], ['financeiro', 'Financeiro'], ['salao', 'Mesas e comandas'],
   ['produtos', 'Produtos'], ['categorias', 'Categorias'], ['adicionais', 'Adicionais'],
-  ['estoque', 'Estoque'], ['mercado', 'Lista de Mercado'], ['avaliacoes', 'Avaliações'],
+  ['estoque', 'Estoque'], ['mercado', 'Lista de mercado'], ['avaliacoes', 'Avaliações'],
   ['personalizacao', 'Personalização'],
   ['importar', 'Importar Cardápio'], ['configuracoes', 'Configurações'],
 ];
+const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const AREAS = [
+  { id: 'hoje', nome: 'Início', telas: ['inicio'], icone: svg('<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>') },
+  { id: 'pedidos', nome: 'Pedidos', telas: ['pedidos'], icone: svg('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9.5 8h5M9.5 12h5"/>') },
+  { id: 'cardapio', nome: 'Cardápio', telas: ['produtos', 'categorias', 'adicionais', 'importar'], icone: svg('<path d="M7 3v7a2 2 0 0 0 4 0V3M9 12v9M16 3c-2 1.5-3 4-3 7 0 2 1 3 3 3v8"/>') },
+  { id: 'salao', nome: 'Mesas', telas: ['salao'], icone: svg('<path d="M3 9h18M5 9l1.5 11M19 9l-1.5 11M12 9v11"/>') },
+  { id: 'estoque', nome: 'Estoque', telas: ['estoque', 'mercado'], icone: svg('<path d="m4 8 8-4 8 4v8l-8 4-8-4z"/><path d="m4 8 8 4 8-4M12 12v8"/>') },
+  { id: 'financeiro', nome: 'Financeiro', telas: ['financeiro'], icone: svg('<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>') },
+  { id: 'avaliacoes', nome: 'Avaliações', telas: ['avaliacoes'], icone: svg('<path d="m12 4 2.5 5 5.5.8-4 3.9 1 5.5-5-2.6-5 2.6 1-5.5-4-3.9 5.5-.8z"/>') },
+  { id: 'loja', nome: 'Minha loja', telas: ['personalizacao', 'configuracoes'], icone: svg('<path d="M4 9 5.5 4h13L20 9M4 9v11h16V9M4 9a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0A2.7 2.7 0 0 0 20 9M10 20v-5h4v5"/>') },
+];
+const areaDa = (tab) => AREAS.find((a) => a.telas.includes(tab)) || AREAS[0];
+const nomeDaTela = (id) => (TABS.find(([t]) => t === id) || [])[1] || '';
+/* No celular: quatro áreas ao alcance do polegar e o resto em "Mais". */
+const BARRA_CELULAR = ['hoje', 'pedidos', 'cardapio', 'salao'];
 
 /* Salva configurações da loja (tema, layout, logo, abrir/fechar)
    e atualiza o estado local com a resposta do servidor. */
@@ -333,53 +350,58 @@ function loadScriptOnce(src) {
   return loadedScripts[src];
 }
 
+function botaoDaArea(a, classe) {
+  const ativa = areaDa(state.tab).id === a.id;
+  return `<button class="${classe} ${ativa ? 'active' : ''}" type="button" data-area="${a.id}" ${ativa ? 'aria-current="page"' : ''}>${a.icone}<span>${a.nome}</span>${a.id === 'pedidos' ? '<b class="badge" data-novos hidden></b>' : ''}</button>`;
+}
 function renderPanel() {
   const s = state.store;
   applyDashboardTheme(s);
   const open = !!s.isOpen;
   app.innerHTML = `
     <div class="layout">
-      <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
       <aside class="sidebar" id="sidebar" aria-label="Menu do painel">
         <div class="sidebar-store">
-          ${s.logoUrl ? `<img class="sidebar-logo" src="${esc(s.logoUrl)}" alt="">` : ''}
-          <div>
-            <strong>${esc(s.name)}</strong>
-            <small class="dim">/${esc(s.slug)}</small>
-          </div>
+          ${s.logoUrl ? `<img class="sidebar-logo" src="${esc(s.logoUrl)}" alt="">` : `<span class="sidebar-logo iniciais" aria-hidden="true">${esc((s.name || '•').trim()[0].toUpperCase())}</span>`}
+          <div><strong>${esc(s.name)}</strong><small class="dim">/${esc(s.slug)}</small></div>
         </div>
-        <nav class="sidebar-nav">
-          ${TABS.map(([id, label]) => `<button class="nav-item ${state.tab === id ? 'active' : ''}" type="button" data-tab="${id}">${label}${id === 'pedidos' ? '<span class="badge" id="newBadge" hidden></span>' : ''}</button>`).join('')}
-        </nav>
-        <button class="btn-ghost" id="logout" type="button" style="width:100%">Sair</button>
+        <nav class="sidebar-nav">${AREAS.map((a) => botaoDaArea(a, 'nav-item')).join('')}</nav>
+        <a class="nav-item nav-link" href="/loja/${esc(s.slug)}" target="_blank" rel="noopener">${svg('<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>')}<span>Ver cardápio</span></a>
+        <button class="nav-item nav-sair" id="logout" type="button">${svg('<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h9"/>')}<span>Sair</span></button>
       </aside>
       <div class="content">
-        <div class="topbar">
-          <div class="topbar-left">
-            <button class="icon-btn hamburger" id="hamburger" type="button" aria-label="Abrir menu">☰</button>
-            <h1>${esc((TABS.find(([id]) => id === state.tab) || [])[1] || s.name)}</h1>
-          </div>
-          <div class="row-actions" style="margin:0;align-items:center">
-            <label class="open-toggle" title="Abrir ou fechar a loja para pedidos do cliente">
-              <span id="openLabel" class="${open ? 'is-open' : 'is-closed'}">${open ? 'Loja aberta' : 'Loja fechada'}</span>
-              <input type="checkbox" id="openSwitch" ${open ? 'checked' : ''}>
-              <span class="switch" aria-hidden="true"></span>
-            </label>
-            <a class="btn-ghost" href="/loja/${esc(s.slug)}" target="_blank" rel="noopener" style="text-decoration:none">Ver cardápio público</a>
-          </div>
-        </div>
+        <header class="topbar principal">
+          <h1 id="tituloTela">${esc(tituloDaTela())}</h1>
+          <label class="open-toggle" title="Abrir ou fechar a loja para pedidos do cliente">
+            <span id="openLabel" class="${open ? 'is-open' : 'is-closed'}">${open ? 'Loja aberta' : 'Loja fechada'}</span>
+            <input type="checkbox" id="openSwitch" ${open ? 'checked' : ''} aria-label="Loja aberta para pedidos">
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+        </header>
+        <nav class="subtelas" id="subtelas" aria-label="Partes desta área"></nav>
         <div id="tabContent"><div class="loading">Carregando…</div></div>
+      </div>
+    </div>
+    <nav class="barra-celular" aria-label="Menu">
+      ${BARRA_CELULAR.map((id) => botaoDaArea(AREAS.find((a) => a.id === id), 'barra-item')).join('')}
+      <button class="barra-item ${BARRA_CELULAR.includes(areaDa(state.tab).id) ? '' : 'active'}" type="button" id="abrirMais" aria-expanded="false">${svg('<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>')}<span>Mais</span></button>
+    </nav>
+    <div class="mais-fundo" id="maisFundo" hidden>
+      <div class="mais-folha" role="dialog" aria-label="Mais opções">
+        ${AREAS.filter((a) => !BARRA_CELULAR.includes(a.id)).map((a) => botaoDaArea(a, 'nav-item')).join('')}
+        <a class="nav-item nav-link" href="/loja/${esc(s.slug)}" target="_blank" rel="noopener">${svg('<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>')}<span>Ver cardápio</span></a>
+        <button class="nav-item nav-sair" type="button" id="logoutMais">${svg('<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h9"/>')}<span>Sair</span></button>
       </div>
     </div>`;
 
-  const sidebar = document.getElementById('sidebar');
-  const backdrop = document.getElementById('drawerBackdrop');
-  const closeDrawer = () => { sidebar.classList.remove('open'); backdrop.hidden = true; };
-  document.getElementById('hamburger').addEventListener('click', () => {
-    sidebar.classList.add('open');
-    backdrop.hidden = false;
-  });
-  backdrop.addEventListener('click', closeDrawer);
+  const mais = document.getElementById('maisFundo');
+  const abrirMais = document.getElementById('abrirMais');
+  const mostrarMais = (sim) => { mais.hidden = !sim; abrirMais.setAttribute('aria-expanded', String(sim)); };
+  abrirMais.addEventListener('click', () => mostrarMais(mais.hidden));
+  mais.addEventListener('click', (e) => { if (e.target === mais || e.target.closest('[data-area]')) mostrarMais(false); });
+  document.getElementById('logoutMais').addEventListener('click', () => document.getElementById('logout').click());
+  desenharSubtelas();
+  mostrarNovos(state.novos || 0);
   document.getElementById('logout').addEventListener('click', async () => {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
     esquecerDados();
@@ -388,11 +410,12 @@ function renderPanel() {
     applyDashboardTheme(null);
     renderAuth('login');
   });
-  app.querySelectorAll('[data-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => irPara(btn.dataset.tab));
+  app.querySelectorAll('[data-area]').forEach((btn) => {
+    const primeira = AREAS.find((a) => a.id === btn.dataset.area).telas[0];
+    btn.addEventListener('click', () => irPara(primeira));
     /* o dedo ou o mouse chegou no botão: já vai buscando */
-    btn.addEventListener('pointerenter', () => adiantar(btn.dataset.tab));
-    btn.addEventListener('pointerdown', () => adiantar(btn.dataset.tab));
+    btn.addEventListener('pointerenter', () => adiantar(primeira));
+    btn.addEventListener('pointerdown', () => adiantar(primeira));
   });
   /* Abrir/fechar: imposto no servidor — loja fechada recusa pedido do
      cliente (409); pedido manual do dono continua permitido. */
@@ -411,6 +434,49 @@ function renderPanel() {
   desenharAba();
   adiantarTudo();
 }
+
+function tituloDaTela() {
+  const a = areaDa(state.tab);
+  return a.telas.length > 1 ? a.nome : nomeDaTela(state.tab);
+}
+function desenharSubtelas() {
+  const caixa = document.getElementById('subtelas'); if (!caixa) return;
+  const { telas } = areaDa(state.tab); caixa.hidden = telas.length < 2;
+  caixa.innerHTML = telas.length < 2 ? '' : telas.map((t) => `<button type="button" class="subtela ${t === state.tab ? 'active' : ''}" data-tab="${t}" ${t === state.tab ? 'aria-current="page"' : ''}>${nomeDaTela(t)}</button>`).join('');
+  caixa.querySelectorAll('[data-tab]').forEach((b) => {
+    b.addEventListener('click', () => irPara(b.dataset.tab));
+    b.addEventListener('pointerdown', () => adiantar(b.dataset.tab));
+  });
+}
+/* Quantos pedidos esperam confirmação: no menu, no título da aba do
+   navegador e, quando chega um novo, um toque curto. */
+function mostrarNovos(n) {
+  const antes = state.novos; state.novos = n;
+  document.querySelectorAll('[data-novos]').forEach((b) => { b.hidden = !n; b.textContent = n; });
+  document.title = `${n ? `(${n}) ` : ''}${state.store ? state.store.name : 'Painel do dono'} — painel`;
+  if (antes !== undefined && n > antes) tocarAviso();
+}
+let audio = null;
+window.addEventListener('pointerdown', () => {
+  try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === 'suspended') audio.resume(); } catch { audio = null; }
+}, { passive: true });
+function tocarAviso() {
+  if (!audio || audio.state !== 'running') return;
+  [[880, 0], [1175, 0.16], [880, 0.42], [1175, 0.58]].forEach(([hz, em]) => {
+    const o = audio.createOscillator(); const g = audio.createGain(); const t = audio.currentTime + em;
+    o.frequency.value = hz; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.32);
+  });
+}
+/* De olho nos pedidos mesmo com outra tela aberta. */
+setInterval(() => {
+  if (!state.store || !document.getElementById('tabContent') || state.tab === 'pedidos') return;
+  const loja = state.store.id;
+  api(`/api/owner/${loja}/home-summary`).then((d) => {
+    if (!state.store || state.store.id !== loja) return;
+    mostrarNovos(d.openOrders ? d.openOrders.filter((o) => o.status === 'novo').length : d.newOrders);
+  }).catch(() => {});
+}, 30000);
 
 /* Leituras que cada aba faz ao abrir. */
 function leiturasDaAba(tab) {
@@ -447,11 +513,11 @@ function irPara(tab, { historico = true } = {}) {
   if (!TABS.some(([id]) => id === tab)) return;
   const mudou = state.tab !== tab;
   state.tab = tab;
-  app.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  const titulo = app.querySelector('.topbar-left h1');
-  if (titulo) titulo.textContent = (TABS.find(([id]) => id === tab) || [])[1];
-  const lateral = document.getElementById('sidebar'); if (lateral) lateral.classList.remove('open');
-  const fundo = document.getElementById('drawerBackdrop'); if (fundo) fundo.hidden = true;
+  const area = areaDa(tab).id;
+  app.querySelectorAll('[data-area]').forEach((b) => { const sim = b.dataset.area === area; b.classList.toggle('active', sim); if (sim) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  const maisBtn = document.getElementById('abrirMais'); if (maisBtn) maisBtn.classList.toggle('active', !BARRA_CELULAR.includes(area));
+  const titulo = document.getElementById('tituloTela'); if (titulo) titulo.textContent = tituloDaTela();
+  desenharSubtelas();
   if (mudou && historico) history.pushState({ tab }, '', `#${tab}`);
   desenharAba();
   if (mudou) window.scrollTo(0, 0);
@@ -490,6 +556,8 @@ function sinceLabel(iso) {
   const min = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
   if (min < 1) return 'agora';
   if (min < 60) return `${min} min`;
+  if (min >= 2880) return `${Math.floor(min / 1440)} dias`;
+  if (min >= 1440) return '1 dia';
   return `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}`;
 }
 function updateSinceLabels() {
@@ -541,66 +609,65 @@ async function renderHome() {
   const menuUrl = `${location.origin}/loja/${s.slug}`;
   let d = null;
   try { d = await ownerApi('/home-summary'); } catch (err) { tabError(err); return; }
-  const badge = document.getElementById('newBadge');
-  if (badge) { badge.hidden = !d.newOrders; badge.textContent = d.newOrders; }
-  const heroBg = s.coverUrl || s.logoUrl || '';
-  const ratingText = d.rating && d.rating.count
-    ? `${String(d.rating.average).replace('.', ',')} ★ (${d.rating.count})` : 'Sem avaliações ainda';
-  const card = (tab, label, value, sub) => `
-    <button class="home-card" type="button" data-go="${tab}">
-      <span class="home-card-label">${label}</span>
-      <strong class="home-card-value">${value}</strong>
-      <small class="dim">${sub}</small>
-    </button>`;
+  const abertos = d.openOrders || []; const novos = abertos.filter((o) => o.status === 'novo');
+  mostrarNovos(novos.length);
+  const recentes = abertos.filter((o) => Date.now() - new Date(o.createdAt).getTime() < 86400000);
+  const esquecidos = abertos.length - recentes.length;
+  const dias = (d.days || []).slice(1); const hoje = dias[dias.length - 1] || { totalCents: d.revenueTodayCents, sales: d.ordersToday };
+  const passado = (d.days || [])[0]; const maior = Math.max(1, ...dias.map((x) => x.totalCents));
+  const nomeDia = (iso, longo) => new Date(`${iso}T12:00:00`).toLocaleDateString('pt-BR', { weekday: longo ? 'long' : 'short' }).replace('.', '');
+  const curto = (c) => (c >= 100000 ? `${(c / 100000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil` : Math.round(c / 100).toLocaleString('pt-BR'));
+  const difere = passado ? d.revenueTodayCents - passado.totalCents : 0;
+  const comparacao = passado && passado.totalCents ? `${difere >= 0 ? 'R$ a mais' : 'R$ a menos'}` : '';
+  const topo = Math.max(1, ...(d.topProducts || []).map((t) => t.qty));
+  const lista = (novos.length ? novos : recentes.length ? recentes : d.recentOrders).slice(0, novos.length ? 5 : 3);
+  const alertas = [];
+  if (esquecidos) alertas.push(['pedidos', `${esquecidos} ${esquecidos === 1 ? 'pedido antigo continua aberto' : 'pedidos antigos continuam abertos'}`, 'Marque como entregue ou cancele']);
+  if (d.lowStockCount) alertas.push(['estoque', `${d.lowStockCount} ${d.lowStockCount === 1 ? 'item acabando' : 'itens acabando'} no estoque`, d.lowStock.map((i) => i.name).join(', ')]);
+  if (!d.productsCount) alertas.push(['importar', 'Seu cardápio está vazio', 'Importe por foto em poucos minutos']);
+  const chamada = novos.length ? `${novos.length} ${novos.length === 1 ? 'pedido espera' : 'pedidos esperam'} você confirmar`
+    : recentes.length ? `${recentes.length} ${recentes.length === 1 ? 'pedido' : 'pedidos'} em andamento`
+      : s.isOpen ? 'Tudo em dia. Loja aberta e pronta para receber.' : 'Loja fechada. Abra no botão acima para receber pedidos.';
   box.innerHTML = `
-    <section class="home-hero" ${heroBg ? `style="background-image:url('${esc(heroBg)}')"` : ''}>
-      <div class="home-hero-veil">
-        ${s.logoUrl ? `<img class="home-logo" src="${esc(s.logoUrl)}" alt="">` : ''}
-        <div>
-          <h2>${greeting}, ${esc(s.name)}!</h2>
-          <p>${s.tagline ? esc(s.tagline) : 'Que bom te ver por aqui. Vamos vender hoje?'}</p>
-          <p class="home-status ${s.isOpen ? 'is-open' : 'is-closed'}">
-            ${s.isOpen ? 'Loja aberta — recebendo pedidos' : 'Loja fechada — abra no botão acima para receber pedidos'}
-            ${s.openingHours ? ` · ${esc(s.openingHours)}` : ''}
-          </p>
-        </div>
+    <section class="agora ${novos.length ? 'tem-novo' : ''}">
+      <div class="agora-texto">
+        <p>${greeting}, ${esc(s.name)}</p>
+        <h2>${chamada}</h2>
+        ${lista.length || novos.length ? `<div class="row-actions"><button class="btn" type="button" data-go="pedidos">${novos.length ? 'Ver e confirmar' : 'Abrir pedidos'}</button><button class="btn-ghost" type="button" data-go="pedidos" data-manual="1">Lançar pedido</button></div>`
+    : `<div class="row-actions"><button class="btn" id="homeCopyLink" type="button">Copiar link do cardápio</button><button class="btn-ghost" type="button" data-go="pedidos" data-manual="1">Lançar pedido</button></div>`}
+      </div>
+      <div class="agora-lista">
+        ${lista.length ? `<h3>${novos.length ? 'Para confirmar' : recentes.length ? 'Em andamento' : 'Últimos pedidos'}</h3>${lista.map((o) => `
+          <button class="home-order" type="button" data-go="pedidos">
+            <span><strong>${esc(o.customerName || 'Cliente')}</strong><small>${o.fulfillment === 'retirada' ? 'Retirada' : 'Entrega'}, ${esc((STATUS_LABELS[o.status] || o.status).toLowerCase())}, há <span data-since="${esc(o.createdAt)}">${sinceLabel(o.createdAt)}</span></small></span>
+            <strong>${money(o.totalCents)}</strong>
+          </button>`).join('')}` : '<p class="dim">Ainda não chegou pedido. Compartilhe o link do seu cardápio com os clientes para começar.</p>'}
       </div>
     </section>
-    <div class="home-grid">
-      ${card('pedidos', 'Pedidos de hoje', d.ordersToday, d.newOrders ? `${d.newOrders} aguardando confirmação` : 'nenhum aguardando confirmação')}
-      ${card('financeiro', 'Faturamento de hoje', money(d.revenueTodayCents), d.tabsClosedToday ? `inclui ${d.tabsClosedToday} comanda(s) fechada(s)` : 'pedidos do dia, sem cancelados')}
-      ${card('salao', 'Mesas ocupadas', d.tablesTotal ? `${d.tablesOccupied} de ${d.tablesTotal}` : '—', d.tablesTotal ? 'toque para ver o salão' : 'cadastre suas mesas no salão')}
-      ${card('estoque', 'Estoque baixo', d.lowStockCount, d.lowStockCount ? esc(d.lowStock.map((i) => i.name).join(', ')) : 'tudo acima do mínimo')}
-      ${card('avaliacoes', 'Avaliação média', ratingText, 'toque para ler as avaliações')}
-      ${card('produtos', 'Produtos no cardápio', d.productsCount, d.productsCount ? 'toque para editar' : 'importe ou cadastre o primeiro')}
-    </div>
-    <div class="home-cols">
-      <section class="card">
-        <h2>Últimos pedidos</h2>
-        ${d.recentOrders.length ? d.recentOrders.map((o) => `
-          <button class="home-order" type="button" data-go="pedidos">
-            <span><strong>${esc(o.customerName || 'Cliente')}</strong>
-              <small class="dim"> · ${o.fulfillment === 'retirada' ? 'retirada' : 'entrega'} · ${esc(STATUS_LABELS[o.status] || o.status)} · há <span data-since="${esc(o.createdAt)}">${sinceLabel(o.createdAt)}</span></small></span>
-            <strong>${money(o.totalCents)}</strong>
-          </button>`).join('') : `
-          <p>Ainda não chegou pedido por aqui — e tudo bem, toda loja começa assim.</p>
-          <p class="dim">Compartilhe o link do seu cardápio com os clientes ou lance um pedido manual para testar o fluxo inteiro.</p>
-          <div class="row-actions">
-            <button class="btn" id="homeCopyLink" type="button">Copiar link do cardápio</button>
-            <button class="btn-ghost" type="button" data-go="pedidos" data-manual="1">Lançar pedido</button>
-          </div>`}
-      </section>
-      <section class="card">
-        <h2>Atalhos rápidos</h2>
-        <div class="home-shortcuts">
-          <a class="btn-ghost" href="/loja/${esc(s.slug)}" target="_blank" rel="noopener" style="text-decoration:none">Ver cardápio público</a>
-          <button class="btn-ghost" type="button" data-go="importar">Importar cardápio por foto</button>
-          <button class="btn-ghost" type="button" data-go="personalizacao">Personalização e QR Code</button>
-          <button class="btn-ghost" type="button" data-go="pedidos" data-manual="1">Lançar pedido</button>
+    ${alertas.length ? `<div class="alertas">${alertas.map(([tela, titulo, sub]) => `<button class="alerta" type="button" data-go="${tela}"><strong>${esc(titulo)}</strong><small>${esc(sub)}</small></button>`).join('')}</div>` : ''}
+    <div class="painel-vendas">
+      <section class="card vendas">
+        <div class="vendas-topo">
+          <div><h2>Vendas de hoje</h2><strong class="numero">${money(d.revenueTodayCents)}</strong>
+          <p class="dim">${d.ordersToday} ${d.ordersToday === 1 ? 'pedido' : 'pedidos'}${d.tabsClosedToday ? ` e ${d.tabsClosedToday} ${d.tabsClosedToday === 1 ? 'comanda' : 'comandas'}` : ''}${comparacao ? `. <b class="${difere >= 0 ? 'sobe' : 'desce'}">${money(Math.abs(difere))} ${difere >= 0 ? 'a mais' : 'a menos'}</b> que ${nomeDia(passado.date, true)} passada`.replace(/(sábado|domingo) passada/, '$1 passado') : ''}</p></div>
+          <button class="btn-ghost" type="button" data-go="financeiro">Ver financeiro</button>
         </div>
-        <div class="home-tip"><strong>Dica do dia</strong><p>${esc(homeTip())}</p></div>
+        <div class="semana" role="img" aria-label="Vendas dos últimos 7 dias: ${esc(dias.map((x) => `${nomeDia(x.date, true)} ${money(x.totalCents)}`).join(', '))}">
+          ${dias.map((x, i) => `<div class="dia ${i === dias.length - 1 ? 'hoje' : ''}" title="${esc(`${nomeDia(x.date, true)}: ${money(x.totalCents)}, ${x.sales} venda(s)`)}"><small>${x.totalCents ? curto(x.totalCents) : ''}</small><span style="height:${Math.max(2, Math.round((x.totalCents / maior) * 100))}%"></span><em>${i === dias.length - 1 ? 'hoje' : esc(nomeDia(x.date))}</em></div>`).join('')}
+        </div>
       </section>
-    </div>`;
+      <section class="card">
+        <h2>Mais pedidos da semana</h2>
+        ${(d.topProducts || []).length ? `<ol class="ranking">${d.topProducts.map((t) => `<li><span class="ranking-nome">${esc(t.name)}</span><b>${t.qty}</b><i style="width:${Math.max(4, Math.round((t.qty / topo) * 100))}%"></i></li>`).join('')}</ol>` : '<p class="dim">Os campeões de venda aparecem aqui depois dos primeiros pedidos.</p>'}
+      </section>
+    </div>
+    <div class="faixa-numeros">
+      <button type="button" data-go="salao"><strong>${d.tablesTotal ? `${d.tablesOccupied} de ${d.tablesTotal}` : 'Nenhuma'}</strong><small>${d.tablesTotal ? 'mesas ocupadas' : 'mesa cadastrada'}</small></button>
+      <button type="button" data-go="produtos"><strong>${d.productsCount}</strong><small>produtos no cardápio</small></button>
+      <button type="button" data-go="avaliacoes"><strong>${d.rating && d.rating.count ? `${String(d.rating.average).replace('.', ',')} ★` : 'Sem nota'}</strong><small>${d.rating && d.rating.count ? `${d.rating.count} ${d.rating.count === 1 ? 'avaliação' : 'avaliações'}` : 'ainda sem avaliações'}</small></button>
+      <button type="button" data-go="personalizacao"><strong>QR Code</strong><small>e aparência da loja</small></button>
+    </div>
+    <p class="dica"><strong>Dica de hoje</strong> ${esc(homeTip())}</p>`;
   box.querySelectorAll('[data-go]').forEach((el) => el.addEventListener('click', () => {
     if (el.dataset.manual) state.manualOpen = true;
     irPara(el.dataset.go);
@@ -638,7 +705,7 @@ const ORDER_COLUMNS = [
   ['Novos', ['novo']],
   ['Confirmados e preparando', ['confirmado', 'preparando']],
   ['Prontos e saiu', ['pronto_retirada', 'saiu_para_entrega']],
-  ['Entregues e cancelados', ['entregue', 'cancelado']],
+  ['Finalizados', ['entregue', 'cancelado']],
 ];
 const CHANNEL_LABELS = { cardapio: 'Cardápio', telefone: 'Telefone', balcao: 'Balcão', whatsapp: 'WhatsApp' };
 
@@ -646,32 +713,28 @@ function orderCardHtml(o) {
   const waitMin = (Date.now() - new Date(o.createdAt).getTime()) / 60000;
   const late = (o.status === 'novo' && waitMin > 10)
     || (!['entregue', 'cancelado'].includes(o.status) && waitMin > 45);
+  const itens = `    <ul class="order-itens">
+      ${o.items.map((it) => `<li><b>${it.qty}</b><span>${esc(it.productName)}${it.addons.length ? `<small>${it.addons.map((a) => `+ ${a.qty}x ${esc(a.name)}`).join(', ')}</small>` : ''}${it.note ? `<small class="obs">${esc(it.note)}</small>` : ''}</span></li>`).join('')}
+    </ul>
+    ${o.note ? `<p class="obs">Obs.: ${esc(o.note)}</p>` : ''}
+    <p class="order-pagamento">${esc(paymentLabel(o))}</p>`;
+  const fechado = ['entregue', 'cancelado'].includes(o.status);
   return `
-  <article class="order-card ${o.status === 'novo' ? 'new' : ''} ${late ? 'late-card' : ''}" data-order="${o.id}">
+  <article class="order-card ${fechado ? 'fechado' : ''} ${o.status === 'novo' ? 'new' : ''} ${late ? 'late-card' : ''}" data-order="${o.id}">
     <div class="order-head">
-      <strong>Pedido #${o.id}</strong>
-      <span class="status-chip ${o.status}">${STATUS_LABELS[o.status] || o.status}</span>
+      <div><strong class="order-nome">${esc(o.customerName)}</strong>
+        <span class="order-meta">#${o.id}, ${o.fulfillment === 'retirada' ? 'retirada' : 'entrega'}${fechado || o.status === 'pronto_retirada' || o.status === 'saiu_para_entrega' ? `, ${STATUS_LABELS[o.status].toLowerCase()}` : ''}, <span class="${late ? 'late' : ''}" data-since="${esc(o.createdAt)}" data-prefix="há " data-alert-after="${o.status === 'novo' ? 10 : 45}">há ${sinceLabel(o.createdAt)}</span></span></div>
+      <strong class="order-total">${money(o.totalCents)}</strong>
     </div>
-    <div class="order-items">
-      <span class="${late ? 'late' : ''}" data-since="${esc(o.createdAt)}" data-prefix="esperando há " data-alert-after="${o.status === 'novo' ? 10 : 45}">esperando há ${sinceLabel(o.createdAt)}</span>
-      ${late ? ' · <strong class="late">atrasado</strong>' : ''}
-      · ${esc(CHANNEL_LABELS[o.channel] || o.channel || 'Cardápio')}${o.source === 'manual' ? ' (manual)' : ''}
-    </div>
-    <div class="order-items">
-      ${o.items.map((it) => `${it.qty}x ${esc(it.productName)} — ${money(it.lineTotalCents)}${it.addons.map((a) => `<div class="addon">+ ${a.qty}x ${esc(a.name)}</div>`).join('')}${it.note ? `<div class="addon">Obs.: ${esc(it.note)}</div>` : ''}`).join('')}
-    </div>
-    <div class="order-items">
-      <strong>${esc(o.customerName)}</strong> · ${esc(o.customerWhatsapp)}<br>
-      ${o.fulfillment === 'retirada' ? 'Retirada no balcão' : `Entrega: ${esc(o.address)}`}<br>
-      Pagamento: ${esc(paymentLabel(o))} · Código: ${esc(o.trackingCode)}<br>
-      Subtotal ${money(o.subtotalCents)} · Entrega ${money(o.deliveryFeeCents)} · Taxa de serviço ${money(o.serviceFeeCents)}
-      · Total: <strong>${money(o.totalCents)}</strong><br>
-      <small class="dim">${new Date(o.createdAt).toLocaleString('pt-BR')}${o.note ? ` · Obs.: ${esc(o.note)}` : ''}</small>
-      ${o.review ? `<br>Avaliação do cliente: ${'★'.repeat(o.review.stars)}${o.review.comment ? ` — ${esc(o.review.comment)}` : ''}` : ''}
-    </div>
+    ${fechado ? '' : itens}
+    <details class="order-detalhe"><summary>${fechado ? 'Ver o pedido' : 'Endereço, contato e valores'}</summary>${fechado ? itens : ''}
+      <p>${o.fulfillment === 'retirada' ? 'Retirada no balcão' : esc(o.address)}<br>${esc(o.customerWhatsapp)}</p>
+      <p>Subtotal ${money(o.subtotalCents)}<br>Entrega ${money(o.deliveryFeeCents)}<br>Taxa de serviço ${money(o.serviceFeeCents)}</p>
+      <p>Código ${esc(o.trackingCode)}<br>${esc(CHANNEL_LABELS[o.channel] || o.channel || 'Cardápio')}${o.source === 'manual' ? ' (manual)' : ''}, ${new Date(o.createdAt).toLocaleString('pt-BR')}${o.review ? `<br>Avaliação: ${'★'.repeat(o.review.stars)} ${esc(o.review.comment || '')}` : ''}</p>
+    </details>
     <div class="status-actions">
-      ${(NEXT_ACTIONS[o.status] || []).map(([status, label], i) => `<button type="button" class="${i === 0 ? 'primary' : ''}" data-status="${status}">${label}</button>`).join('')}
-      <button type="button" data-notifs>Mensagens de WhatsApp</button>
+      ${(NEXT_ACTIONS[o.status] || []).filter(([st]) => st !== (o.fulfillment === 'retirada' ? 'saiu_para_entrega' : 'pronto_retirada')).map(([status, label], i) => `<button type="button" class="${i === 0 ? 'primary' : status === 'cancelado' ? 'cancelar' : ''}" data-status="${status}">${label}</button>`).join('')}
+      <button type="button" data-notifs>WhatsApp</button>
     </div>
     <div class="notif-area"></div>
   </article>`;
@@ -682,24 +745,26 @@ async function renderOrders() {
   try {
     const { orders } = await ownerApi('/orders?limit=60');
     const newCount = orders.filter((o) => o.status === 'novo').length;
-    const badge = document.getElementById('newBadge');
-    if (badge) { badge.hidden = !newCount; badge.textContent = newCount; }
-    const columns = ORDER_COLUMNS.map(([title, statuses]) => {
-      const list = orders.filter((o) => statuses.includes(o.status));
-      return `<section class="board-col">
-        <h2>${title} <span class="dim">(${list.length})</span></h2>
-        ${list.map(orderCardHtml).join('') || '<div class="card dim-card">Nenhum pedido aqui.</div>'}
-      </section>`;
-    }).join('');
+    mostrarNovos(newCount);
+    const colunaAberta = state.colunaPedidos ?? Math.max(0, ORDER_COLUMNS.findIndex(([, st]) => orders.some((o) => st.includes(o.status))));
+    const listas = ORDER_COLUMNS.map(([, statuses]) => orders.filter((o) => statuses.includes(o.status)));
+    const columns = ORDER_COLUMNS.map(([title], i) => `<section class="board-col ${i === colunaAberta ? 'aberta' : ''}" data-coluna="${i}">
+        <h2>${title} <span>${listas[i].length}</span></h2>
+        ${listas[i].map(orderCardHtml).join('') || '<p class="coluna-vazia">Nada por aqui</p>'}
+      </section>`).join('');
     box.innerHTML = `
-      <div class="topbar"><h1 style="font-size:20px">Pedidos</h1>
-        <div class="row-actions" style="margin:0">
+      <div class="acoes-da-tela">
           <button class="btn" id="manualToggle" type="button">Lançar pedido</button>
           <button class="btn-ghost" id="refreshOrders" type="button">Atualizar</button>
-        </div></div>
+        </div>
       <div id="manualBox"></div>
-      ${orders.length ? `<div class="board">${columns}</div>`
-        : '<div class="card">Nenhum pedido ainda. Compartilhe o link do seu cardápio ou lance um pedido manual.</div>'}`;
+      ${orders.length ? `<div class="filtro-colunas" role="tablist">${ORDER_COLUMNS.map(([t], i) => `<button type="button" role="tab" class="${i === colunaAberta ? 'active' : ''}" data-ver-coluna="${i}">${['Novos', 'Preparo', 'Prontos', 'Fechados'][i]} <b>${listas[i].length}</b></button>`).join('')}</div><div class="board">${columns}</div>`
+        : '<div class="vazio"><strong>Nenhum pedido ainda</strong><span>Compartilhe o link do seu cardápio ou lance um pedido feito por telefone ou no balcão.</span></div>'}`;
+    box.querySelectorAll('[data-ver-coluna]').forEach((b) => b.addEventListener('click', () => {
+      state.colunaPedidos = Number(b.dataset.verColuna);
+      box.querySelectorAll('[data-ver-coluna]').forEach((x) => x.classList.toggle('active', x === b));
+      box.querySelectorAll('[data-coluna]').forEach((c) => c.classList.toggle('aberta', c.dataset.coluna === b.dataset.verColuna));
+    }));
 
     document.getElementById('refreshOrders').addEventListener('click', renderOrders);
     document.getElementById('manualToggle').addEventListener('click', () => {
@@ -758,7 +823,7 @@ async function renderManualOrderForm() {
     </div>`;
     box.innerHTML = `
     <div class="card">
-      <h2>Lançar pedido manual</h2>
+      <h2>Lançar pedido</h2>
       <div id="manualError"></div>
       <div class="grid-2">
         <div class="field"><label>Nome do cliente</label><input id="manName" type="text" maxlength="80"></div>
@@ -838,32 +903,82 @@ async function renderManualOrderForm() {
 }
 
 /* ---------- cardápio ---------- */
+function semAcento(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+/* Produto sem foto mostra aqui a mesma imagem montada que o cliente vê. */
+const retratosDoPainel = new Map(); let filaRetratos = Promise.resolve();
+const FORMA_SIMPLES = [
+  ['bebida', /refrigerante|\bsucos?\b|\bagua\b|cerveja|\blata\b|guarana|coca|chopp/], ['hotdog', /hot ?dog|cachorro.?quente/], ['copo', /milk.?shake|acai.*(copo|\d{3} ?ml)|sorvete/], ['tigela', /acai/],
+  ['pizza', /pizza/], ['sushi', /sushi|temaki|uramaki|hot roll|combinado|japones/], ['lanche', /burger|hamburg|smash|lanche|sanduiche|\bx[- ]/],
+  ['porcao', /porcao|porcoes|frita|onion|nugget|coxinha|pastel|salgad|isca|mandioca|esfiha/], ['massa', /macarr|espaguete|lasanha|nhoque|massa/], ['sobremesa', /brownie|\bbolos?\b|torta|pudim|gateau|sobremesa/],
+  ['marmita', /marmit/], ['prato', /prato|almoco|executivo|refeicao|strogonoff|parmegiana|grelhad|feijoada|bife|peixe/],
+];
+function formaDoItem(p, cat) {
+  const nome = semAcento(p.name); const c = semAcento(cat);
+  const f = FORMA_SIMPLES.find(([, re]) => re.test(nome)) || FORMA_SIMPLES.find(([, re]) => re.test(c));
+  return f ? f[0] : { pizzaria: 'pizza', hamburgueria: 'lanche', restaurante: 'prato' }[state.store.kind] || null;
+}
+function ligarRetratosDoPainel(box, categories) {
+  const pintar = (el, url) => { el.innerHTML = url ? `<img src="${url}" alt="">` : ''; };
+  const obs = new IntersectionObserver((itens) => {
+    for (const it of itens) if (it.isIntersecting) {
+      obs.unobserve(it.target); const el = it.target; const p = categories.flatMap((c) => c.products).find((x) => String(x.id) === el.dataset.retrato);
+      const chave = `${p.id}:${p.name}:${p.description}:${(p.baseIngredients || []).join()}`;
+      if (retratosDoPainel.has(chave)) { pintar(el, retratosDoPainel.get(chave)); continue; }
+      filaRetratos = filaRetratos.then(async () => {
+        const m = await import('/cliente/montagem.js?v=20261225e'); const cena = m.cenaDoProduto(p, formaDoItem(p, el.dataset.cat), { categoria: semAcento(el.dataset.cat) });
+        let url = '';
+        if (cena) { const tela = await m.retrato(cena, 300, 270); const blob = await new Promise((ok) => { tela.toBlob(ok, 'image/webp', 0.86); }); url = URL.createObjectURL(blob); }
+        retratosDoPainel.set(chave, url); if (el.isConnected) pintar(el, url);
+      }).catch(() => {});
+    }
+  }, { rootMargin: '300px 0px' });
+  box.querySelectorAll('[data-retrato]').forEach((el) => obs.observe(el));
+}
 async function renderProducts() {
   const box = document.getElementById('tabContent');
   try {
     const { categories } = await ownerApi('/categories');
+    const total = categories.reduce((n, c) => n + c.products.length, 0);
     box.innerHTML = `
-      <div class="card">
-        <h2>Produtos</h2>
-        <div id="menuError"></div>
-        ${categories.length ? categories.map((cat) => `
-          <div class="cat-head">
-            <h3>${esc(cat.name)}</h3>
-            <button class="icon-btn" type="button" data-new-product="${cat.id}">+ Produto</button>
-          </div>
-          ${cat.products.map((p) => `
-            <div class="product-row">
-              ${p.image ? `<img src="${esc(imageUrl(p.image))}" alt="">` : ''}
-              <div class="grow">
-                <strong>${esc(p.name)}</strong> · ${money(p.priceCents)}${p.available ? '' : ' · <span class="low">indisponível</span>'}<br>
-                <small class="dim">${esc(p.description)}${p.addons.length ? ` · ${p.addons.length} adicionais` : ''}</small>
+      <div id="productForm"></div>
+      <div id="menuError"></div>
+      ${total ? `<div class="acoes-da-tela"><input class="busca-painel" id="buscaProduto" type="search" placeholder="Buscar entre ${total} produtos" aria-label="Buscar produto" value="${esc(state.buscaProduto || '')}"></div>` : ''}
+      ${categories.length ? categories.map((cat) => `
+        <section class="cat-bloco">
+          <div class="cat-head"><h3>${esc(cat.name)}</h3><button class="btn-ghost" type="button" data-new-product="${cat.id}">Novo produto</button></div>
+          ${cat.products.length ? `<div class="produtos-grade">${cat.products.map((p) => `
+            <article class="produto-item ${p.available ? '' : 'pausado'}" data-nome="${esc(semAcento(`${p.name} ${p.description} ${cat.name}`))}">
+              <button class="produto-foto" type="button" data-edit-product="${p.id}" aria-label="Editar ${esc(p.name)}" ${p.image ? '' : `data-retrato="${p.id}" data-cat="${esc(cat.name)}"`}>${p.image ? `<img src="${esc(imageUrl(p.image))}" alt="" loading="lazy">` : ''}</button>
+              <div class="produto-dados"><strong>${esc(p.name)}</strong><span class="produto-preco ${p.priceCents > 50000 ? 'low' : ''}">${money(p.priceCents)}</span>
+                <small>${p.addons.length ? `${p.addons.length} ${p.addons.length === 1 ? 'adicional' : 'adicionais'}` : 'Sem adicionais'}${p.priceCents > 50000 ? '. <span class="low">Confira este preço</span>' : ''}</small></div>
+              <div class="produto-acoes">
+                <label class="open-toggle mini" title="Mostrar no cardápio"><input type="checkbox" data-disponivel="${p.id}" ${p.available ? 'checked' : ''} aria-label="${esc(p.name)} disponível"><span class="switch" aria-hidden="true"></span></label>
+                <button class="link-btn" type="button" data-edit-product="${p.id}">Editar</button>
+                <button class="link-btn perigo" type="button" data-delete-product="${p.id}">Excluir</button>
               </div>
-              <button class="icon-btn" type="button" data-edit-product="${p.id}">Editar</button>
-              <button class="icon-btn" type="button" data-delete-product="${p.id}">Excluir</button>
-            </div>`).join('') || '<p><small class="dim">Nenhum produto nesta categoria.</small></p>'}
-        `).join('') : '<p><small class="dim">Nenhuma categoria ainda. Crie na aba Categorias ou importe o cardápio por foto.</small></p>'}
-      </div>
-      <div id="productForm"></div>`;
+            </article>`).join('')}</div>` : '<p class="coluna-vazia">Nenhum produto nesta categoria</p>'}
+        </section>`).join('') : `<div class="vazio"><strong>Seu cardápio está vazio</strong><span>Fotografe o cardápio que você já usa e a importação cadastra tudo, ou crie a primeira categoria.</span><button class="btn" type="button" id="irImportar">Importar por foto</button></div>`}`;
+    const irImportar = document.getElementById('irImportar'); if (irImportar) irImportar.addEventListener('click', () => irPara('importar'));
+    const busca = document.getElementById('buscaProduto');
+    const filtrar = () => {
+      const q = semAcento(state.buscaProduto || '').trim();
+      box.querySelectorAll('.produto-item').forEach((el) => { el.hidden = !!q && !el.dataset.nome.includes(q); });
+      box.querySelectorAll('.cat-bloco').forEach((el) => { el.hidden = !!q && !el.querySelector('.produto-item:not([hidden])'); });
+    };
+    if (busca) { busca.addEventListener('input', (e) => { e.stopPropagation(); state.buscaProduto = busca.value; filtrar(); }); filtrar(); }
+    const todos = categories.flatMap((c) => c.products.map((p) => ({ ...p, categoryId: c.id })));
+    box.querySelectorAll('[data-disponivel]').forEach((el) => el.addEventListener('change', async () => {
+      const p = todos.find((x) => x.id === Number(el.dataset.disponivel)); el.disabled = true;
+      try {
+        await ownerApi(`/products/${p.id}`, { method: 'PUT', body: {
+          categoryId: p.categoryId, name: p.name, description: p.description, priceCents: p.priceCents, image: p.image, modelKind: p.modelKind,
+          available: el.checked, baseIngredients: p.baseIngredients || [], addons: p.addons.map((a) => ({ name: a.name, priceCents: a.priceCents, maxQty: a.maxQty })),
+        } });
+        p.available = el.checked; el.closest('.produto-item').classList.toggle('pausado', !el.checked);
+      } catch (err) { el.checked = !el.checked; await avisoModal(err.message); }
+      el.disabled = false;
+    }));
+    ligarRetratosDoPainel(box, categories);
 
     const errBox = document.getElementById('menuError');
     const failMsg = (err) => { errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`; };
@@ -896,7 +1011,7 @@ async function renderCategories() {
     const { categories } = await ownerApi('/categories');
     box.innerHTML = `
       <div class="card">
-        <h2>Categorias</h2>
+        <h2 class="so-leitor">Categorias</h2>
         <div class="row-actions" style="margin:0 0 12px">
           <input class="mini-input" id="newCatName" type="text" maxlength="60" placeholder="Nova categoria" style="width:240px">
           <button class="btn" id="addCat" type="button">Adicionar categoria</button>
@@ -940,7 +1055,7 @@ async function renderAddons() {
     const products = categories.flatMap((c) => c.products.map((p) => ({ ...p, categoryId: c.id, categoryName: c.name })));
     box.innerHTML = `
       <div class="card">
-        <h2>Adicionais</h2>
+        <h2 class="so-leitor">Adicionais</h2>
         <div id="addonError"></div>
         ${products.length ? `
         <div class="grid-2">
@@ -1158,8 +1273,7 @@ async function renderSalao() {
     const tableOptions = (selected) => `<option value="">Balcão (sem mesa)</option>` + salon.tables.map((t) =>
       `<option value="${t.id}" ${Number(selected) === t.id ? 'selected' : ''}>${esc(t.name)}${t.occupied ? ' (ocupada)' : ''}</option>`).join('');
     box.innerHTML = `
-      <div class="topbar"><h1 style="font-size:20px">Salão — mesas e comandas</h1>
-        <div class="row-actions" style="margin:0">
+      <div class="acoes-da-tela" aria-label="Salão"><div class="row-actions" style="margin:0">
           <button class="btn" id="tabBalcao" type="button">Nova comanda de balcão</button>
           <button class="btn-ghost" id="refreshSalao" type="button">Atualizar</button>
         </div></div>
@@ -1395,8 +1509,7 @@ async function renderFinance() {
     const maxDaily = Math.max(1, ...f.daily.map((d) => d.totalCents));
     const maxCat = Math.max(1, ...s.expensesByCategory.map((c) => c.totalCents));
     box.innerHTML = `
-      <div class="topbar"><h1 style="font-size:20px">Financeiro</h1>
-        <div class="row-actions" style="margin:0;align-items:end">
+      <div class="acoes-da-tela"><div class="row-actions" style="margin:0;align-items:end">
           <label><small class="dim">Mês</small><br>
             <select class="inline-select" id="finMonth">${monthOptions(month)}</select></label>
           <label><small class="dim">Comparar com</small><br>
@@ -1595,7 +1708,7 @@ async function renderInventory() {
     const stockValue = items.reduce((sum, i) => sum + Math.round((i.costCents || 0) * i.qty), 0);
     box.innerHTML = `
       <div class="card">
-        <h2>Estoque</h2>
+        <h2 class="so-leitor">Estoque</h2>
         ${lowCount ? `<div class="notice-box">${lowCount} item(ns) no nível mínimo ou abaixo dele.
           <button class="btn-ghost" id="invToList" type="button">Enviar itens em falta para a lista de mercado</button></div>` : ''}
         <div class="row-actions">
@@ -1671,7 +1784,7 @@ async function renderShopping() {
     const paidTotal = bought.reduce((sum, i) => sum + (i.paidPriceCents || 0), 0);
     box.innerHTML = `
       <div class="card">
-        <h2>Lista de mercado</h2>
+        <h2 class="so-leitor">Lista de mercado</h2>
         <div class="stat-grid">
           <div class="stat"><div class="label">Estimado (a comprar)</div><div class="value">${money(estimatedTotal)}</div><small class="dim">${pending.length} item(ns)</small></div>
           <div class="stat"><div class="label">Pago (comprado)</div><div class="value">${money(paidTotal)}</div><small class="dim">${bought.length} item(ns)</small></div>
@@ -1761,7 +1874,7 @@ async function renderReviews() {
         <div class="stat"><div class="label">Nota média</div><div class="value">${rating.count ? rating.average.toFixed(1) : '—'}</div><small class="dim">${rating.count} avaliações</small></div>
       </div>
       <div class="card">
-        <h2>Avaliações dos clientes</h2>
+        <h2 class="so-leitor">Avaliações dos clientes</h2>
         ${reviews.map((r) => `<div style="padding:10px 0;border-bottom:1px solid var(--line)">
           <strong>${'★'.repeat(r.stars)}${'☆'.repeat(5 - r.stars)}</strong> · pedido #${r.orderId}
           <small class="dim"> · ${new Date(r.createdAt).toLocaleString('pt-BR')}</small>

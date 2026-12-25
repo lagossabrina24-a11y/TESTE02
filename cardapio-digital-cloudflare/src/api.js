@@ -265,8 +265,9 @@ const SABOR_AMBIGUO = /^(calabresa|mussarela|muzzarela|mucarela|frango|catupiry|
 function foodKind(p) {
   const nome = plainKey(p.name).trim(); const cat = plainKey(p.categoryName);
   const ehLanche = /burger|hamburg|smash|lanche|sanduiche|\bx[- ]\w|hot ?dog|cachorro.?quente|misto quente|bauru|beirute/;
-  const ehPorcao = /porcao|porcoes|frita|onion|nugget|aneis de|acompanhamento/;
+  const ehPorcao = /porcao|porcoes|frita|onion|nugget|aneis de|acompanhamento|coxinha|pastel|pasteis|salgad|bolinho|croquete/;
   if (/pizza|esfiha/.test(nome)) return 'pizza';
+  if (/hot ?dog|cachorro.?quente|dogao/.test(nome)) return 'hotdog';
   if (ehLanche.test(nome)) return 'lanche';
   if (/\bacai\b|cupuacu/.test(nome)) return 'acai';
   if (ehPorcao.test(nome)) return 'porcao';
@@ -280,8 +281,8 @@ function foodKind(p) {
   return null;
 }
 const FORA_DO_MONTADOR = {
-  hamburgueria: ['pizza', 'acai', 'porcao'], pizzaria: ['lanche', 'acai', 'porcao'],
-  acaiteria: ['pizza', 'lanche', 'porcao'], restaurante: ['pizza', 'lanche', 'acai', 'porcao'],
+  hamburgueria: ['pizza', 'acai', 'porcao', 'hotdog'], pizzaria: ['lanche', 'acai', 'porcao', 'hotdog'],
+  acaiteria: ['pizza', 'lanche', 'porcao', 'hotdog'], restaurante: ['pizza', 'lanche', 'acai', 'porcao', 'hotdog'],
 };
 /* Acima disso é quase certo erro de digitação (2.590,00 em vez de 25,90):
    não serve de preço base para o montador. */
@@ -291,8 +292,11 @@ function builderFromData(store, products) {
   const segment = builderSegment(store, products);
   if (!segment) return null;
   const def = BUILDER_DEFS[segment];
-  const elegiveis = products.filter((p) => p.available && p.priceCents > 0 && p.priceCents <= PRECO_BASE_MAXIMO
+  const possiveis = products.filter((p) => p.available && p.priceCents > 0 && p.priceCents <= PRECO_BASE_MAXIMO
     && !FORA_DO_MONTADOR[segment].includes(foodKind(p)) && !BUILDER_EXCLUDE.test(plainKey(`${p.categoryName || ''} ${p.name}`)));
+  /* sabendo quais são da comida certa, o preço e os adicionais vêm só deles */
+  const certos = possiveis.filter((p) => foodKind(p) === { hamburgueria: 'lanche', pizzaria: 'pizza', acaiteria: 'acai' }[segment]);
+  const elegiveis = certos.length ? certos : possiveis;
   if (!elegiveis.length) return null;
   const existente = elegiveis.find((p) => /monte|montar|montagem|do seu jeito/.test(plainKey(p.name)));
   const priceCents = existente ? existente.priceCents
@@ -1754,7 +1758,9 @@ export async function handleApi(env, request, url) {
       const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
       const start = `${today}T03:00:00.000Z`;
       const end = new Date(new Date(start).getTime() + 86400000).toISOString();
-      /* sete leituras, uma ida ao banco */
+      const inicio7 = new Date(new Date(start).getTime() - 6 * 86400000).toISOString();
+      const inicio8 = new Date(new Date(start).getTime() - 7 * 86400000).toISOString();
+      /* todas as leituras numa ida só ao banco */
       const lidos = await readMany(db, [
         [`
         SELECT COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS revenue,
@@ -1778,6 +1784,20 @@ export async function handleApi(env, request, url) {
         [`SELECT id, customer_name, fulfillment, status, total_cents, created_at
         FROM orders WHERE establishment_id = ? ORDER BY id DESC LIMIT 5`, store.id],
         ['SELECT COUNT(*) AS n FROM products WHERE establishment_id = ?', store.id],
+        /* últimos 8 dias (hoje e o mesmo dia da semana passada), no horário de Brasília */
+        [`SELECT dia, SUM(total) AS total, SUM(n) AS n FROM (
+            SELECT substr(datetime(created_at, '-3 hours'), 1, 10) AS dia, SUM(total_cents) AS total, COUNT(*) AS n FROM orders
+            WHERE establishment_id = ? AND status != 'cancelado' AND created_at >= ? AND created_at < ? GROUP BY dia
+            UNION ALL
+            SELECT substr(datetime(closed_at, '-3 hours'), 1, 10) AS dia, SUM(total_cents) AS total, COUNT(*) AS n FROM tabs
+            WHERE establishment_id = ? AND status = 'fechada' AND closed_at >= ? AND closed_at < ? GROUP BY dia
+          ) GROUP BY dia`, store.id, inicio8, end, store.id, inicio8, end],
+        [`SELECT i.product_name AS name, SUM(i.qty) AS qty, SUM(i.line_total_cents) AS total FROM order_items i
+          JOIN orders o ON o.id = i.order_id
+          WHERE o.establishment_id = ? AND o.status != 'cancelado' AND o.created_at >= ? AND o.created_at < ?
+          GROUP BY i.product_name ORDER BY qty DESC, total DESC LIMIT 5`, store.id, inicio7, end],
+        [`SELECT id, customer_name, fulfillment, status, total_cents, created_at FROM orders
+          WHERE establishment_id = ? AND status NOT IN ('entregue', 'cancelado') ORDER BY id DESC LIMIT 30`, store.id],
       ]);
       const ordersToday = lidos[0][0];
       const tabsToday = lidos[1][0];
@@ -1798,6 +1818,16 @@ export async function handleApi(env, request, url) {
         lowStock: low.map((r) => ({ name: r.name, qty: r.qty, unit: r.unit })),
         rating: ratingOf(store),
         productsCount: products.n || 0,
+        days: Array.from({ length: 8 }, (_, i) => {
+          const date = new Date(new Date(`${today}T12:00:00Z`).getTime() - (7 - i) * 86400000).toISOString().slice(0, 10);
+          const r = lidos[7].find((d) => d.dia === date);
+          return { date, totalCents: r ? r.total || 0 : 0, sales: r ? r.n || 0 : 0 };
+        }),
+        topProducts: lidos[8].map((r) => ({ name: r.name, qty: r.qty, totalCents: r.total })),
+        openOrders: lidos[9].map((r) => ({
+          id: r.id, customerName: r.customer_name, fulfillment: r.fulfillment,
+          status: r.status, totalCents: r.total_cents, createdAt: r.created_at,
+        })),
         recentOrders: recent.map((r) => ({
           id: r.id, customerName: r.customer_name, fulfillment: r.fulfillment,
           status: r.status, totalCents: r.total_cents, createdAt: r.created_at,
