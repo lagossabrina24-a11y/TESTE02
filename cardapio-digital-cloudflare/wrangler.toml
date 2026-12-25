@@ -57,3 +57,29 @@ ASAAS_SANDBOX = "true"
 
 [observability]
 enabled = true
+
+# Prévia: toda versão que não é a principal ganha um endereço de teste
+# (wrangler preview). Usa um banco SEPARADO, "cardapio-previa", para os
+# pedidos de teste nunca se misturarem com os do site real. O Worker cria
+# as tabelas e as lojas de exemplo sozinho na primeira visita.
+[previews.vars]
+PUBLIC_TEST = "true"
+SERVICE_MODE = "single"
+TZ_NAME = "America/Sao_Paulo"
+SESSION_TTL_HOURS = "12"
+ADMIN_SESSION_TTL_HOURS = "12"
+LOGIN_MAX_FAILED = "5"
+LOGIN_WINDOW_MINUTES = "15"
+PBKDF2_ITERATIONS = "20000"
+ASAAS_SANDBOX = "true"
+
+[[previews.d1_databases]]
+binding = "DB"
+database_name = "cardapio-previa"
+database_id = "2e4f5309-a592-423e-b912-ec8871b08f42"
+
+[previews.ai]
+binding = "AI"
+
+[previews.placement]
+mode = "smart"
