@@ -3,23 +3,24 @@
    São imagens realistas com fundo transparente. A base cai, os
    ingredientes chovem por cima e assentam com sombra; tirou, sai.
 
-   INGREDIENTE NOVO: p-<nome>.webp (peças de 132 px lado a lado) em
+   INGREDIENTE NOVO: p-<nome>.webp (peças de 200 px lado a lado) em
    PECAS, ou <nome>.webp em PORCOES, e ensinar o nome em NOMES. */
-export const VERSAO = '3';
+export const VERSAO = '5';
 export const semAcento = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const endereco = (k) => `/cliente/montagem/${k}.webp?v=${VERSAO}`;
 
+const CELULA = 200; /* lado de cada peça dentro do arquivo p-* */
 /* n = quantos desenhos diferentes; t = tamanho numa pizza de 760; q = quantas caem */
 const PECAS = {
-  calabresa: { n: 5, t: 104, q: 10 }, pepperoni: { n: 5, t: 104, q: 10 }, cebola: { n: 3, t: 98, q: 9 }, tomate: { n: 4, t: 132, q: 7 },
-  manjericao: { n: 4, t: 104, q: 6 }, azeitona: { n: 4, t: 54, q: 9 }, bacon: { n: 5, t: 88, q: 10 }, frango: { n: 4, t: 116, q: 9 },
-  milho: { n: 5, t: 72, q: 11 }, ervilha: { n: 5, t: 58, q: 10 }, pimentao: { n: 4, t: 116, q: 6 }, cogumelo: { n: 4, t: 96, q: 8 },
-  presunto: { n: 5, t: 92, q: 11 }, ovo_cozido: { n: 3, t: 104, q: 6 }, catupiry: { n: 4, t: 96, q: 8 }, rucula: { n: 4, t: 128, q: 8 },
-  brocolis: { n: 5, t: 98, q: 8 }, palmito: { n: 3, t: 92, q: 7 }, carne_seca: { n: 5, t: 100, q: 9 }, camarao: { n: 5, t: 98, q: 8 },
-  picles: { n: 4, t: 98, q: 7 }, parmesao: { n: 4, t: 96, q: 7 }, queijo_p: { n: 4, t: 92, q: 7 },
-  morango: { n: 5, t: 112, q: 7 }, banana: { n: 4, t: 104, q: 7 }, kiwi: { n: 3, t: 112, q: 5 }, uva: { n: 6, t: 84, q: 8 },
-  granola: { n: 4, t: 112, q: 7 }, confete: { n: 8, t: 48, q: 15 }, chocobola: { n: 4, t: 58, q: 11 }, coco: { n: 4, t: 108, q: 10 },
-  pacoca: { n: 4, t: 108, q: 6 }, ninho: { n: 4, t: 116, q: 6 }, ovomaltine: { n: 4, t: 108, q: 6 }, sorvete: { n: 4, t: 250, q: 1 },
+  calabresa: { n: 3, t: 104, q: 10 }, pepperoni: { n: 3, t: 104, q: 10 }, cebola: { n: 4, t: 98, q: 9 }, tomate: { n: 4, t: 132, q: 7 },
+  manjericao: { n: 3, t: 104, q: 6 }, azeitona: { n: 3, t: 54, q: 9 }, bacon: { n: 4, t: 88, q: 10 }, frango: { n: 5, t: 116, q: 9 },
+  milho: { n: 3, t: 72, q: 11 }, ervilha: { n: 4, t: 58, q: 10 }, pimentao: { n: 4, t: 116, q: 6 }, cogumelo: { n: 4, t: 96, q: 8 },
+  presunto: { n: 3, t: 92, q: 11 }, ovo_cozido: { n: 3, t: 104, q: 6 }, catupiry: { n: 5, t: 96, q: 8 }, rucula: { n: 3, t: 128, q: 8 },
+  brocolis: { n: 5, t: 98, q: 8 }, palmito: { n: 4, t: 92, q: 7 }, carne_seca: { n: 5, t: 100, q: 9 }, camarao: { n: 4, t: 98, q: 8 },
+  picles: { n: 3, t: 98, q: 7 }, parmesao: { n: 4, t: 96, q: 7 }, queijo_p: { n: 5, t: 92, q: 7 },
+  morango: { n: 3, t: 112, q: 7 }, banana: { n: 3, t: 104, q: 7 }, kiwi: { n: 3, t: 112, q: 5 }, uva: { n: 5, t: 84, q: 8 },
+  granola: { n: 5, t: 112, q: 7 }, confete: { n: 8, t: 48, q: 15 }, chocobola: { n: 5, t: 58, q: 11 }, coco: { n: 5, t: 108, q: 10 },
+  pacoca: { n: 5, t: 108, q: 6 }, ninho: { n: 5, t: 116, q: 6 }, ovomaltine: { n: 5, t: 108, q: 6 }, sorvete: { n: 5, t: 250, q: 1 },
 };
 const SO_FRUTA = new Set(['morango', 'banana', 'kiwi', 'uva']);
 /* largura e altura de cada imagem; "onde" é a área em que os ingredientes caem */
@@ -31,7 +32,7 @@ const PORCOES = {
 const PROTEINA = new Set(['bife', 'frango_grelhado', 'peixe', 'strogonoff', 'parmegiana', 'linguica', 'macarrao', 'ovo']);
 const BASES = {
   pz_mussarela: [760, 712], pz_branca: [760, 712], pz_doce: [760, 712], pz_molho: [760, 712], pz_so_molho: [760, 712], pz_massa: [760, 712],
-  ac_tigela: [760, 645], ac_copo: [760, 864], pr_prato: [760, 560], pr_marmita: [760, 460], hotdog: [760, 364],
+  ac_tigela: [760, 645], ac_copo: [760, 864], pr_prato: [760, 560], pr_marmita: [760, 508], hotdog: [760, 364],
   po_fritas: [760, 474], po_onion: [760, 487], po_nuggets: [760, 499], po_coxinha: [760, 508], po_pastel: [760, 542], po_calabresa: [760, 505],
   po_mandioca: [760, 477], po_isca: [760, 525], po_misto: [760, 458], esfiha: [760, 525], ms_lasanha: [760, 439],
   sb_brownie: [760, 553], sb_pudim: [760, 484], sb_bolo: [760, 490], sb_petit: [760, 465], sb_sorvete: [440, 715],
@@ -244,7 +245,7 @@ function sombraDe(k, q, x, w, h) {
   const r = prontas.get(k); r.sombra = r.sombra || [];
   if (!r.sombra[q]) {
     const e = 40 / Math.max(w, h); const p = 10; let t = novaTela(w * e + p * 2, h * e + p * 2); let g = t.getContext('2d');
-    g.drawImage(r.img, x, 0, w, h, p, p, w * e, h * e); g.globalCompositeOperation = 'source-in'; g.fillStyle = '#2a0d04'; g.fillRect(0, 0, t.width, t.height);
+    g.drawImage(r.img, x, 0, w, h, p, p, w * e, h * e); g.globalCompositeOperation = 'source-in'; g.fillStyle = '#26060c'; g.fillRect(0, 0, t.width, t.height);
     for (let n = 0; n < 2; n++) { const b = novaTela(t.width, t.height); g = b.getContext('2d'); g.globalAlpha = 1 / 9; g.globalCompositeOperation = 'lighter'; for (let a = -1; a < 2; a++) for (let c = -1; c < 2; c++) g.drawImage(t, a * 1.4, c * 1.4); t = b; }
     r.sombra[q] = { t, e, p };
   }
@@ -256,9 +257,10 @@ function mancha(i) {
   if (!manchas) manchas = [0, 1, 2, 3].map((n) => { const t = novaTela(64, 64); const g = t.getContext('2d'); const s = sorteio(`mancha${n}`); for (let k = 0; k < 9; k++) { const a = s() * 6.283; const d = s() * 13; const r = 10 + s() * 9; const q = g.createRadialGradient(32 + Math.cos(a) * d, 32 + Math.sin(a) * d, r * 0.45, 32 + Math.cos(a) * d, 32 + Math.sin(a) * d, r); q.addColorStop(0, 'rgba(0,0,0,.95)'); q.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = q; g.fillRect(0, 0, 64, 64); } return t; });
   return manchas[i % 4];
 }
-const arquivoDe = (it) => (it.tipo === 'peca' || it.tipo === 'monte' ? `p-${it.k}` : it.tipo === 'calda' ? `calda-${it.k}` : it.tipo === 'pote' ? `pote-${it.k}` : it.k);
+const arquivoDe = (it, base) => (it.tipo === 'porcao' && base === 'pr_marmita' && LEITO.has(it.k) ? `mm_${it.k}` : arquivoSimples(it));
+const arquivoSimples = (it) => (it.tipo === 'peca' || it.tipo === 'monte' ? `p-${it.k}` : it.tipo === 'calda' ? `calda-${it.k}` : it.tipo === 'pote' ? `pote-${it.k}` : it.k);
 export async function prepararCena(cena) {
-  const ks = new Set([cena.base, ...cena.abre]); for (const it of cena.itens) if (it.k) ks.add(arquivoDe(it)); if (cena.oregano) ks.add('p-rucula');
+  const ks = new Set([cena.base, ...cena.abre]); for (const it of cena.itens) if (it.k) ks.add(arquivoDe(it, cena.base)); if (cena.oregano) ks.add('p-rucula');
   await Promise.all([...ks].map(baixar));
 }
 /* sorteio sempre igual para o mesmo ingrediente: a pizza não muda a cada visita */
@@ -273,6 +275,36 @@ const LUGARES_DO_PRATO = [
 ];
 const ORDEM_NO_PRATO = ['salada', 'arroz', 'fritas', 'pure', 'batata_palha', 'feijao', 'feijao_preto', 'farofa', 'vinagrete', 'ovo', 'macarrao', 'linguica', 'strogonoff', 'parmegiana', 'peixe', 'frango_grelhado', 'bife'];
 const LADOS = [[1, 0.62], [-1, 0.62], [0.72, 1.02], [-0.72, 1.02]];
+
+/* Marmita, montada como na cozinha: arroz, feijão e o que é de colher
+   formam o leito (mm_<nome>.webp, comida já servida na embalagem) e se
+   misturam grão a grão na divisa; carne, batata, salada e ovo vão
+   inteiros por cima. */
+const LEITO = new Set(['arroz', 'feijao', 'feijao_preto', 'farofa', 'pure', 'macarrao', 'strogonoff', 'vinagrete']);
+const CANTOS = [[34, 200], [408, 62], [724, 203], [310, 394]]; /* esquerda, fundo, direita, frente */
+const PARTES = [[0, 0, 1, 1], [0.5, 0, 1, 1], [0, 0.56, 0.62, 1], [0.62, 0, 1, 0.42], [0, 0, 0.3, 0.5]];
+const POR_CIMA = [[], [[24, 6, 390]], [[128, -56, 318], [-40, 34, 338]], [[-178, -62, 262], [70, -112, 268], [62, 26, 340]], [[-196, -58, 240], [-6, -128, 238], [200, -78, 246], [10, 32, 330]], [[-196, -58, 230], [-6, -128, 226], [200, -86, 236], [-70, 22, 270], [140, 16, 290]], [[-196, -58, 226], [-20, -128, 220], [190, -92, 226], [-110, 16, 240], [60, -30, 220], [150, 34, 270]]];
+const naMarmita = (u, v) => { const [e, f, d, t] = CANTOS; const m = (i) => e[i] * (1 - u) * (1 - v) + f[i] * u * (1 - v) + d[i] * u * v + t[i] * (1 - u) * v; return [m(0), m(1)]; };
+const pedacosProntos = new Map();
+/* A divisa segue o desenho da própria comida: onde há um grão claro ele
+   avança, onde há sombra ele recua. Feito uma vez e guardado. */
+function pedaco(k, i) {
+  const chave = `${k}|${i}`; if (pedacosProntos.has(chave)) return pedacosProntos.get(chave);
+  const { img } = prontas.get(`mm_${k}`); const [W, H] = BASES.pr_marmita; const t = novaTela(W, H); const g = t.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, W, H);
+  if (i) {
+    const [u0, v0, u1, v1] = PARTES[i]; const f = (x) => (x <= 0 ? -0.3 : x >= 1 ? 1.3 : x); const r = novaTela(W / 14, H / 14); const q = r.getContext('2d'); q.beginPath();
+    [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].forEach(([u, v], n) => { const [x, y] = naMarmita(f(u), f(v)); if (n) q.lineTo(x / 14, y / 14); else q.moveTo(x / 14, y / 14); }); q.closePath(); q.fill();
+    const rampa = novaTela(W, H); const gr = rampa.getContext('2d', { willReadFrequently: true }); gr.imageSmoothingQuality = 'high'; gr.drawImage(r, 0, 0, W, H);
+    const mini = novaTela(W / 20, H / 20); mini.getContext('2d').drawImage(t, 0, 0, W / 20, H / 20); const media = novaTela(W, H); const gm = media.getContext('2d', { willReadFrequently: true }); gm.drawImage(mini, 0, 0, W, H);
+    const d = g.getImageData(0, 0, W, H); const a = gr.getImageData(0, 0, W, H).data; const m = gm.getImageData(0, 0, W, H).data; const p = d.data;
+    for (let n = 0; n < p.length; n += 4) {
+      const luz = (p[n] - m[n] + p[n + 1] - m[n + 1] + p[n + 2] - m[n + 2]) / 3; const x = (n / 4) % W; const y = Math.floor(n / 4 / W);
+      const onda = Math.sin(x * 0.043 + y * 0.021) * 0.12 + Math.sin(x * 0.11 - y * 0.09) * 0.07; const v = (a[n + 3] / 255 + Math.max(-0.42, Math.min(0.42, luz / 105)) + onda - 0.46) / 0.09; p[n + 3] *= Math.max(0, Math.min(1, v));
+    }
+    g.putImageData(d, 0, 0);
+  }
+  pedacosProntos.set(chave, t); return t;
+}
 
 export class Cena {
   /* caixa = elemento da página; ou medida fixa {w,h} para gerar um retrato */
@@ -320,7 +352,7 @@ export class Cena {
     }
     for (let i = this.corpos.length - 1; i >= 0; i--) if (!quer.has(this.corpos[i].id) && !(this.corpos[i].oregano && cena.oregano)) { const [c] = this.corpos.splice(i, 1); this.saindo.push(Object.assign(c, { vx: c.x < 0 ? -1100 : 1100, v: 700, a: 1 })); }
     const chegada = primeira ? (cena.base.startsWith('pz') && cena.abre.length ? 0.28 + cena.abre.length * 0.42 : 0.42) : 0.04; let ordem = 0; const novos = [];
-    if (cena.oregano && !this.corpos.some((c) => c.oregano)) { const s = sorteio('oregano'); for (let i = 0; i < 26; i++) { const a = s() * 6.283; const r = Math.sqrt(s()) * 0.94; novos.push(this.novo({ id: `oregano#${i}`, oregano: true, k: 'p-rucula', q: i % 4, w: 13 + s() * 7, x: this.area[0] + Math.cos(a) * r * this.area[2], y: this.area[1] + Math.sin(a) * r * this.area[3], giro: s() * 6.283, espera: chegada + s() * 0.3 })); } }
+    if (cena.oregano && !this.corpos.some((c) => c.oregano)) { const s = sorteio('oregano'); for (let i = 0; i < 26; i++) { const a = s() * 6.283; const r = Math.sqrt(s()) * 0.94; novos.push(this.novo({ id: `oregano#${i}`, oregano: true, k: 'p-rucula', q: i % 3, w: 13 + s() * 7, x: this.area[0] + Math.cos(a) * r * this.area[2], y: this.area[1] + Math.sin(a) * r * this.area[3], giro: s() * 6.283, espera: chegada + s() * 0.3 })); } }
     for (const [id, q] of quer) {
       if (this.corpos.some((c) => c.id === id)) continue;
       const s = sorteio(id); const { it } = q; let c;
@@ -329,7 +361,7 @@ export class Cena {
         c = { k: `p-${it.k}`, q: q.i % p.n, w, giro: (s() - 0.5) * (['milho', 'ervilha', 'catupiry', 'frango', 'granola', 'sorvete', 'pacoca', 'ninho', 'brocolis'].includes(it.k) ? 0.9 : 6.2) };
       } else if (it.tipo === 'solta') c = { k: it.k, q: 0, w: it.k === 'batata_palha' ? 168 : 140, giro: (s() - 0.5) * 1.2 };
       else if (it.tipo === 'pote') c = { k: `pote-${it.k}`, q: 0, w: 214, giro: 0 };
-      else c = { k: it.k, q: 0, w: 200, giro: 0, porcao: true };
+      else c = { k: it.k, q: 0, w: 200, giro: 0, porcao: true, mm: cena.base === 'pr_marmita' && LEITO.has(it.k) };
       c = this.novo({ ...c, id, item: it.id, espera: chegada + ordem * (primeira ? 0.022 : 0.03) + s() * 0.06 });
       if (it.tipo === 'peca' || it.tipo === 'solta') Object.assign(c, this.vaga(c, s, [...this.corpos, ...novos])); else if (q.lado) { c.lado = true; c.monte = !!q.monte; c.i = q.i; } else { c.espera = chegada + ordem * 0.12; c.nova = true; }
       novos.push(c); ordem++;
@@ -381,10 +413,16 @@ export class Cena {
     const p = this.corpos.filter((c) => c.porcao); this.temPorcao = p.length > 0; if (!p.length) return;
     const marmita = this.cena.base === 'pr_marmita'; const mostra = p.slice(0, 6); for (const c of p.slice(6)) { this.corpos.splice(this.corpos.indexOf(c), 1); const it = this.cena.itens.find((i) => i.id === c.item); if (it && it.nome) this.semImagem.push(it.nome); }
     const lugares = LUGARES_DO_PRATO[mostra.length]; const fila = [...mostra].sort((a, b) => ORDEM_NO_PRATO.indexOf(a.k) - ORDEM_NO_PRATO.indexOf(b.k));
+    if (marmita) {
+      const leito = fila.filter((c) => LEITO.has(c.k)).slice(0, PARTES.length); const cima = fila.filter((c) => !leito.includes(c));
+      leito.forEach((c, i) => { c.mm = true; c.parte = i; c.tx = 0; c.ty = -900 + i; c.x = 0; });
+      cima.forEach((c, i) => { const [x, y, w] = POR_CIMA[cima.length][i]; const [w0, h0] = PORCOES[c.k]; const it = this.cena.itens.find((q) => q.id === c.item && q.k === c.k); c.mm = false; c.tx = x; c.ty = y; c.tw = w * (h0 / w0 < 0.5 ? 1.12 : h0 / w0 > 0.8 ? 0.9 : 1) * (it && it.qtd > 1 ? 1.12 : 1); });
+      return;
+    }
     fila.forEach((c, i) => {
       const [fx, fy, fw] = lugares[i]; const it = this.cena.itens.find((q) => q.id === c.item && q.k === c.k); const mais = it && it.qtd > 1 ? 1 + Math.min(3, it.qtd - 1) * 0.1 : 1; const [w0, h0] = PORCOES[c.k];
       const fino = h0 / w0 < 0.5 ? 1.16 : h0 / w0 > 0.8 ? 0.86 : 1;
-      if (marmita) { c.tx = fx * 330; c.ty = fy * 118 - 34 - fx * 26; c.tw = 470 * fw * mais * fino; } else { c.tx = fx * 330; c.ty = fy * 205 - 16; c.tw = (mostra.length === 1 ? 480 : 640) * fw * mais * fino; }
+      { c.tx = fx * 330; c.ty = fy * 205 - 16; c.tw = (mostra.length === 1 ? 480 : 640) * fw * mais * fino; }
     });
   }
 
@@ -411,7 +449,7 @@ export class Cena {
       if (c.amassa > 0.004) { c.amassa *= Math.exp(-dt * 12); vivo = true; } else c.amassa = 0;
       if (!c.alt && c.espera <= 0 && (c.fundido || 0) < 1) { c.fundido = Math.min(1, (c.fundido || 0) + dt * 2.6); vivo = true; }
       c.r = c.giro + Math.min(1, c.alt / 700) * (c.w > 170 ? 0.16 : 1.1);
-      if (c.tx !== undefined) for (const [de, para] of [['x', 'tx'], ['y', 'ty'], ['w', 'tw']]) if (c[para] !== undefined && Math.abs(c[para] - c[de]) > 0.4) { c[de] += (c[para] - c[de]) * Math.min(1, dt * 9); vivo = true; }
+      if (c.tx !== undefined && !c.mm) for (const [de, para] of [['x', 'tx'], ['y', 'ty'], ['w', 'tw']]) if (c[para] !== undefined && Math.abs(c[para] - c[de]) > 0.4) { c[de] += (c[para] - c[de]) * Math.min(1, dt * 9); vivo = true; }
     }
     for (const c of this.caldas) { if (c.some) { c.a -= dt * 3.4; vivo = true; } else if (c.espera > 0) { c.espera -= dt; vivo = true; } else if (c.p < 1) { c.p = Math.min(1, c.p + dt * 1.7); vivo = true; } }
     this.caldas = this.caldas.filter((c) => c.a > 0);
@@ -432,9 +470,9 @@ export class Cena {
     const cx = w / 2 + this.desvio * s; const cy = sobra + (h - sobra) / 2 - (this.fixo ? 22 * s : 0) + (this.nLados > 2 ? -50 * s : 0); const alt = this.chao.alt * s; const plana = /^(pz|pr_prato|po_|sb_[bp]|su_[ch]|ms)/.test(this.cena.base);
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h);
     /* sombra no chão */
-    const perto = Math.max(0.12, 1 - this.chao.alt / 700); g.save(); const [sx, sy, sr, sa] = plana ? [14, 34 - bh * 0.05, bw * 0.515, 0.56] : [18, bh * 0.5 - bw * 0.1, bw * 0.5, 0.32];
+    const perto = Math.max(0.12, 1 - this.chao.alt / 700); g.save(); const [sx, sy, sr, sa] = plana ? [14, 34 - bh * 0.05, bw * 0.515, 0.56] : this.cena.base === 'pr_marmita' ? [-26, bh * 0.5 - 52, bw * 0.36, 0.3] : [14, bh * 0.5 - bw * 0.09, bw * 0.4, 0.3];
     g.translate(cx + sx * s * e, cy + (sy + (plana ? 14 : 0)) * s * e); g.scale(1, plana ? (bh / bw) * 1.02 : sa);
-    for (const [m, a] of [[1.06, 0.26], [0.99, 0.4]]) { const r = sr * m * s * e; const q = g.createRadialGradient(0, 0, r * 0.6, 0, 0, r); q.addColorStop(0, `rgba(66,28,10,${a * perto})`); q.addColorStop(1, 'rgba(66,28,10,0)'); g.fillStyle = q; g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill(); }
+    for (const [m, a] of [[1.06, 0.26], [0.99, 0.4]]) { const r = sr * m * s * e; const q = g.createRadialGradient(0, 0, r * 0.6, 0, 0, r); q.addColorStop(0, `rgba(43,14,44,${a * perto})`); q.addColorStop(1, 'rgba(43,14,44,0)'); g.fillStyle = q; g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill(); }
     g.restore();
     /* base */
     g.save(); g.translate(cx, cy - alt + (bh / 2) * s * e); g.scale((1 + this.chao.amassa * 0.018) * e, (1 - this.chao.amassa * 0.045) * e); g.translate(0, (-bh / 2) * s);
@@ -447,19 +485,20 @@ export class Cena {
       const r = Math.max(1, (0.08 + b.p * 1.02) * aw * 0.56); t.save(); t.translate(aw / 2, ah / 2); t.scale(1, ah / aw); const q = t.createRadialGradient(0, 0, r * 0.8, 0, 0, r); q.addColorStop(0, '#000'); q.addColorStop(1, 'rgba(0,0,0,0)'); t.fillStyle = q; t.fillRect(-aw, -aw, aw * 2, aw * 2); t.restore();
       g.drawImage(a, (-bw / 2) * s, (-bh / 2) * s);
     }
-    const marmita = this.cena.base === 'pr_marmita';
-    if (marmita) { /* a comida fica atrás da borda da frente */
-      g.save(); g.beginPath(); const p = (x, y) => [(x - bw / 2) * s, (y - bh / 2) * s]; g.moveTo(...p(-300, -900)); g.lineTo(...p(1060, -900)); g.lineTo(...p(1060, 170)); g.lineTo(...p(726, 170)); g.quadraticCurveTo(...p(716, 212), ...p(640, 246)); g.lineTo(...p(420, 330)); g.quadraticCurveTo(...p(330, 352), ...p(270, 322)); g.lineTo(...p(70, 206)); g.quadraticCurveTo(...p(34, 184), ...p(38, 160)); g.lineTo(...p(-300, 160)); g.closePath(); g.clip();
-    }
     const cobre = this.caldas.length && !this.temPorcao;
     if (/^(pz_[mbds][^a]|pz_so|ac_|po_fritas)/.test(this.cena.base) || this.cena.base === 'pz_mussarela') this.assados(g, s, bw, bh);
-    else for (const c of this.corpos) if (!c.lado) this.peca(g, c, s, 1);
+    else if (this.cena.base === 'pr_marmita') {
+      for (const c of this.corpos) if (c.mm) this.servido(g, c, s);
+      /* o que está assentado fica atrás da borda da frente */
+      g.save(); g.beginPath(); const p = (x, y) => [(x - bw / 2) * s, (y - bh / 2) * s]; g.moveTo(...p(-400, -1600)); g.lineTo(...p(1200, -1600)); g.lineTo(...p(1200, 196)); g.lineTo(...p(716, 210)); g.lineTo(...p(500, 316)); g.quadraticCurveTo(...p(390, 380), ...p(312, 390)); g.quadraticCurveTo(...p(270, 392), ...p(230, 366)); g.lineTo(...p(48, 222)); g.lineTo(...p(-400, 180)); g.closePath(); g.clip();
+      for (const c of this.corpos) if (!c.mm && !c.lado && c.alt < 30) this.peca(g, c, s, 1); g.restore();
+      for (const c of this.corpos) if (!c.mm && !c.lado && c.alt >= 30) this.peca(g, c, s, 1);
+    } else for (const c of this.corpos) if (!c.lado) this.peca(g, c, s, 1);
     if (this.cena.base === 'hotdog') this.paoDaFrente(g, s, bw, bh);
     if (cobre) this.fios(g, s);
-    if (marmita) g.restore();
     g.restore();
     g.save(); g.translate(cx, cy); for (const c of this.corpos) if (c.lado) { this.chaoDoLado(g, c, s); this.peca(g, c, s, 1); }
-    for (const c of this.saindo) this.peca(g, c, s, Math.max(0, c.a)); g.restore();
+    for (const c of this.saindo) if (c.mm) this.servido(g, c, s, Math.max(0, c.a)); else this.peca(g, c, s, Math.max(0, c.a)); g.restore();
   }
 
   /* Ingrediente assentado se funde com o que está embaixo: a mistura é
@@ -471,9 +510,9 @@ export class Cena {
     for (const c of this.corpos) {
       if (c.lado) continue; if (c.alt > 1 || c.espera > 0) { caindo.push(c); continue; }
       this.peca(t, c, s, 1); if (c.oregano || c.k === 'p-sorvete') continue;
-      const q = sorteio(c.id + 'f'); const f = c.fundido || 0; const n = acai ? 3 : 4; t.save(); t.globalCompositeOperation = 'destination-out'; t.globalAlpha = 0.92 * f;
+      const q = sorteio(c.id + 'f'); const f = c.fundido || 0; const n = acai ? 3 : 4; t.save(); t.globalCompositeOperation = 'destination-out'; t.globalAlpha = (acai ? 0.55 : 0.92) * f;
       const fw = c.w * (FORMATO[c.k.slice(2)] || 0.46);
-      for (let i = 0; i < n; i++) { const a = acai ? 0.5 + (i + q() * 0.7) * 0.72 : q() * 1.4 + i * (6.283 / n); const r = c.w * (acai ? 0.34 : 0.26 + q() * 0.2) * s; const d = fw * (acai ? 1.02 : 1.06 + q() * 0.1); t.drawImage(mancha(i + c.q), (c.x + Math.cos(a) * d) * s - r, (c.y + Math.sin(a) * d * 0.9) * s - r, r * 2, r * 2); }
+      for (let i = 0; i < n; i++) { const a = acai ? 0.5 + (i + q() * 0.7) * 0.72 : q() * 1.4 + i * (6.283 / n); const r = c.w * (acai ? 0.24 : 0.26 + q() * 0.2) * s; const d = fw * (acai ? 1.16 : 1.06 + q() * 0.1); t.drawImage(mancha(i + c.q), (c.x + Math.cos(a) * d) * s - r, (c.y + Math.sin(a) * d * 0.9) * s - r, r * 2, r * 2); }
       t.restore();
     }
     g.drawImage(L, -w / 2, -h / 2); for (const c of caindo) this.peca(g, c, s, 1);
@@ -485,11 +524,19 @@ export class Cena {
     g.drawImage(im.img, X(0), Y(0), bw * s, bh * s); g.restore();
   }
 
-  chaoDoLado(g, c, s) { if (c.monte) return; const f = Math.max(0, 1 - c.alt / 520); g.save(); g.translate((c.x + 8) * s, (c.y + 40) * s); g.scale(1, 0.42); const q = g.createRadialGradient(0, 0, 40 * s, 0, 0, 128 * s); q.addColorStop(0, `rgba(50,20,6,${0.55 * f})`); q.addColorStop(1, 'rgba(50,20,6,0)'); g.fillStyle = q; g.beginPath(); g.arc(0, 0, 128 * s, 0, 7); g.fill(); g.restore(); }
+  /* comida do leito: cai inteira e escurece de leve a vizinha */
+  servido(g, c, s, alfa = 1) {
+    if (!this.pronta(`mm_${c.k}`) || (c.espera > 0 && c.alt > 600)) return;
+    const [bw, bh] = BASES.pr_marmita; const t = pedaco(c.k, c.parte || 0); const x = (c.x - bw / 2) * s; const y = (-bh / 2 - c.alt + c.amassa * 7) * s;
+    if (c.parte && alfa === 1 && c.alt < 60) { const m = c.sombra || (c.sombra = novaTela(bw / 6, bh / 6)); if (c.sombraDe !== t) { const q = m.getContext('2d'); q.clearRect(0, 0, m.width, m.height); q.drawImage(t, 0, 0, m.width, m.height); q.globalCompositeOperation = 'source-in'; q.fillStyle = '#1a0a03'; q.fillRect(0, 0, m.width, m.height); q.globalCompositeOperation = 'source-over'; c.sombraDe = t; } g.save(); g.globalAlpha = 0.34; g.drawImage(m, x - 5 * s, y - 3 * s, bw * s, bh * s); g.restore(); }
+    g.save(); g.globalAlpha = alfa; g.drawImage(t, x, y, bw * s, bh * s); g.restore();
+  }
+
+  chaoDoLado(g, c, s) { if (c.monte) return; const f = Math.max(0, 1 - c.alt / 520); g.save(); g.translate((c.x + 8) * s, (c.y + 40) * s); g.scale(1, 0.42); const q = g.createRadialGradient(0, 0, 40 * s, 0, 0, 128 * s); q.addColorStop(0, `rgba(43,14,44,${0.55 * f})`); q.addColorStop(1, 'rgba(43,14,44,0)'); g.fillStyle = q; g.beginPath(); g.arc(0, 0, 128 * s, 0, 7); g.fill(); g.restore(); }
 
   peca(g, c, s, alfa) {
     const im = this.pronta(c.k); if (!im) return; if (c.espera > 0 && c.alt > 600) return;
-    const folha = c.k.startsWith('p-'); const lw = folha ? 132 : im.img.naturalWidth; const lh = folha ? 132 : im.img.naturalHeight; const w = c.w * s; const h = (w * lh) / lw; const sx = folha ? (c.q || 0) * 132 : 0;
+    const folha = c.k.startsWith('p-'); const lw = folha ? CELULA : im.img.naturalWidth; const lh = folha ? CELULA : im.img.naturalHeight; const w = c.w * s; const h = (w * lh) / lw; const sx = folha ? (c.q || 0) * CELULA : 0;
     const f = Math.max(0, 1 - c.alt / 420);
     if (f > 0 && !c.oregano && !c.k.startsWith('pote') && alfa === 1) {
       const m = sombraDe(c.k, c.q || 0, sx, lw, lh); const k = w / (lw * m.e); g.save(); g.globalAlpha = (c.porcao ? 0.62 : 0.72) * f * f; g.translate((c.x + 5) * s, (c.y + (c.porcao ? 13 : 8) + c.alt * 0.05) * s); g.rotate(c.r); g.drawImage(m.t, -(m.t.width * k) / 2, -(m.t.height * k) / 2, m.t.width * k, m.t.height * k); g.restore();

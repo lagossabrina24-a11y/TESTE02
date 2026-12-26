@@ -261,14 +261,14 @@ const TABS = [
 ];
 const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const AREAS = [
-  { id: 'hoje', nome: 'Início', telas: ['inicio'], icone: svg('<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>') },
-  { id: 'pedidos', nome: 'Pedidos', telas: ['pedidos'], icone: svg('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9.5 8h5M9.5 12h5"/>') },
-  { id: 'cardapio', nome: 'Cardápio', telas: ['produtos', 'categorias', 'adicionais', 'importar'], icone: svg('<path d="M7 3v7a2 2 0 0 0 4 0V3M9 12v9M16 3c-2 1.5-3 4-3 7 0 2 1 3 3 3v8"/>') },
-  { id: 'salao', nome: 'Mesas', telas: ['salao'], icone: svg('<path d="M3 9h18M5 9l1.5 11M19 9l-1.5 11M12 9v11"/>') },
-  { id: 'estoque', nome: 'Estoque', telas: ['estoque', 'mercado'], icone: svg('<path d="m4 8 8-4 8 4v8l-8 4-8-4z"/><path d="m4 8 8 4 8-4M12 12v8"/>') },
-  { id: 'financeiro', nome: 'Financeiro', telas: ['financeiro'], icone: svg('<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>') },
-  { id: 'avaliacoes', nome: 'Avaliações', telas: ['avaliacoes'], icone: svg('<path d="m12 4 2.5 5 5.5.8-4 3.9 1 5.5-5-2.6-5 2.6 1-5.5-4-3.9 5.5-.8z"/>') },
-  { id: 'loja', nome: 'Minha loja', telas: ['personalizacao', 'configuracoes'], icone: svg('<path d="M4 9 5.5 4h13L20 9M4 9v11h16V9M4 9a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0A2.7 2.7 0 0 0 20 9M10 20v-5h4v5"/>') },
+  { id: 'hoje', cor: 'piscina', nome: 'Início', telas: ['inicio'], icone: svg('<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>') },
+  { id: 'pedidos', cor: 'goiaba', nome: 'Pedidos', telas: ['pedidos'], icone: svg('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9.5 8h5M9.5 12h5"/>') },
+  { id: 'cardapio', cor: 'manga', nome: 'Cardápio', telas: ['produtos', 'categorias', 'adicionais', 'importar'], icone: svg('<path d="M7 3v7a2 2 0 0 0 4 0V3M9 12v9M16 3c-2 1.5-3 4-3 7 0 2 1 3 3 3v8"/>') },
+  { id: 'salao', cor: 'menta', nome: 'Mesas', telas: ['salao'], icone: svg('<path d="M3 9h18M5 9l1.5 11M19 9l-1.5 11M12 9v11"/>') },
+  { id: 'estoque', cor: 'lilas', nome: 'Estoque', telas: ['estoque', 'mercado'], icone: svg('<path d="m4 8 8-4 8 4v8l-8 4-8-4z"/><path d="m4 8 8 4 8-4M12 12v8"/>') },
+  { id: 'financeiro', cor: 'piscina', nome: 'Financeiro', telas: ['financeiro'], icone: svg('<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>') },
+  { id: 'avaliacoes', cor: 'manga', nome: 'Avaliações', telas: ['avaliacoes'], icone: svg('<path d="m12 4 2.5 5 5.5.8-4 3.9 1 5.5-5-2.6-5 2.6 1-5.5-4-3.9 5.5-.8z"/>') },
+  { id: 'loja', cor: 'goiaba', nome: 'Minha loja', telas: ['personalizacao', 'configuracoes'], icone: svg('<path d="M4 9 5.5 4h13L20 9M4 9v11h16V9M4 9a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0A2.7 2.7 0 0 0 20 9M10 20v-5h4v5"/>') },
 ];
 const areaDa = (tab) => AREAS.find((a) => a.telas.includes(tab)) || AREAS[0];
 const nomeDaTela = (id) => (TABS.find(([t]) => t === id) || [])[1] || '';
@@ -290,7 +290,7 @@ async function saveSettings(partial) {
    a cor de destaque e a variação legível dela são calculados aqui para
    manter contraste nos dois temas, mesmo com cor escolhida à mão. */
 const DASHBOARD_ACCENTS_UI = [
-  ['#ff7a1a', 'Laranja (atual)'], ['#2563eb', 'Azul'], ['#7c3aed', 'Roxo'],
+  ['#ff7a1a', 'Padrão (cobalto)'], ['#f97316', 'Laranja'], ['#7c3aed', 'Roxo'],
   ['#dc2626', 'Vermelho'], ['#16a34a', 'Verde'], ['#db2777', 'Rosa'],
   ['#d97706', 'Âmbar'], ['#0891b2', 'Ciano'],
 ];
@@ -313,7 +313,9 @@ function mixRgb(rgb, target, amount) {
 function applyDashboardTheme(store) {
   const root = document.documentElement;
   const theme = store && store.dashboardTheme === 'claro' ? 'claro' : 'escuro';
-  const accent = store && hexToRgb(store.dashboardAccent) ? store.dashboardAccent.toLowerCase() : '#ff7a1a';
+  /* '#ff7a1a' é o valor gravado em loja que nunca escolheu cor: usa a da plataforma */
+  let accent = store && hexToRgb(store.dashboardAccent) ? store.dashboardAccent.toLowerCase() : '#ff7a1a';
+  if (accent === '#ff7a1a') accent = '#3b46f1';
   root.dataset.dashboardTheme = theme;
   const rgb = hexToRgb(accent);
   /* Texto sobre a cor de destaque: preto ou branco, o de maior contraste. */
@@ -327,10 +329,9 @@ function applyDashboardTheme(store) {
     if (theme === 'claro' && lum <= 0.18) break;
     readable = mixRgb(readable, theme === 'escuro' ? [255, 255, 255] : [0, 0, 0], 0.18);
   }
-  const isDefault = theme === 'escuro' && accent === '#ff7a1a';
   root.style.setProperty('--accent', accent);
-  root.style.setProperty('--accent-2', isDefault ? '#ffb347' : rgbToHex(readable));
-  root.style.setProperty('--accent-deep', isDefault ? '#ff5e00' : rgbToHex(mixRgb(rgb, [0, 0, 0], 0.16)));
+  root.style.setProperty('--accent-2', rgbToHex(readable));
+  root.style.setProperty('--accent-deep', rgbToHex(mixRgb(rgb, [0, 0, 0], 0.16)));
   root.style.setProperty('--on-accent', onAccent);
 }
 
@@ -352,7 +353,7 @@ function loadScriptOnce(src) {
 
 function botaoDaArea(a, classe) {
   const ativa = areaDa(state.tab).id === a.id;
-  return `<button class="${classe} ${ativa ? 'active' : ''}" type="button" data-area="${a.id}" ${ativa ? 'aria-current="page"' : ''}>${a.icone}<span>${a.nome}</span>${a.id === 'pedidos' ? '<b class="badge" data-novos hidden></b>' : ''}</button>`;
+  return `<button class="${classe} cor-${a.cor} ${ativa ? 'active' : ''}" type="button" data-area="${a.id}" ${ativa ? 'aria-current="page"' : ''}><i class="area-icone">${a.icone}</i><span>${a.nome}</span>${a.id === 'pedidos' ? '<b class="badge" data-novos hidden></b>' : ''}</button>`;
 }
 function renderPanel() {
   const s = state.store;
@@ -371,7 +372,7 @@ function renderPanel() {
       </aside>
       <div class="content">
         <header class="topbar principal">
-          <h1 id="tituloTela">${esc(tituloDaTela())}</h1>
+          <div><h1 id="tituloTela">${esc(tituloDaTela())}</h1><p class="data-hoje">${new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
           <label class="open-toggle" title="Abrir ou fechar a loja para pedidos do cliente">
             <span id="openLabel" class="${open ? 'is-open' : 'is-closed'}">${open ? 'Loja aberta' : 'Loja fechada'}</span>
             <input type="checkbox" id="openSwitch" ${open ? 'checked' : ''} aria-label="Loja aberta para pedidos">
@@ -403,6 +404,7 @@ function renderPanel() {
   desenharSubtelas();
   mostrarNovos(state.novos || 0);
   document.getElementById('logout').addEventListener('click', async () => {
+    await enviarTudo();
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
     esquecerDados();
     state.store = null; state.tab = 'inicio';
@@ -601,13 +603,29 @@ function homeTip() {
   const day = Math.floor((now - new Date(now.getFullYear(), 0, 0)) / 86400000);
   return HOME_TIPS[day % HOME_TIPS.length];
 }
+/* Vendas somadas ao longo do dia; a linha tracejada é o mesmo dia da
+   semana passada, para saber se o dia vai bem ou mal. */
+function graficoDoDia(hours, nomeDoDia) {
+  if (!hours) return ''; const soma = (l) => { let t = 0; return l.map((v) => { t += v; return t; }); };
+  const agora = new Date().getHours(); const hoje = soma(hours.today); const antes = soma(hours.lastWeek); const ativo = (l) => l.findIndex((v) => v > 0);
+  const ini = Math.max(0, Math.min(...[ativo(hours.today), ativo(hours.lastWeek), 10].filter((x) => x >= 0)) - 1); const fim = 23; const max = Math.max(hoje[23], antes[23], 1);
+  if (!hoje[23] && !antes[23]) return '<p class="grafico-vazio dim">As vendas aparecem aqui hora a hora, comparadas com a semana passada.</p>';
+  const W = 640; const H = 240; const X = (h) => ((h - ini) / (fim - ini)) * W; const Y = (v) => H - 6 - (v / max) * (H - 22);
+  const linha = (l, ate) => l.map((v, h) => [h, v]).filter(([h]) => h >= ini && h <= ate).map(([h, v], i) => `${i ? 'L' : 'M'}${X(h).toFixed(1)} ${Y(v).toFixed(1)}`).join('');
+  const dif = hoje[agora] - antes[agora]; const marcas = []; for (let h = Math.ceil(ini / 3) * 3; h <= fim; h += 3) marcas.push(h);
+  return `<p class="comparacao">${antes[23] ? `${dif >= 0 ? `<b class="sobe">${money(dif)} a mais</b>` : `<b class="desce">${money(-dif)} a menos</b>`} que ${esc(nomeDoDia)} passada até esta hora`.replace(/(sábado|domingo) passada/, '$1 passado') : `Sem vendas na ${esc(nomeDoDia)} passada para comparar`.replace(/na (sábado|domingo) passada/, 'no $1 passado')}</p>
+    <div class="grafico"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Vendas acumuladas hoje: ${money(hoje[agora])}">
+      <path class="g-area" d="${linha(hoje, agora)}L${X(agora).toFixed(1)} ${H}L${X(ini)} ${H}Z"/>${antes[23] ? `<path class="g-antes" d="${linha(antes, fim)}"/>` : ''}<path class="g-hoje" d="${linha(hoje, agora)}"/></svg>
+      <i class="g-ponto" style="left:${((X(agora) / W) * 100).toFixed(2)}%;top:${Y(hoje[agora]).toFixed(1)}px"></i>
+      <div class="g-horas">${marcas.map((h) => `<span style="left:${((X(h) / W) * 100).toFixed(2)}%">${h}h</span>`).join('')}</div></div>`;
+}
 async function renderHome() {
   const box = document.getElementById('tabContent');
   const s = state.store;
   const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite';
   const menuUrl = `${location.origin}/loja/${s.slug}`;
   let d = null;
+  await enviarTudo();
   try { d = await ownerApi('/home-summary'); } catch (err) { tabError(err); return; }
   const abertos = d.openOrders || []; const novos = abertos.filter((o) => o.status === 'novo');
   mostrarNovos(novos.length);
@@ -617,59 +635,64 @@ async function renderHome() {
   const passado = (d.days || [])[0]; const maior = Math.max(1, ...dias.map((x) => x.totalCents));
   const nomeDia = (iso, longo) => new Date(`${iso}T12:00:00`).toLocaleDateString('pt-BR', { weekday: longo ? 'long' : 'short' }).replace('.', '');
   const curto = (c) => (c >= 100000 ? `${(c / 100000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil` : Math.round(c / 100).toLocaleString('pt-BR'));
-  const difere = passado ? d.revenueTodayCents - passado.totalCents : 0;
-  const comparacao = passado && passado.totalCents ? `${difere >= 0 ? 'R$ a mais' : 'R$ a menos'}` : '';
   const topo = Math.max(1, ...(d.topProducts || []).map((t) => t.qty));
-  const lista = (novos.length ? novos : recentes.length ? recentes : d.recentOrders).slice(0, novos.length ? 5 : 3);
+  const conta = (...st) => recentes.filter((o) => st.includes(o.status)).length;
+  const etapas = [['novo', 'Novos', novos.length, 0], ['confirmado', 'Na fila', conta('confirmado'), 1], ['preparando', 'Preparando', conta('preparando'), 2], ['saiu_para_entrega', 'Prontos e a caminho', conta('saiu_para_entrega', 'pronto_retirada'), 3]];
+  const lista = [...recentes].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, 4);
   const alertas = [];
-  if (esquecidos) alertas.push(['pedidos', `${esquecidos} ${esquecidos === 1 ? 'pedido antigo continua aberto' : 'pedidos antigos continuam abertos'}`, 'Marque como entregue ou cancele']);
-  if (d.lowStockCount) alertas.push(['estoque', `${d.lowStockCount} ${d.lowStockCount === 1 ? 'item acabando' : 'itens acabando'} no estoque`, d.lowStock.map((i) => i.name).join(', ')]);
-  if (!d.productsCount) alertas.push(['importar', 'Seu cardápio está vazio', 'Importe por foto em poucos minutos']);
-  const chamada = novos.length ? `${novos.length} ${novos.length === 1 ? 'pedido espera' : 'pedidos esperam'} você confirmar`
-    : recentes.length ? `${recentes.length} ${recentes.length === 1 ? 'pedido' : 'pedidos'} em andamento`
-      : s.isOpen ? 'Tudo em dia. Loja aberta e pronta para receber.' : 'Loja fechada. Abra no botão acima para receber pedidos.';
+  if (esquecidos) alertas.push(['pedidos', 'goiaba', `${esquecidos} ${esquecidos === 1 ? 'pedido antigo ainda aberto' : 'pedidos antigos ainda abertos'}`, 'Marque como entregue ou cancele']);
+  if (d.lowStockCount) alertas.push(['estoque', 'manga', `${d.lowStockCount} ${d.lowStockCount === 1 ? 'item acabando' : 'itens acabando'}`, d.lowStock.map((i) => i.name).join(', ')]);
+  if (!d.productsCount) alertas.push(['importar', 'piscina', 'Seu cardápio está vazio', 'Importe por foto em poucos minutos']);
+  const ticket = d.ordersToday + d.tabsClosedToday ? Math.round(d.revenueTodayCents / (d.ordersToday + d.tabsClosedToday)) : 0;
   box.innerHTML = `
-    <section class="agora ${novos.length ? 'tem-novo' : ''}">
-      <div class="agora-texto">
-        <p>${greeting}, ${esc(s.name)}</p>
-        <h2>${chamada}</h2>
-        ${lista.length || novos.length ? `<div class="row-actions"><button class="btn" type="button" data-go="pedidos">${novos.length ? 'Ver e confirmar' : 'Abrir pedidos'}</button><button class="btn-ghost" type="button" data-go="pedidos" data-manual="1">Lançar pedido</button></div>`
-    : `<div class="row-actions"><button class="btn" id="homeCopyLink" type="button">Copiar link do cardápio</button><button class="btn-ghost" type="button" data-go="pedidos" data-manual="1">Lançar pedido</button></div>`}
-      </div>
-      <div class="agora-lista">
-        ${lista.length ? `<h3>${novos.length ? 'Para confirmar' : recentes.length ? 'Em andamento' : 'Últimos pedidos'}</h3>${lista.map((o) => `
-          <button class="home-order" type="button" data-go="pedidos">
-            <span><strong>${esc(o.customerName || 'Cliente')}</strong><small>${o.fulfillment === 'retirada' ? 'Retirada' : 'Entrega'}, ${esc((STATUS_LABELS[o.status] || o.status).toLowerCase())}, há <span data-since="${esc(o.createdAt)}">${sinceLabel(o.createdAt)}</span></small></span>
-            <strong>${money(o.totalCents)}</strong>
-          </button>`).join('')}` : '<p class="dim">Ainda não chegou pedido. Compartilhe o link do seu cardápio com os clientes para começar.</p>'}
-      </div>
+    <section class="esteira" aria-label="Pedidos em andamento">
+      ${etapas.map(([st, nome, n, col]) => `<button type="button" class="etapa et-${st} ${n ? '' : 'zero'}" data-go="pedidos" data-coluna-ir="${col}"><strong>${n}</strong><span>${nome}</span></button>`).join('')}
     </section>
-    ${alertas.length ? `<div class="alertas">${alertas.map(([tela, titulo, sub]) => `<button class="alerta" type="button" data-go="${tela}"><strong>${esc(titulo)}</strong><small>${esc(sub)}</small></button>`).join('')}</div>` : ''}
-    <div class="painel-vendas">
-      <section class="card vendas">
+    <div class="mosaico">
+      <section class="card bloco-vendas">
         <div class="vendas-topo">
-          <div><h2>Vendas de hoje</h2><strong class="numero">${money(d.revenueTodayCents)}</strong>
-          <p class="dim">${d.ordersToday} ${d.ordersToday === 1 ? 'pedido' : 'pedidos'}${d.tabsClosedToday ? ` e ${d.tabsClosedToday} ${d.tabsClosedToday === 1 ? 'comanda' : 'comandas'}` : ''}${comparacao ? `. <b class="${difere >= 0 ? 'sobe' : 'desce'}">${money(Math.abs(difere))} ${difere >= 0 ? 'a mais' : 'a menos'}</b> que ${nomeDia(passado.date, true)} passada`.replace(/(sábado|domingo) passada/, '$1 passado') : ''}</p></div>
-          <button class="btn-ghost" type="button" data-go="financeiro">Ver financeiro</button>
+          <div><h2>Vendas de hoje</h2><strong class="numero">${money(d.revenueTodayCents)}</strong></div>
+          <dl class="pares"><div><dt>Pedidos</dt><dd>${d.ordersToday}</dd></div><div><dt>Valor médio</dt><dd>${ticket ? money(ticket) : 'sem vendas'}</dd></div></dl>
         </div>
-        <div class="semana" role="img" aria-label="Vendas dos últimos 7 dias: ${esc(dias.map((x) => `${nomeDia(x.date, true)} ${money(x.totalCents)}`).join(', '))}">
+        ${graficoDoDia(d.hours, passado ? nomeDia(passado.date, true) : '')}
+      </section>
+      <section class="card bloco-agora">
+        <h2>Em andamento</h2>
+        ${lista.length ? lista.map((o) => `
+          <button class="home-order et-${o.status}" type="button" data-go="pedidos" data-coluna-ir="${colunaDe(o.status)}">
+            <i class="ponto" aria-hidden="true"></i>
+            <span><strong>${esc(o.customerName || 'Cliente')}</strong><small>${esc(STATUS_LABELS[o.status] || o.status)}, há <span data-since="${esc(o.createdAt)}">${sinceLabel(o.createdAt)}</span></small></span>
+            <b>${money(o.totalCents)}</b>
+          </button>`).join('') : `<div class="calmo"><p>${s.isOpen ? 'Nenhum pedido aberto agora.' : 'Loja fechada: os clientes veem o cardápio, mas não conseguem pedir.'}</p></div>`}
+        <div class="row-actions"><button class="btn" type="button" data-go="pedidos" data-manual="1">Lançar pedido</button><button class="btn-ghost" id="homeCopyLink" type="button">Copiar link do cardápio</button></div>
+      </section>
+      <section class="card bloco-ranking">
+        <h2>Mais pedidos da semana</h2>
+        ${(d.topProducts || []).length ? `<ol class="ranking">${d.topProducts.map((t) => `<li><span class="ranking-foto" data-nome-retrato="${esc(t.name)}"></span><span class="ranking-nome">${esc(t.name)}<i style="width:${Math.max(6, Math.round((t.qty / topo) * 100))}%"></i></span><b>${t.qty}</b></li>`).join('')}</ol>` : '<p class="dim">Aparecem aqui depois dos primeiros pedidos.</p>'}
+      </section>
+      <section class="card bloco-semana">
+        <h2>Últimos 7 dias</h2>
+        <div class="semana" role="img" aria-label="${esc(dias.map((x) => `${nomeDia(x.date, true)} ${money(x.totalCents)}`).join(', '))}">
           ${dias.map((x, i) => `<div class="dia ${i === dias.length - 1 ? 'hoje' : ''}" title="${esc(`${nomeDia(x.date, true)}: ${money(x.totalCents)}, ${x.sales} venda(s)`)}"><small>${x.totalCents ? curto(x.totalCents) : ''}</small><span style="height:${Math.max(2, Math.round((x.totalCents / maior) * 100))}%"></span><em>${i === dias.length - 1 ? 'hoje' : esc(nomeDia(x.date))}</em></div>`).join('')}
         </div>
       </section>
-      <section class="card">
-        <h2>Mais pedidos da semana</h2>
-        ${(d.topProducts || []).length ? `<ol class="ranking">${d.topProducts.map((t) => `<li><span class="ranking-nome">${esc(t.name)}</span><b>${t.qty}</b><i style="width:${Math.max(4, Math.round((t.qty / topo) * 100))}%"></i></li>`).join('')}</ol>` : '<p class="dim">Os campeões de venda aparecem aqui depois dos primeiros pedidos.</p>'}
+      <section class="bloco-lado">
+        ${alertas.map(([tela, cor, titulo, sub]) => `<button class="alerta cor-${cor}" type="button" data-go="${tela}"><strong>${esc(titulo)}</strong><small>${esc(sub)}</small></button>`).join('')}
+        <button type="button" class="alerta cor-menta" data-go="salao"><strong>${d.tablesTotal ? `${d.tablesOccupied} de ${d.tablesTotal} mesas ocupadas` : 'Cadastre suas mesas'}</strong><small>${d.tablesTotal ? 'Abrir mesas e comandas' : 'Para usar comandas no salão'}</small></button>
+        <button type="button" class="alerta cor-lilas" data-go="avaliacoes"><strong>${d.rating && d.rating.count ? `Nota ${String(d.rating.average).replace('.', ',')} de 5` : 'Ainda sem avaliações'}</strong><small>${d.rating && d.rating.count ? `${d.rating.count} ${d.rating.count === 1 ? 'avaliação' : 'avaliações'} de clientes` : 'Chegam depois da entrega'}</small></button>
       </section>
     </div>
-    <div class="faixa-numeros">
-      <button type="button" data-go="salao"><strong>${d.tablesTotal ? `${d.tablesOccupied} de ${d.tablesTotal}` : 'Nenhuma'}</strong><small>${d.tablesTotal ? 'mesas ocupadas' : 'mesa cadastrada'}</small></button>
-      <button type="button" data-go="produtos"><strong>${d.productsCount}</strong><small>produtos no cardápio</small></button>
-      <button type="button" data-go="avaliacoes"><strong>${d.rating && d.rating.count ? `${String(d.rating.average).replace('.', ',')} ★` : 'Sem nota'}</strong><small>${d.rating && d.rating.count ? `${d.rating.count} ${d.rating.count === 1 ? 'avaliação' : 'avaliações'}` : 'ainda sem avaliações'}</small></button>
-      <button type="button" data-go="personalizacao"><strong>QR Code</strong><small>e aparência da loja</small></button>
-    </div>
-    <p class="dica"><strong>Dica de hoje</strong> ${esc(homeTip())}</p>`;
+    <p class="dica">${esc(homeTip())}</p>`;
+  ownerApi('/categories').then(({ categories }) => {
+    box.querySelectorAll('[data-nome-retrato]').forEach((el) => {
+      const cat = categories.find((c) => c.products.some((p) => p.name === el.dataset.nomeRetrato)); if (!cat) return; const p = cat.products.find((x) => x.name === el.dataset.nomeRetrato);
+      if (p.image) el.innerHTML = `<img src="${esc(imageUrl(p.image))}" alt="">`; else { el.dataset.retrato = p.id; el.dataset.cat = cat.name; }
+    });
+    ligarRetratosDoPainel(box, categories);
+  }).catch(() => {});
   box.querySelectorAll('[data-go]').forEach((el) => el.addEventListener('click', () => {
     if (el.dataset.manual) state.manualOpen = true;
+    if (el.dataset.colunaIr) state.colunaPedidos = Number(el.dataset.colunaIr);
     irPara(el.dataset.go);
   }));
   const copy = document.getElementById('homeCopyLink');
@@ -684,13 +707,19 @@ const STATUS_LABELS = {
   novo: 'Novo', confirmado: 'Confirmado', preparando: 'Em preparo', pronto_retirada: 'Pronto para retirada',
   saiu_para_entrega: 'Saiu para entrega', entregue: 'Entregue', cancelado: 'Cancelado',
 };
+/* Próximo passo de cada etapa: [status, texto do botão]. */
 const NEXT_ACTIONS = {
-  novo: [['confirmado', 'Confirmar recebido'], ['cancelado', 'Cancelar']],
-  confirmado: [['preparando', 'Em preparação'], ['cancelado', 'Cancelar']],
-  preparando: [['saiu_para_entrega', 'Saiu para entrega'], ['pronto_retirada', 'Pronto para retirada'], ['cancelado', 'Cancelar']],
-  pronto_retirada: [['entregue', 'Entregue']],
-  saiu_para_entrega: [['entregue', 'Entregue']],
+  novo: [['confirmado', 'Aceitar pedido']],
+  confirmado: [['preparando', 'Começar o preparo']],
+  preparando: [['saiu_para_entrega', 'Saiu para entrega'], ['pronto_retirada', 'Pronto para retirar']],
+  pronto_retirada: [['entregue', 'Cliente retirou']],
+  saiu_para_entrega: [['entregue', 'Pedido entregue']],
   entregue: [], cancelado: [],
+};
+const ICONE_ETAPA = {
+  confirmado: svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>'), preparando: svg('<path d="M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 1-9z"/>'),
+  saiu_para_entrega: svg('<circle cx="6" cy="17" r="2.6"/><circle cx="18" cy="17" r="2.6"/><path d="M8.6 17h6.8L13 9H9m4 0h3.5l1.5 5.5M4 12h4"/>'), pronto_retirada: svg('<path d="M5 8h14l-1 12H6zM9 8V7a3 3 0 0 1 6 0v1"/>'),
+  entregue: svg('<path d="m3.5 12.5 4 4L15 9M11 15l1.5 1.5L20.5 8"/>'),
 };
 function paymentLabel(order) {
   const method = { pix: 'Pix', cartao: 'Cartão', dinheiro: 'Dinheiro' }[order.paymentMethod] || order.paymentMethod;
@@ -702,11 +731,12 @@ function paymentLabel(order) {
 }
 
 const ORDER_COLUMNS = [
-  ['Novos', ['novo']],
-  ['Confirmados e preparando', ['confirmado', 'preparando']],
-  ['Prontos e saiu', ['pronto_retirada', 'saiu_para_entrega']],
-  ['Finalizados', ['entregue', 'cancelado']],
+  ['Novos', ['novo'], 'novo'],
+  ['Na fila', ['confirmado'], 'confirmado'],
+  ['Preparando', ['preparando'], 'preparando'],
+  ['Prontos e a caminho', ['pronto_retirada', 'saiu_para_entrega'], 'saiu_para_entrega'],
 ];
+const colunaDe = (status) => Math.max(0, ORDER_COLUMNS.findIndex(([, st]) => st.includes(status)));
 const CHANNEL_LABELS = { cardapio: 'Cardápio', telefone: 'Telefone', balcao: 'Balcão', whatsapp: 'WhatsApp' };
 
 function orderCardHtml(o) {
@@ -720,88 +750,138 @@ function orderCardHtml(o) {
     <p class="order-pagamento">${esc(paymentLabel(o))}</p>`;
   const fechado = ['entregue', 'cancelado'].includes(o.status);
   return `
-  <article class="order-card ${fechado ? 'fechado' : ''} ${o.status === 'novo' ? 'new' : ''} ${late ? 'late-card' : ''}" data-order="${o.id}">
+  <article class="order-card et-${o.status} ${late ? 'late-card' : ''}" data-order="${o.id}">
     <div class="order-head">
       <div><strong class="order-nome">${esc(o.customerName)}</strong>
         <span class="order-meta">#${o.id}, ${o.fulfillment === 'retirada' ? 'retirada' : 'entrega'}${fechado || o.status === 'pronto_retirada' || o.status === 'saiu_para_entrega' ? `, ${STATUS_LABELS[o.status].toLowerCase()}` : ''}, <span class="${late ? 'late' : ''}" data-since="${esc(o.createdAt)}" data-prefix="há " data-alert-after="${o.status === 'novo' ? 10 : 45}">há ${sinceLabel(o.createdAt)}</span></span></div>
       <strong class="order-total">${money(o.totalCents)}</strong>
     </div>
     ${fechado ? '' : itens}
-    <details class="order-detalhe"><summary>${fechado ? 'Ver o pedido' : 'Endereço, contato e valores'}</summary>${fechado ? itens : ''}
+    <details class="order-detalhe"><summary>${fechado ? 'Ver o pedido' : 'Endereço e valores'}</summary>${fechado ? itens : ''}
       <p>${o.fulfillment === 'retirada' ? 'Retirada no balcão' : esc(o.address)}<br>${esc(o.customerWhatsapp)}</p>
       <p>Subtotal ${money(o.subtotalCents)}<br>Entrega ${money(o.deliveryFeeCents)}<br>Taxa de serviço ${money(o.serviceFeeCents)}</p>
       <p>Código ${esc(o.trackingCode)}<br>${esc(CHANNEL_LABELS[o.channel] || o.channel || 'Cardápio')}${o.source === 'manual' ? ' (manual)' : ''}, ${new Date(o.createdAt).toLocaleString('pt-BR')}${o.review ? `<br>Avaliação: ${'★'.repeat(o.review.stars)} ${esc(o.review.comment || '')}` : ''}</p>
     </details>
     <div class="status-actions">
-      ${(NEXT_ACTIONS[o.status] || []).filter(([st]) => st !== (o.fulfillment === 'retirada' ? 'saiu_para_entrega' : 'pronto_retirada')).map(([status, label], i) => `<button type="button" class="${i === 0 ? 'primary' : status === 'cancelado' ? 'cancelar' : ''}" data-status="${status}">${label}</button>`).join('')}
-      <button type="button" data-notifs>WhatsApp</button>
+      ${(NEXT_ACTIONS[o.status] || []).filter(([st]) => st !== (o.fulfillment === 'retirada' ? 'saiu_para_entrega' : 'pronto_retirada')).map(([status, label]) => `<button type="button" class="avancar et-${status}" data-status="${status}">${ICONE_ETAPA[status]}<span>${label}</span></button>`).join('')}
+      ${avisosWhats.has(o.id) ? `<a class="btn-whats" href="${esc(avisosWhats.get(o.id))}" target="_blank" rel="noopener" data-avisado>Avisar o cliente</a>` : ''}
+      <button type="button" class="discreto" data-notifs>Mensagens</button>
+      ${fechado || ['pronto_retirada', 'saiu_para_entrega'].includes(o.status) ? '' : '<button type="button" class="discreto cancelar" data-status="cancelado">Cancelar</button>'}
     </div>
     <div class="notif-area"></div>
   </article>`;
 }
 
+/* ---------- troca de etapa ----------
+   O pedido muda de coluna no toque. O servidor (e a mensagem ao cliente)
+   só recebe depois de alguns segundos, tempo de desfazer um engano; se a
+   página fechar antes, a troca é enviada na saída. */
+const TEMPO_DE_DESFAZER = 4500;
+const trocas = new Map(); /* id -> { de, para, relogio, enviando } */
+const avisosWhats = new Map();
+let pedidosNaTela = [];
+function comTrocas(orders) { return orders.map((o) => (trocas.has(o.id) ? { ...o, status: trocas.get(o.id).para } : o)); }
+function trocarEtapa(id, para) {
+  const o = pedidosNaTela.find((x) => x.id === id); if (!o || trocas.has(id)) return; /* clique repetido não conta */
+  const de = o.status; avisosWhats.delete(id);
+  const troca = { de, para, relogio: setTimeout(() => enviarTroca(id), TEMPO_DE_DESFAZER) }; trocas.set(id, troca);
+  if (navigator.vibrate) navigator.vibrate(18);
+  state.colunaPedidos = state.colunaPedidos ?? 0;
+  desenharQuadro(); avisoDeTroca(id, o, para);
+}
+function desfazerTroca(id) {
+  const t = trocas.get(id); if (!t || t.enviando) return; clearTimeout(t.relogio); trocas.delete(id); fecharAviso(id); desenharQuadro();
+}
+const enviarTudo = () => Promise.all([...trocas.keys()].map((id) => enviarTroca(id)));
+async function enviarTroca(id, saindo) {
+  const t = trocas.get(id); if (!t || t.enviando) return; t.enviando = true; clearTimeout(t.relogio); fecharAviso(id);
+  if (saindo) { fetch(`/api/owner/${state.store.id}/orders/${id}/status`, { method: 'PATCH', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: t.para }) }).catch(() => {}); return; }
+  try {
+    const r = await ownerApi(`/orders/${id}/status`, { method: 'PATCH', body: { status: t.para } });
+    const o = pedidosNaTela.find((x) => x.id === id); if (o) o.status = t.para;
+    if (r.whatsapp && r.whatsapp.channel !== 'whatsapp_api' && r.whatsapp.waLink) avisosWhats.set(id, r.whatsapp.waLink);
+    trocas.delete(id); desenharQuadro();
+  } catch (err) {
+    trocas.delete(id); desenharQuadro(); await avisoModal(`O pedido #${id} não mudou de etapa e voltou para onde estava. ${err.status ? err.message : 'Confira a internet e toque de novo.'}`);
+    if (state.tab === 'pedidos') renderOrders();
+  }
+}
+window.addEventListener('pagehide', () => { for (const id of trocas.keys()) enviarTroca(id, true); });
+function avisoDeTroca(id, o, para) {
+  let pilha = document.getElementById('avisosTroca');
+  if (!pilha) { pilha = document.createElement('div'); pilha.id = 'avisosTroca'; pilha.setAttribute('aria-live', 'polite'); document.body.appendChild(pilha); }
+  const el = document.createElement('div'); el.className = `aviso-troca et-${para}`; el.dataset.troca = id;
+  el.innerHTML = `<span><strong>${esc(o.customerName)}</strong> ${para === 'cancelado' ? 'foi cancelado' : `em “${esc(STATUS_LABELS[para])}”`}</span><button type="button">Desfazer</button><i style="animation-duration:${TEMPO_DE_DESFAZER}ms"></i>`;
+  el.querySelector('button').addEventListener('click', () => desfazerTroca(id)); pilha.appendChild(el);
+}
+function fecharAviso(id) { const el = document.querySelector(`[data-troca="${id}"]`); if (el) { el.classList.add('sai'); setTimeout(() => el.remove(), 220); } }
+
 async function renderOrders() {
   const box = document.getElementById('tabContent');
   try {
-    const { orders } = await ownerApi('/orders?limit=60');
-    const newCount = orders.filter((o) => o.status === 'novo').length;
-    mostrarNovos(newCount);
-    const colunaAberta = state.colunaPedidos ?? Math.max(0, ORDER_COLUMNS.findIndex(([, st]) => orders.some((o) => st.includes(o.status))));
-    const listas = ORDER_COLUMNS.map(([, statuses]) => orders.filter((o) => statuses.includes(o.status)));
-    const columns = ORDER_COLUMNS.map(([title], i) => `<section class="board-col ${i === colunaAberta ? 'aberta' : ''}" data-coluna="${i}">
-        <h2>${title} <span>${listas[i].length}</span></h2>
-        ${listas[i].map(orderCardHtml).join('') || '<p class="coluna-vazia">Nada por aqui</p>'}
-      </section>`).join('');
-    box.innerHTML = `
+    const { orders } = await ownerApi('/orders?limit=60'); pedidosNaTela = orders;
+    if (!box.querySelector('#quadro')) {
+      box.innerHTML = `
       <div class="acoes-da-tela">
-          <button class="btn" id="manualToggle" type="button">Lançar pedido</button>
-          <button class="btn-ghost" id="refreshOrders" type="button">Atualizar</button>
-        </div>
+        <button class="btn" id="manualToggle" type="button">Lançar pedido</button>
+        <button class="btn-ghost" id="refreshOrders" type="button">Atualizar</button>
+      </div>
       <div id="manualBox"></div>
-      ${orders.length ? `<div class="filtro-colunas" role="tablist">${ORDER_COLUMNS.map(([t], i) => `<button type="button" role="tab" class="${i === colunaAberta ? 'active' : ''}" data-ver-coluna="${i}">${['Novos', 'Preparo', 'Prontos', 'Fechados'][i]} <b>${listas[i].length}</b></button>`).join('')}</div><div class="board">${columns}</div>`
-        : '<div class="vazio"><strong>Nenhum pedido ainda</strong><span>Compartilhe o link do seu cardápio ou lance um pedido feito por telefone ou no balcão.</span></div>'}`;
-    box.querySelectorAll('[data-ver-coluna]').forEach((b) => b.addEventListener('click', () => {
-      state.colunaPedidos = Number(b.dataset.verColuna);
-      box.querySelectorAll('[data-ver-coluna]').forEach((x) => x.classList.toggle('active', x === b));
-      box.querySelectorAll('[data-coluna]').forEach((c) => c.classList.toggle('aberta', c.dataset.coluna === b.dataset.verColuna));
-    }));
-
-    document.getElementById('refreshOrders').addEventListener('click', renderOrders);
-    document.getElementById('manualToggle').addEventListener('click', () => {
-      state.manualOpen = !state.manualOpen;
-      if (state.manualOpen) renderManualOrderForm();
-      else document.getElementById('manualBox').innerHTML = '';
-    });
-    if (state.manualOpen) renderManualOrderForm();
-
-    box.querySelectorAll('[data-order]').forEach((card) => {
-      const orderId = Number(card.dataset.order);
-      card.querySelectorAll('[data-status]').forEach((btn) => btn.addEventListener('click', async () => {
-        btn.disabled = true;
-        try {
-          const result = await ownerApi(`/orders/${orderId}/status`, { method: 'PATCH', body: { status: btn.dataset.status } });
-          const area = card.querySelector('.notif-area');
-          if (result.whatsapp && result.whatsapp.channel !== 'whatsapp_api') {
-            area.innerHTML = `<div class="notif-box">${esc(result.whatsapp.message)}\n\n<a class="btn-whats" href="${esc(result.whatsapp.waLink)}" target="_blank" rel="noopener">Enviar no WhatsApp do cliente</a></div>`;
-          }
-          setTimeout(renderOrders, 600);
-        } catch (err) { btn.disabled = false; await avisoModal(err.message); }
-      }));
-      card.querySelector('[data-notifs]').addEventListener('click', async () => {
-        const area = card.querySelector('.notif-area');
-        try {
-          const { notifications } = await ownerApi(`/orders/${orderId}/notifications`);
-          area.innerHTML = notifications.map((n) => `
-            <div class="notif-box"><small class="dim">${n.recipient === 'loja' ? 'Para a loja' : 'Para o cliente'} · ${n.channel === 'whatsapp_api' ? 'enviado pela API' : 'manual (wa.me)'} · ${new Date(n.createdAt).toLocaleString('pt-BR')}</small>\n${esc(n.message)}${n.waLink ? `\n\n<a class="btn-whats" href="${esc(n.waLink)}" target="_blank" rel="noopener">Abrir no WhatsApp</a>` : ''}</div>`).join('') || '<div class="notif-box">Nenhuma mensagem registrada.</div>';
-        } catch (err) { area.innerHTML = `<div class="error-box">${esc(err.message)}</div>`; }
+      <div id="quadro"></div>`;
+      document.getElementById('refreshOrders').addEventListener('click', () => { esquecerDados(); renderOrders(); });
+      document.getElementById('manualToggle').addEventListener('click', () => {
+        state.manualOpen = !state.manualOpen;
+        if (state.manualOpen) renderManualOrderForm(); else document.getElementById('manualBox').innerHTML = '';
       });
-    });
+      document.getElementById('quadro').addEventListener('click', cliqueNoQuadro);
+      if (state.manualOpen) renderManualOrderForm();
+    }
+    desenharQuadro();
   } catch (err) { tabError(err); return; }
   clearInterval(state.ordersTimer);
-  state.ordersTimer = setInterval(() => {
-    // Não apaga o formulário de lançamento manual aberto.
-    if (state.tab === 'pedidos' && !state.manualOpen) renderOrders();
-  }, 20000);
+  state.ordersTimer = setInterval(() => { if (state.tab === 'pedidos' && !trocas.size) { guardado.delete('/orders?limit=60'); renderOrders(); } }, 15000);
+}
+/* Redesenha o quadro e faz cada cartão deslizar de onde estava. */
+function desenharQuadro() {
+  const quadro = document.getElementById('quadro'); if (!quadro) return;
+  const orders = comTrocas(pedidosNaTela); mostrarNovos(orders.filter((o) => o.status === 'novo').length);
+  const listas = ORDER_COLUMNS.map(([, st]) => orders.filter((o) => st.includes(o.status)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
+  const finais = orders.filter((o) => ['entregue', 'cancelado'].includes(o.status));
+  const aberta = state.colunaPedidos ?? Math.max(0, listas.findIndex((l) => l.length));
+  const antes = new Map(); quadro.querySelectorAll('[data-order]').forEach((el) => { const r = el.getBoundingClientRect(); if (r.width) antes.set(el.dataset.order, r); });
+  const detalhes = new Set([...quadro.querySelectorAll('[data-order] details[open]')].map((d) => d.closest('[data-order]').dataset.order));
+  quadro.innerHTML = orders.length ? `
+    <div class="filtro-colunas" role="tablist">${ORDER_COLUMNS.map(([, , et], i) => `<button type="button" role="tab" class="et-${et} ${i === aberta ? 'active' : ''}" data-ver-coluna="${i}"><b>${listas[i].length}</b>${['Novos', 'Fila', 'Preparo', 'Prontos'][i]}</button>`).join('')}</div>
+    <div class="board">${ORDER_COLUMNS.map(([title, , et], i) => `<section class="board-col et-${et} ${i === aberta ? 'aberta' : ''}" data-coluna="${i}"><h2><span>${title}</span><b>${listas[i].length}</b></h2>${listas[i].map(orderCardHtml).join('') || '<p class="coluna-vazia">Nenhum pedido aqui</p>'}</section>`).join('')}</div>
+    ${finais.length ? `<section class="finalizados"><h2>Finalizados</h2>${finais.slice(0, state.maisFinais ? 60 : 6).map(orderCardHtml).join('')}${finais.length > 6 && !state.maisFinais ? `<button type="button" class="btn-ghost" data-mais-finais>Ver mais ${finais.length - 6}</button>` : ''}</section>` : ''}`
+    : '<div class="vazio"><strong>Nenhum pedido ainda</strong><span>Compartilhe o link do seu cardápio ou lance um pedido feito por telefone ou no balcão.</span></div>';
+  const quieto = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  quadro.querySelectorAll('[data-order]').forEach((el) => {
+    if (detalhes.has(el.dataset.order)) { const d = el.querySelector('details'); if (d) d.open = true; }
+    if (quieto) return; const a = antes.get(el.dataset.order); const r = el.getBoundingClientRect(); if (!r.width) return;
+    if (a && (Math.abs(a.left - r.left) > 2 || Math.abs(a.top - r.top) > 2)) {
+      const longe = Math.abs(a.left - r.left) > 40; el.style.zIndex = longe ? 5 : 1;
+      el.animate([{ transform: `translate(${a.left - r.left}px, ${a.top - r.top}px)${longe ? ' rotate(-2deg) scale(1.02)' : ''}` }, { transform: 'none' }], { duration: longe ? 420 : 260, easing: 'cubic-bezier(.2,.85,.25,1)' }).onfinish = () => { el.style.zIndex = ''; };
+    } else if (!a && antes.size) el.animate([{ opacity: 0, transform: 'scale(0.94)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
+  });
+}
+async function cliqueNoQuadro(e) {
+  const ver = e.target.closest('[data-ver-coluna]'); if (ver) { state.colunaPedidos = Number(ver.dataset.verColuna); desenharQuadro(); return; }
+  if (e.target.closest('[data-mais-finais]')) { state.maisFinais = true; desenharQuadro(); return; }
+  const card = e.target.closest('[data-order]'); if (!card) return; const id = Number(card.dataset.order);
+  if (e.target.closest('[data-avisado]')) { avisosWhats.delete(id); setTimeout(desenharQuadro, 300); return; }
+  const muda = e.target.closest('[data-status]');
+  if (muda) {
+    if (muda.dataset.status === 'cancelado' && !await confirmarModal(`Cancelar o pedido #${id}?`, 'Cancelar pedido', true)) return;
+    trocarEtapa(id, muda.dataset.status); return;
+  }
+  if (!e.target.closest('[data-notifs]')) return;
+  const area = card.querySelector('.notif-area'); if (area.innerHTML) { area.innerHTML = ''; return; }
+  try {
+    const { notifications } = await ownerApi(`/orders/${id}/notifications`);
+    area.innerHTML = notifications.map((n) => `
+      <div class="notif-box"><small class="dim">${n.recipient === 'loja' ? 'Para a loja' : 'Para o cliente'}, ${n.channel === 'whatsapp_api' ? 'enviada' : 'envio manual'}, ${new Date(n.createdAt).toLocaleString('pt-BR')}</small>\n${esc(n.message)}${n.waLink ? `\n\n<a class="btn-whats" href="${esc(n.waLink)}" target="_blank" rel="noopener">Abrir no WhatsApp</a>` : ''}</div>`).join('') || '<div class="notif-box">Nenhuma mensagem registrada.</div>';
+  } catch (err) { area.innerHTML = `<div class="error-box">${esc(err.message)}</div>`; }
 }
 
 /* Lançamento manual: telefone, balcão ou WhatsApp. Preço no servidor;
@@ -925,7 +1005,7 @@ function ligarRetratosDoPainel(box, categories) {
       const chave = `${p.id}:${p.name}:${p.description}:${(p.baseIngredients || []).join()}`;
       if (retratosDoPainel.has(chave)) { pintar(el, retratosDoPainel.get(chave)); continue; }
       filaRetratos = filaRetratos.then(async () => {
-        const m = await import('/cliente/montagem.js?v=20261225e'); const cena = m.cenaDoProduto(p, formaDoItem(p, el.dataset.cat), { categoria: semAcento(el.dataset.cat) });
+        const m = await import('/cliente/montagem.js?v=20261225g'); const cena = m.cenaDoProduto(p, formaDoItem(p, el.dataset.cat), { categoria: semAcento(el.dataset.cat) });
         let url = '';
         if (cena) { const tela = await m.retrato(cena, 300, 270); const blob = await new Promise((ok) => { tela.toBlob(ok, 'image/webp', 0.86); }); url = URL.createObjectURL(blob); }
         retratosDoPainel.set(chave, url); if (el.isConnected) pintar(el, url);
@@ -1886,14 +1966,14 @@ async function renderReviews() {
 
 /* ---------- personalização: tema, layout, logo e QR Code ---------- */
 const STORE_THEMES_UI = [
-  ['atual', 'Atual', ['#ff7a1a', '#ffb347', '#14100d']],
-  ['padrao-azul', 'Padrão azul', ['#2563eb', '#38bdf8', '#0b1220']],
-  ['acai-roxo', 'Açaí roxo', ['#7c3aed', '#c084fc', '#160a24']],
-  ['hamburguer-laranja', 'Hambúrguer laranja', ['#ea580c', '#fbbf24', '#1c0f04']],
-  ['hotdog-vermelho', 'Hot dog vermelho', ['#dc2626', '#f87171', '#1c0505']],
+  ['atual', 'Cobalto', ['#2f3bf0', '#7f8bff', '#8fc9f7']],
+  ['padrao-azul', 'Azul', ['#0a6fd8', '#7cc4f7', '#ffc93c']],
+  ['acai-roxo', 'Açaí roxo', ['#6d28d9', '#c9b2ff', '#8fe0b8']],
+  ['hamburguer-laranja', 'Hambúrguer laranja', ['#e5480a', '#ffc93c', '#8fc9f7']],
+  ['hotdog-vermelho', 'Hot dog vermelho', ['#d3123c', '#ff9bb0', '#ffc93c']],
 ];
 const THEME_QR_COLOR = {
-  atual: '#c2410c', 'padrao-azul': '#1d4ed8', 'acai-roxo': '#6d28d9',
+  atual: '#2f3bf0', 'padrao-azul': '#1d4ed8', 'acai-roxo': '#6d28d9',
   'hamburguer-laranja': '#c2410c', 'hotdog-vermelho': '#b91c1c',
 };
 
@@ -1932,7 +2012,7 @@ async function renderPersonalizacao() {
           ${DASHBOARD_ACCENTS_UI.map(([color, label]) => `
             <button class="accent-swatch ${dashAccent === color ? 'active' : ''}" type="button"
               data-dash-accent="${color}" title="${label}" aria-label="Cor de destaque ${label}"
-              style="background:${color}"></button>`).join('')}
+              style="background:${color === '#ff7a1a' ? '#3b46f1' : color}"></button>`).join('')}
           <label class="accent-picker">Outra cor
             <input type="color" id="dashAccentPicker" value="${esc(dashAccent)}" aria-label="Escolher outra cor de destaque">
           </label>

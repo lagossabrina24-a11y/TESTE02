@@ -1760,6 +1760,7 @@ export async function handleApi(env, request, url) {
       const end = new Date(new Date(start).getTime() + 86400000).toISOString();
       const inicio7 = new Date(new Date(start).getTime() - 6 * 86400000).toISOString();
       const inicio8 = new Date(new Date(start).getTime() - 7 * 86400000).toISOString();
+      const fimSemana = new Date(new Date(inicio8).getTime() + 86400000).toISOString();
       /* todas as leituras numa ida só ao banco */
       const lidos = await readMany(db, [
         [`
@@ -1798,6 +1799,14 @@ export async function handleApi(env, request, url) {
           GROUP BY i.product_name ORDER BY qty DESC, total DESC LIMIT 5`, store.id, inicio7, end],
         [`SELECT id, customer_name, fulfillment, status, total_cents, created_at FROM orders
           WHERE establishment_id = ? AND status NOT IN ('entregue', 'cancelado') ORDER BY id DESC LIMIT 30`, store.id],
+        /* vendas por hora: hoje e o mesmo dia da semana passada */
+        [`SELECT hora, SUM(total) AS total FROM (
+            SELECT substr(datetime(created_at, '-3 hours'), 1, 13) AS hora, total_cents AS total FROM orders
+            WHERE establishment_id = ? AND status != 'cancelado' AND ((created_at >= ? AND created_at < ?) OR (created_at >= ? AND created_at < ?))
+            UNION ALL
+            SELECT substr(datetime(closed_at, '-3 hours'), 1, 13) AS hora, total_cents AS total FROM tabs
+            WHERE establishment_id = ? AND status = 'fechada' AND ((closed_at >= ? AND closed_at < ?) OR (closed_at >= ? AND closed_at < ?))
+          ) GROUP BY hora`, store.id, start, end, inicio8, fimSemana, store.id, start, end, inicio8, fimSemana],
       ]);
       const ordersToday = lidos[0][0];
       const tabsToday = lidos[1][0];
@@ -1823,6 +1832,11 @@ export async function handleApi(env, request, url) {
           const r = lidos[7].find((d) => d.dia === date);
           return { date, totalCents: r ? r.total || 0 : 0, sales: r ? r.n || 0 : 0 };
         }),
+        hours: (() => {
+          const semana = new Date(new Date(`${today}T12:00:00Z`).getTime() - 7 * 86400000).toISOString().slice(0, 10);
+          const de = (dia) => Array.from({ length: 24 }, (_, h) => { const r = lidos[10].find((x) => x.hora === `${dia} ${String(h).padStart(2, '0')}`); return r ? r.total || 0 : 0; });
+          return { today: de(today), lastWeek: de(semana) };
+        })(),
         topProducts: lidos[8].map((r) => ({ name: r.name, qty: r.qty, totalCents: r.total })),
         openOrders: lidos[9].map((r) => ({
           id: r.id, customerName: r.customer_name, fulfillment: r.fulfillment,

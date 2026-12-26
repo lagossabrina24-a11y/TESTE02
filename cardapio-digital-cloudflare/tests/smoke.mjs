@@ -1179,8 +1179,11 @@ try {
     && r.text.includes("confirmarModal('Excluir este produto?', 'Excluir', true)")
     && r.text.includes("confirmarModal('Excluir esta categoria e todos os produtos dela?', 'Excluir', true)"));
   check('painel com quadro de pedidos, lançamento manual e IA financeira',
-    r.text.includes('Novos') && r.text.includes('AREAS') && r.text.includes('Confirmados e preparando') && r.text.includes('Lançar pedido')
+    r.text.includes('Novos') && r.text.includes('AREAS') && r.text.includes('Prontos e a caminho') && r.text.includes('Lançar pedido')
     && r.text.includes('Pergunte ao financeiro') && r.text.includes('Taxa de serviço'));
+  check('troca de etapa: muda no toque, trava repetição, desfaz e envia ao sair',
+    r.text.includes('if (!o || trocas.has(id)) return;') && r.text.includes('desfazerTroca') && r.text.includes("addEventListener('pagehide'")
+    && r.text.includes('keepalive: true') && r.text.includes('voltou para onde estava'));
   check('painel com menu lateral e abas novas (Personalização, Importar), sem aba WhatsApp',
     r.text.includes('sidebar') && r.text.includes('Personalização') && r.text.includes('Importar Cardápio')
     && r.text.includes('Loja aberta') && !r.text.includes("['whatsapp', 'WhatsApp']")
@@ -1310,15 +1313,15 @@ try {
     && r.text.includes('montador-total') && r.text.includes('Revisar montagem')
     && r.text.includes('sugestoesAcompanhamento') && r.text.includes('data-sugestao')
     && r.text.includes('Math.min(addon.maxQty'));
-  check('montador premium: titulo duas cores, pilulas com contador, circulos com foto, tamanho P/M/G',
-    r.text.includes('tituloDuasCores') && r.text.includes('produto-tela')
+  check('montador premium: titulo, pilulas com contador, circulos com foto, tamanho P/M/G',
+    r.text.includes('tituloDoProduto') && r.text.includes('produto-tela')
     && r.text.includes('chip-contador') && r.text.includes('circuloIngrediente')
     && r.text.includes('ing-circulo') && r.text.includes('fotoIngrediente')
     && r.text.includes('pilulaTamanho') && r.text.includes('data-tamanho')
     && r.text.includes('produto-rodape'));
   r = await req('GET', '/cliente/style.css');
-  check('montador: fundo claro aprovado, grade de circulos, botao grande',
-    r.text.includes('--fundo: #f6ecdc') && !r.text.includes('#0a1430') && r.text.includes('.ing-grade')
+  check('montador: página gelo com blocos de cor, grade de circulos, botao grande',
+    r.text.includes('--fundo: #eef1fb') && r.text.includes('.bloco-goiaba') && !r.text.includes('#0a1430') && r.text.includes('.ing-grade')
     && r.text.includes('.tam-pilula') && r.text.includes('.produto-add')
     && !r.text.includes('#e7e7ea'));
   r = await req('GET', '/cliente/app.js');

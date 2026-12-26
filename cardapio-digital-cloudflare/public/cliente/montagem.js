@@ -5,7 +5,7 @@
    INGREDIENTE NOVO: salvar <nome>.webp e mini-<nome>.webp em
    /cliente/montagem/, medir em MEDIDAS (tamanho, ponto de apoio e quanto
    ele levanta a pilha) e ensinar o nome em RECONHECER. */
-import { Cena, VERSAO, descrever, prepararCena, retratoDaCena, miniaturaDaCena } from './cenas.js?v=3';
+import { Cena, VERSAO, descrever, prepararCena, retratoDaCena, miniaturaDaCena } from './cenas.js?v=5';
 
 const MEDIDAS = {
   base: { w: 817, h: 447, ax: 407, ay: 289, sobe: 121 },
@@ -19,8 +19,8 @@ const MEDIDAS = {
   bacon2: { w: 995, h: 374, ax: 501, ay: 173, sobe: 20 },
   topo: { w: 881, h: 536, ax: 440, ay: 354, sobe: 200 },
   ovo: { w: 946, h: 418, ax: 473, ay: 176, sobe: 18 },
-  empanado: { w: 826, h: 455, ax: 409, ay: 287, sobe: 116 },
-  grelhado: { w: 826, h: 460, ax: 409, ay: 292, sobe: 121 },
+  empanado: { w: 828, h: 488, ax: 414, ay: 320, sobe: 128 },
+  grelhado: { w: 828, h: 442, ax: 414, ay: 274, sobe: 88 },
   tomate: { w: 902, h: 398, ax: 465, ay: 186, sobe: 24 },
   picles: { w: 897, h: 397, ax: 459, ay: 186, sobe: 18 },
   cebola_l: { w: 873, h: 397, ax: 443, ay: 182, sobe: 16 },
@@ -327,7 +327,7 @@ class Montagem {
     const perto = Math.max(0.15, 1 - Math.max(0, this.camadas[0] ? this.camadas[0].y : 900) / 900);
     g.save(); g.translate(cx + 10 * s, chao + 20 * s); g.scale(1, 0.3);
     for (const [r, a] of [[560, 0.34], [430, 0.42]]) {
-      const q = g.createRadialGradient(0, 0, r * 0.45 * s, 0, 0, r * s); q.addColorStop(0, `rgba(66,28,10,${a * perto})`); q.addColorStop(1, 'rgba(66,28,10,0)');
+      const q = g.createRadialGradient(0, 0, r * 0.45 * s, 0, 0, r * s); q.addColorStop(0, `rgba(43,14,44,${a * perto})`); q.addColorStop(1, 'rgba(43,14,44,0)');
       g.fillStyle = q; g.beginPath(); g.arc(0, 0, r * s, 0, 7); g.fill();
     }
     g.restore();
@@ -351,7 +351,7 @@ class Montagem {
       const im = this.pronta(p.k); if (!im) continue;
       const [px, py] = LUGARES[p.lugar]; const x = cx + px * s; const y = chao + py * s; const f = Math.max(0, 1 - p.y / 520);
       g.save(); g.translate(x + 12 * s, y + 12 * s); g.scale(1, 0.42);
-      const q = g.createRadialGradient(0, 0, 60 * s, 0, 0, 195 * s); q.addColorStop(0, `rgba(50,20,6,${0.62 * f})`); q.addColorStop(1, 'rgba(50,20,6,0)');
+      const q = g.createRadialGradient(0, 0, 60 * s, 0, 0, 195 * s); q.addColorStop(0, `rgba(43,14,44,${0.62 * f})`); q.addColorStop(1, 'rgba(43,14,44,0)');
       g.fillStyle = q; g.beginPath(); g.arc(0, 0, 195 * s, 0, 7); g.fill(); g.restore();
       g.save(); g.translate(x, y - p.y * s); g.rotate(p.r); g.drawImage(im.img, -POTE.ax * s, -POTE.ay * s, POTE.w * s, POTE.h * s); g.restore();
     }

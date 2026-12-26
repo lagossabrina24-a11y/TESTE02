@@ -55,12 +55,20 @@ function categoryNameOf(productId) {
 /* Tema de cores da loja: vem do payload público (store.theme) e é aplicado
    nas variáveis CSS da página. 'atual' é a identidade padrão. */
 const THEME_VARS = {
-  atual: { '--accent': '#ff7a1a', '--accent-2': '#ffb347', '--glass': 'rgba(24, 16, 10, 0.55)', '--glass-strong': 'rgba(24, 16, 10, 0.78)', '--on-accent': '#1c0f04' },
-  'padrao-azul': { '--accent': '#2563eb', '--accent-2': '#7dd3fc', '--glass': 'rgba(8, 18, 38, 0.58)', '--glass-strong': 'rgba(8, 18, 38, 0.82)', '--on-accent': '#ffffff' },
-  'acai-roxo': { '--accent': '#7c3aed', '--accent-2': '#d8b4fe', '--glass': 'rgba(26, 10, 44, 0.58)', '--glass-strong': 'rgba(26, 10, 44, 0.82)', '--on-accent': '#ffffff' },
-  'hamburguer-laranja': { '--accent': '#ea580c', '--accent-2': '#fcd34d', '--glass': 'rgba(32, 16, 4, 0.58)', '--glass-strong': 'rgba(32, 16, 4, 0.82)', '--on-accent': '#1c0f04' },
-  'hotdog-vermelho': { '--accent': '#dc2626', '--accent-2': '#fca5a5', '--glass': 'rgba(38, 8, 8, 0.58)', '--glass-strong': 'rgba(38, 8, 8, 0.82)', '--on-accent': '#ffffff' },
+  atual: { '--accent': '#2f3bf0', '--accent-2': '#7f8bff', '--on-accent': '#ffffff' },
+  'padrao-azul': { '--accent': '#0a6fd8', '--accent-2': '#7cc4f7', '--on-accent': '#ffffff' },
+  'acai-roxo': { '--accent': '#6d28d9', '--accent-2': '#c9b2ff', '--on-accent': '#ffffff' },
+  'hamburguer-laranja': { '--accent': '#e5480a', '--accent-2': '#ffc93c', '--on-accent': '#ffffff' },
+  'hotdog-vermelho': { '--accent': '#d3123c', '--accent-2': '#ff9bb0', '--on-accent': '#ffffff' },
 };
+/* Cor do bloco atrás da comida: uma por categoria, para o olho achar a
+   seção pela cor. Escolhidas para contrastar com comida (que é quente). */
+const BLOCOS = ['piscina', 'goiaba', 'lilas', 'manga', 'menta'];
+function blocoDaCategoria(indice) { return BLOCOS[Math.max(0, indice) % BLOCOS.length]; }
+function blocoDoProduto(id) {
+  const reais = (state.menu ? state.menu.categories : []).filter((c) => !(c.products[0] && c.products[0].builder));
+  const i = reais.findIndex((c) => c.products.some((p) => String(p.id) === String(id))); return i < 0 ? 'manga' : blocoDaCategoria(i);
+}
 function applyStoreTheme(store) {
   const vars = THEME_VARS[store && store.theme] || THEME_VARS.atual;
   for (const [name, value] of Object.entries(vars)) {
@@ -201,17 +209,17 @@ function fotoDoCartao(p) {
   return url ? `<span class="foto"><img src="${esc(fotoDaLista(url))}" alt="" loading="lazy" decoding="async"></span>`
     : `<span class="foto retrato" data-retrato="${esc(p.id)}"></span>`;
 }
-function cartaoDeProduto(p) {
+function cartaoDeProduto(p, bloco = 'piscina') {
   if (p.builder) {
     return `
-      <button class="monte-faixa ${p.available ? '' : 'unavailable'}" type="button" data-product="${esc(p.id)}" ${p.available ? '' : 'disabled'}>
+      <button class="monte-faixa bloco-manga ${p.available ? '' : 'unavailable'}" type="button" data-product="${esc(p.id)}" ${p.available ? '' : 'disabled'}>
         <span class="monte-texto"><strong>${esc(p.name)}</strong><span>${esc(p.description)}</span>
-        <span class="monte-acao">Montar agora <b>a partir de ${money(p.priceCents)}</b></span></span>
+        <span class="monte-acao">Montar o meu</span><small>A partir de ${money(p.priceCents)}</small></span>
         ${fotoDoCartao(p)}
       </button>`;
   }
   return `
-    <button class="product-card ${p.available ? '' : 'unavailable'}" type="button" data-product="${esc(p.id)}" ${p.available ? '' : 'disabled'}>
+    <button class="product-card bloco-${bloco} ${p.available ? '' : 'unavailable'}" type="button" data-product="${esc(p.id)}" ${p.available ? '' : 'disabled'}>
       <span class="info">
         <strong class="nome">${esc(p.name)}</strong>
         ${p.description ? `<span class="descricao">${esc(p.description)}</span>` : ''}
@@ -241,6 +249,10 @@ function drawMenu() {
   updateCartBar();
 }
 /* Só a lista muda enquanto se digita: capa e busca ficam no lugar. */
+function miniDaCategoria(cat) {
+  const p = cat.products.find((x) => !x.image) || cat.products[0]; const url = productImageUrl(p);
+  return url ? `<img src="${esc(fotoDaLista(url))}" alt="" class="cheia">` : `<span data-retrato="${esc(p.id)}"></span>`;
+}
 function desenharLista() {
   const s = state.store; const q = plainText(state.search).trim();
   const cats = state.menu.categories.map((cat) => ({
@@ -248,11 +260,11 @@ function desenharLista() {
   })).filter((cat) => cat.products.length);
   const abas = document.getElementById('catAbas'); const comAbas = cats.filter((c) => !c.products[0].builder);
   abas.hidden = comAbas.length < 2;
-  abas.innerHTML = comAbas.map((cat, i) => `<button type="button" class="cat-aba ${i ? '' : 'ativa'}" data-cat="${cats.indexOf(cat)}">${esc(cat.name)}</button>`).join('');
+  abas.innerHTML = comAbas.map((cat, i) => `<button type="button" class="cat-aba ${i ? '' : 'ativa'}" data-cat="${cats.indexOf(cat)}"><span class="aba-foto bloco-${blocoDoProduto(cat.products[0].id)}">${miniDaCategoria(cat)}</span>${esc(cat.name)}</button>`).join('');
   document.getElementById('listaCardapio').innerHTML = cats.length ? cats.map((cat, i) => `
       <section class="categoria">
       ${cat.products[0].builder && cat.products.length === 1 ? '' : `<h2 class="cat-title" id="cat-${i}">${esc(cat.name)}</h2>`}
-      <div class="product-grid ${s.productLayout === 'grade' ? 'layout-grade' : 'layout-lista'}">${cat.products.map(cartaoDeProduto).join('')}</div>
+      <div class="product-grid ${s.productLayout === 'grade' ? 'layout-grade' : 'layout-lista'}">${cat.products.map((p) => cartaoDeProduto(p, blocoDoProduto(p.id))).join('')}</div>
       </section>`).join('')
     : `<div class="vazio"><strong>Nada com “${esc(state.search)}”</strong><span>Tente outro nome ou veja o cardápio inteiro.</span><button type="button" class="secondary-btn" id="limparBusca">Ver tudo</button></div>`;
   const limpar = document.getElementById('limparBusca');
@@ -282,7 +294,7 @@ function porRetrato(el) {
     const m = await carregarMontagem(); if (!m) { el.classList.add('sem-foto'); return; }
     const cena = m.cenaDoProduto(product, formaDoProduto(product, categoria), { categoria: plainText(categoria), nivel: product.builder ? 2 : undefined, extras: product.builder ? exemploDoMontador(product, categoria) : [] });
     if (!cena) { el.classList.add('sem-foto'); return; }
-    const tela = await m.retrato(cena, product.builder ? 460 : 300, product.builder ? 400 : 270);
+    const grande = product.builder || el.dataset.grande; const tela = await m.retrato(cena, grande ? 640 : 340, grande ? 560 : 300);
     const blob = await new Promise((ok) => { tela.toBlob(ok, 'image/webp', 0.86); });
     const url = URL.createObjectURL(blob); retratos.set(chave, url);
     if (el.isConnected) colocarRetrato(el, url);
@@ -338,29 +350,29 @@ function capaDaLoja(s) {
 function iniciais(nome) {
   return String(nome || '').split(/\s+/).filter((p) => p.length > 2 || /[A-Z0-9]/.test(p)).slice(0, 2).map((p) => p[0].toUpperCase()).join('') || '•';
 }
+function produtoDeVitrine() {
+  const todos = (state.menu ? state.menu.categories : []).flatMap((c) => c.products); return todos.find((p) => p.builder) || todos.find((p) => !p.image && p.available) || todos[0];
+}
 function storeHero(s) {
   const slogan = (s.tagline || '').trim() || KIND_SLOGAN[s.kind] || KIND_SLOGAN.outro;
-  const hours = (s.openingHours || '').trim();
-  const call = (s.heroCall || '').trim();
+  const hours = (s.openingHours || '').trim(); const call = (s.heroCall || '').trim(); const estrela = produtoDeVitrine();
   return `
-    <section class="store-hero">
-      <div class="hero-foto"><img class="hero-cover" src="${esc(capaDaLoja(s))}" alt="" fetchpriority="high" decoding="async"></div>
+    <section class="store-hero ${s.coverUrl ? 'com-capa' : 'sem-capa'}">
+      ${s.coverUrl ? `<img class="hero-cover" src="${esc(s.coverUrl)}" alt="" fetchpriority="high" decoding="async">` : estrela ? `<span class="hero-comida" data-retrato="${esc(estrela.id)}" data-grande="1"></span>` : ''}
       <div class="hero-body">
-        ${s.logoUrl ? `<img class="hero-logo" src="${esc(s.logoUrl)}" alt="Logo de ${esc(s.name)}">` : `<span class="hero-logo iniciais" aria-hidden="true">${esc(iniciais(s.name))}</span>`}
-        <div class="hero-titulos">
-          <h1 class="hero-name">${esc(s.name)}</h1>
-          <p class="hero-slogan">${esc(slogan)}</p>
-        </div>
+        ${s.logoUrl ? `<img class="hero-logo" src="${esc(s.logoUrl)}" alt="Logo de ${esc(s.name)}">` : ''}
+        <h1 class="hero-name">${esc(s.name)}</h1>
+        <p class="hero-slogan">${esc(slogan)}</p>
         ${call ? `<p class="hero-call">${esc(call)}</p>` : ''}
       </div>
+    </section>
       <ul class="hero-info">
-        <li>${ICONE.relogio}<span><strong class="${s.isOpen ? 'aberta' : 'fechada'}">${s.isOpen ? 'Aberta agora' : 'Fechada'}</strong>${hours ? `<small>${esc(hours)}</small>` : ''}</span></li>
-        <li>${ICONE.moto}<span><strong>${s.etaMin}–${s.etaMax} min</strong><small>${s.deliveryFeeCents ? `Entrega ${money(s.deliveryFeeCents)}` : 'Entrega grátis'}</small></span></li>
+        <li><i class="luz ${s.isOpen ? 'aberta' : 'fechada'}" aria-hidden="true"></i><span><strong>${s.isOpen ? 'Aberta agora' : 'Fechada'}</strong>${hours ? `<small>${esc(hours)}</small>` : ''}</span></li>
+        <li>${ICONE.moto}<span><strong>${s.etaMin} a ${s.etaMax} min</strong><small>${s.deliveryFeeCents ? `Entrega ${money(s.deliveryFeeCents)}` : 'Entrega grátis'}</small></span></li>
         ${s.deliveryFeeCents && s.freeAboveCents ? `<li>${ICONE.sacola}<span><strong>Entrega grátis</strong><small>acima de ${money(s.freeAboveCents)}</small></span></li>` : ''}
-        ${s.rating.count ? `<li><b class="estrela" aria-hidden="true">★</b><span><strong>${s.rating.average.toFixed(1)}</strong><small>${s.rating.count} ${s.rating.count === 1 ? 'avaliação' : 'avaliações'}</small></span></li>` : ''}
+        ${s.rating.count ? `<li><b class="estrela" aria-hidden="true">★</b><span><strong>${s.rating.average.toFixed(1).replace('.', ',')}</strong><small>${s.rating.count} ${s.rating.count === 1 ? 'avaliação' : 'avaliações'}</small></span></li>` : ''}
         ${s.address ? `<li class="hero-endereco">${ICONE.local}<span><small>${esc(s.address)}</small></span></li>` : ''}
-      </ul>
-    </section>`;
+      </ul>`;
 }
 
 function findProduct(id) {
@@ -393,7 +405,7 @@ function updateCartBar() {
    montagem.js e cenas.js (baixados à parte) montam qualquer comida com
    imagens realistas: cada adicional tocado cai no lugar; tirado, sai.
    O que ainda não tem imagem aparece escrito, com o preço de sempre. */
-const VISUAL_VERSION = '20261225e';
+const VISUAL_VERSION = '20261225g';
 const FORMAS_DE_COMIDA = [
   ['bebida', /refrigerante|\bsucos?\b|\bagua\b|cerveja|\blata\b|guarana|coca|long neck|chopp|drink|caipirinha|\bcha\b|\bcafe\b/],
   ['hotdog', /hot ?dog|cachorro.?quente|dogao/],
@@ -402,7 +414,7 @@ const FORMAS_DE_COMIDA = [
   ['pizza', /pizza|esfiha/],
   ['sushi', /sushi|sashimi|temaki|uramaki|hossomaki|hot roll|niguiri|japones/],
   ['lanche', /burger|hamburg|smash|lanche|sanduiche|\bx[- ]|misto quente|beirute|bauru/],
-  ['porcao', /porcao|fritas|batatas? frita|onion|nugget|coxinha|bolinho|croquete|pastel|pasteis|salgad|isca|mandioca frita|polenta frita|aneis de/],
+  ['porcao', /porcao|porcoes|petisco|fritas|batatas? (frita|com|rustica|cheddar)|onion|nugget|coxinha|bolinho|croquete|pastel|pasteis|salgad|isca|mandioca frita|polenta frita|aneis de/],
   ['massa', /macarr|espaguete|spaghetti|nhoque|lasanha|talharim|penne|yakisoba|ravioli|fettuccine/],
   ['sobremesa', /brownie|\bbolos?\b|torta|pudim|mousse|petit gateau|cheesecake|sobremesa/],
   ['marmita', /marmita|marmitex|quentinha/],
@@ -619,17 +631,15 @@ function openProduct(productId) {
     pizzaria: 'Monte sua pizza', hamburgueria: 'Monte seu lanche',
     acaiteria: 'Monte seu açaí', restaurante: 'Monte seu prato', generico: 'Monte do seu jeito',
   };
-  /* Título grande em duas cores, como no reel: última palavra na
-     cor de destaque da loja. */
-  function tituloDuasCores(texto) {
+  function tituloDoProduto(texto) {
     const partes = String(texto || '').trim().split(/\s+/);
     if (partes.length < 2) return esc(texto);
-    return `${esc(partes.slice(0, -1).join(' '))} <em>${esc(partes[partes.length - 1])}</em>`;
+    return esc(partes.join(' '));
   }
   openSheet(`
-    <div class="produto-tela">
-    <div class="produto-kicker">${esc(state.store ? state.store.name : '')}</div>
-    <h2 class="produto-titulo">${tituloDuasCores(ehMontador ? TITULO_MONTADOR[segmento] : product.name)}</h2>
+    <div class="produto-tela bloco-${product.builder ? 'manga' : blocoDoProduto(product.id)}">
+    <div class="produto-topo">
+    <h2 class="produto-titulo">${tituloDoProduto(ehMontador ? TITULO_MONTADOR[segmento] : product.name)}</h2>
     <p class="produto-sub">${esc(product.description)}</p>
     ${itensTamanho.length ? '<div class="tam-topo" id="tamTopo" aria-label="Tamanho"></div>' : ''}
     ${temMontagem ? `
@@ -639,6 +649,7 @@ function openProduct(productId) {
       <div class="vr-selos" aria-hidden="true"></div>
       <div class="vr-dica">Imagem ilustrativa</div>
     </div>` : fotoPropria ? `<img class="product-photo" src="${esc(fotoPropria)}" alt="${esc(product.name)}">` : ''}
+    </div><div class="produto-folha">
     ${montarPorEtapas ? '<div class="montador" id="montador"></div>' : `
     <div id="addonList"></div>`}
     ${ingredientesBase.length ? `
@@ -664,6 +675,7 @@ function openProduct(productId) {
         <button type="button" id="qtyInc" aria-label="Aumentar">+</button>
       </div>
     </div>
+    </div>
     <div class="produto-rodape">
       <button class="primary-btn produto-add" id="addToCart" type="button"></button>
     </div>
@@ -680,7 +692,7 @@ function openProduct(productId) {
       addBtn.textContent = 'Loja fechada no momento';
       addBtn.disabled = true;
     } else {
-      addBtn.textContent = `Adicionar ao pedido · ${money(lineTotal())}`;
+      addBtn.innerHTML = `<span>Adicionar</span><strong>${money(lineTotal())}</strong>`;
       addBtn.disabled = false;
     }
     const totalMontador = sheetContent.querySelector('.montador-total');

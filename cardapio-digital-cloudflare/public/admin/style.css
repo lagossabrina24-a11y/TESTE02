@@ -1,11 +1,13 @@
+@font-face { font-family: "Titulo"; src: url("/cliente/fontes/titulo.woff2?v=2") format("woff2"); font-weight: 200 900; font-display: swap; }
+@font-face { font-family: "Texto"; src: url("/cliente/fontes/texto.woff2?v=2") format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
-  --bg: #12100e;
-  --panel: #1d1712;
-  --panel-2: #261c15;
-  --ink: #fff7ee;
-  --ink-dim: rgba(255, 247, 238, 0.68);
-  --accent: #ff7a1a;
-  --accent-2: #ffb347;
+  --bg: #1b0d22;
+  --panel: #2a1734;
+  --panel-2: #351f41;
+  --ink: #f7f2fb;
+  --ink-dim: #bfaecb;
+  --accent: #3b46f1;
+  --accent-2: #a9b2ff;
   --line: rgba(255, 255, 255, 0.12);
   --ok: #3ddc84;
   --danger: #ff6b6b;
@@ -13,7 +15,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
-body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+body { font-family: "Texto", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
 .app { max-width: 1040px; margin: 0 auto; padding: 18px 14px 60px; }
 .loading { text-align: center; padding: 60px 0; color: var(--ink-dim); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; margin-bottom: 16px; }
@@ -23,7 +25,7 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; ba
 .field { margin-bottom: 12px; }
 .field label { display: block; font-size: 13px; color: var(--ink-dim); margin-bottom: 5px; }
 .field input { width: 100%; padding: 11px; border-radius: 10px; font-size: 15px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05); color: var(--ink); }
-.btn { border: none; border-radius: 12px; cursor: pointer; background: linear-gradient(135deg, var(--accent), #ff5e00); color: #1c0f04; padding: 13px 18px; font-size: 15px; font-weight: 800; }
+.btn { border: none; border-radius: 12px; cursor: pointer; background: linear-gradient(135deg, var(--accent), #2f3bf0); color: #ffffff; padding: 13px 18px; font-size: 15px; font-weight: 800; }
 .btn-ghost { border: 1px solid var(--line); background: rgba(255, 255, 255, 0.06); color: var(--ink); border-radius: 12px; padding: 11px 15px; cursor: pointer; font-size: 14px; }
 .btn-danger { background: rgba(255, 107, 107, 0.16); color: #ffd7d7; border: 1px solid rgba(255, 107, 107, 0.5); border-radius: 12px; padding: 11px 15px; cursor: pointer; font-size: 14px; }
 .error-box { background: rgba(255, 107, 107, 0.14); border: 1px solid rgba(255, 107, 107, 0.45); color: #ffd7d7; border-radius: 12px; padding: 12px; margin: 12px 0; font-size: 14px; }
@@ -40,3 +42,7 @@ th { color: var(--ink-dim); font-weight: 600; font-size: 12px; text-transform: u
 .icon-btn { background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 13px; margin: 2px 2px 2px 0; }
 small.dim { color: var(--ink-dim); }
 .table-wrap { overflow-x: auto; }
+
+h1, h2, h3 { font-family: "Titulo", "Texto", sans-serif; letter-spacing: -0.02em; line-height: 1.2; }
+h1 { font-size: 22px; } h2 { font-size: 17px; }
+button, input, select { font-family: inherit; }
