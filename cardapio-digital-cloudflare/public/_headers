@@ -41,5 +41,8 @@
 /cliente/montagem/*
   Cache-Control: public, max-age=31536000, immutable
 
+/cliente/3d/three-0.170.0.module.min.js
+  Cache-Control: public, max-age=31536000, immutable
+
 /painel/ocr/*
   Cache-Control: public, max-age=604800

@@ -134,17 +134,21 @@ export async function preparar(nomes = []) {
    que o nome e a descrição citam. null = recheio sem imagem. */
 const CLASSICOS = [[/x[- ]?tudo|completo|monstro/, 'Bacon, Ovo, Presunto, Alface, Tomate'], [/x[- ]?salada/, 'Alface, Tomate'], [/x[- ]?egg/, 'Ovo'], [/x[- ]?bacon/, 'Bacon'], [/x[- ]?frango/, 'Frango grelhado'], [/x[- ]?calabresa/, 'Calabresa']];
 const SEM_IMAGEM = /soja|vegetal|vegan|vegetarian|carne (seca|de sol|louca|moida|desfiada)|atum|camarao|falafel|grao de bico|cupim|costela|pulled|pernil|natural|misto quente|queijo quente/;
+/* só o 3D sabe mostrar estes (op.tres) */
+const SO_TRES = /costela|cupim|pulled|pernil|carne (seca|de sol|louca|desfiada)|soja|vegetal|vegan|vegetarian|falafel|grao de bico/;
 function descreverLanche(produto, op) {
   const nome = semAcento(produto.name); const tudo = `${nome} ${semAcento(produto.description)}`; const base = Array.isArray(produto.baseIngredients) ? produto.baseIngredients : [];
-  if (SEM_IMAGEM.test(nome)) return /misto|queijo quente/.test(nome) ? descrever(produto, 'porcao', op) : null;
+  const tres = !!op.tres && SO_TRES.test(tudo) && !/misto|queijo quente|natural/.test(nome);
+  if (SEM_IMAGEM.test(nome) && !tres) return /misto|queijo quente/.test(nome) ? descrever(produto, 'porcao', op) : null;
   const tirados = op.tirados || new Set(); const lista = []; const tipos = new Set();
-  const por = (n) => { const novos = reconhecerTodos(n).filter((t) => !tipos.has(t)); if (novos.length) { novos.forEach((t) => tipos.add(t)); lista.push(n); } };
+  const por = (n) => { if (tres && SO_TRES.test(semAcento(n))) { if (!tipos.has('tres')) { tipos.add('tres'); lista.push(n); } return; } if (op.tres && !reconhecerTodos(n).length && (reconhecerMolho(n) || /coalho/.test(semAcento(n)))) { lista.push(n); return; } const novos = reconhecerTodos(n).filter((t) => !tipos.has(t)); if (novos.length) { novos.forEach((t) => tipos.add(t)); lista.push(n); } };
   (base.length ? base : produto.builder ? [] : String(produto.description || '').split(/,|;|\n/)).forEach(por);
   if (!base.length && !produto.builder) {
     const c = CLASSICOS.find(([re]) => re.test(nome)); if (c && lista.length < 2) c[1].split(', ').forEach(por);
     if (/bacon|ovo|egg|cheddar|frango|chicken|calabresa|cebola|picles/.test(nome)) por(produto.name);
   }
-  if (!RECHEIO.slice(0, 4).some((t) => tipos.has(t))) {
+  if (tres && !tipos.has('tres')) { tipos.add('tres'); lista.push(SO_TRES.test(nome) ? produto.name : 'Costela'); }
+  if (!tipos.has('tres') && !RECHEIO.slice(0, 4).some((t) => tipos.has(t))) {
     if (SEM_IMAGEM.test(tudo)) return null;
     const t = reconhecerTodos(produto.name).find((x) => RECHEIO.includes(x)) || 'carne'; const n = { carne: 'Carne', empanado: 'Frango empanado', grelhado: 'Frango grelhado', calabresa: 'Calabresa', presunto: 'Presunto' }[t]; tipos.add(t); lista.push(n);
   }

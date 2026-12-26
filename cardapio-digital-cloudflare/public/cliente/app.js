@@ -248,7 +248,7 @@ function drawMenu() {
   document.getElementById('listaCardapio').addEventListener('click', (e) => {
     const b = e.target.closest('[data-product]'); if (b) openProduct(b.dataset.product);
   });
-  desenharLista();
+  desenharLista(); adiantar3d();
   updateCartBar();
 }
 /* Só a lista muda enquanto se digita: capa e busca ficam no lugar. */
@@ -419,7 +419,7 @@ function updateCartBar() {
    montagem.js e cenas.js (baixados à parte) montam qualquer comida com
    imagens realistas: cada adicional tocado cai no lugar; tirado, sai.
    O que ainda não tem imagem aparece escrito, com o preço de sempre. */
-const VISUAL_VERSION = '20261225i';
+const VISUAL_VERSION = '20261226a';
 const FORMAS_DE_COMIDA = [
   ['bebida', /refrigerante|\bsucos?\b|\bagua\b|cerveja|\blata\b|guarana|coca|long neck|chopp|drink|caipirinha|\bcha\b|\bcafe\b/],
   ['hotdog', /hot ?dog|cachorro.?quente|dogao/],
@@ -580,37 +580,73 @@ function escalaDoTamanho(product, chosen) {
   if (ml) return Math.max(0.74, Math.min(1.04, 0.66 + Number(ml[1]) / 2000));
   return /broto/.test(n) ? 0.72 : /pequena|\bp\b/.test(n) ? 0.8 : /media|\bm\b/.test(n) ? 0.9 : /familia|gigante/.test(n) ? 1.05 : 1;
 }
-function cenaEscolhida(product, chosen, removidos, montagem) {
+/* O 3D fica em /cliente/3d. Sem ele (aparelho antigo, sem rede, economia
+   de dados) a montagem em imagem continua no lugar. */
+let promessa3d = null;
+function carregar3d() {
+  promessa3d ||= import(`/cliente/3d/vista.js?v=${VISUAL_VERSION}`).then((v) => { v.vista3d(); return v; }).catch((e) => { console.warn('Sem 3D:', e); return null; });
+  return promessa3d;
+}
+/* baixa o 3D quando a página já está parada, para o primeiro toque abrir rápido */
+function adiantar3d() {
+  if (navigator.connection && navigator.connection.saveData) return;
+  const f = () => { carregar3d(); }; if (window.requestIdleCallback) requestIdleCallback(f, { timeout: 6000 }); else setTimeout(f, 3000);
+}
+function cenaEscolhida(product, chosen, removidos, montagem, tres = false) {
   const categoria = categoryNameOf(product.id);
   return montador.cenaDoProduto(product, formaDoProduto(product, categoria), {
-    categoria: plainText(categoria), tirados: removidos, nivel: montagem ? montagem.nivel : undefined, escala: escalaDoTamanho(product, chosen),
+    tres, categoria: plainText(categoria), tirados: removidos, nivel: montagem ? montagem.nivel : undefined, escala: escalaDoTamanho(product, chosen),
     extras: product.addons.filter((a) => chosen[a.id] && !ehAdicionalDeTamanho(plainText(a.name)) && !/^\d{3,4}\s*ml/.test(plainText(a.name))).map((a) => ({ id: a.id, nome: a.name, qtd: chosen[a.id] })),
   });
 }
-function mountMontagem(container, product, chosen, removidos, montagem) {
+function mountMontagem(container, product, chosen, removidos, montagem, acoes) {
   const selosEl = container.querySelector('.vr-selos');
-  let view = null;
-  let disposed = false;
+  let view = null; let disposed = false; let tres = false;
+  const cena = () => cenaEscolhida(product, chosen, removidos, montagem, tres);
   /* adicional escolhido que ainda não tem imagem: aparece escrito */
   const mostrarSelos = () => {
     selosEl.innerHTML = view.estado().semImagem.map((texto) => `<span class="vr-selo">${esc(texto)}</span>`).join('');
   };
   const semVisual = () => { if (container.querySelector('.vr-fallback')) container.classList.add('vr-semvisual'); else container.remove(); };
-  carregarMontagem().then(async (m) => {
+  async function emImagem(m) {
+    tres = false; container.classList.remove('vr-3d'); const c = cena(); if (!c) { semVisual(); return; }
+    const v = await m.montar(container, c); if (disposed) { v.destruir(); return; }
+    view = v; view.atualizar(cena()).then(mostrarSelos);
+    m.adiantar(product, formaDoProduto(product, categoryNameOf(product.id)), product.addons.map((a) => a.name)).catch(() => {});
+  }
+  Promise.all([carregarMontagem(), carregar3d()]).then(async ([m, m3]) => {
     if (disposed || !container.isConnected) return;
     if (!m) { semVisual(); return; }
     try {
-      const cena = cenaEscolhida(product, chosen, removidos, montagem); if (!cena) { semVisual(); return; }
-      const v = await m.montar(container, cena);
-      if (disposed) { v.destruir(); return; }
-      view = v; view.atualizar(cenaEscolhida(product, chosen, removidos, montagem)).then(mostrarSelos);
-      m.adiantar(product, formaDoProduto(product, categoryNameOf(product.id)), product.addons.map((a) => a.name)).catch(() => {});
+      tres = true; const c = m3 ? cena() : null;
+      if (m3 && m3.temModelo(c)) {
+        try {
+          const v = m3.vista3d(); v.liga(container, m, acoes); v.aplicar(c, true); view = v; mostrarSelos();
+          v.aoMorrer = () => { v.destruir(); view = null; if (!disposed) emImagem(m).catch(semVisual); }; return;
+        } catch (err) { console.error(err); }
+      }
+      await emImagem(m);
     } catch (err) { console.error(err); semVisual(); }
   });
   return {
-    update() { if (view) view.atualizar(cenaEscolhida(product, chosen, removidos, montagem)).then(() => { if (!disposed) mostrarSelos(); }); },
+    update() { if (view) view.atualizar(cena()).then(() => { if (!disposed && view) mostrarSelos(); }); },
     dispose() { disposed = true; if (view) view.destruir(); },
+    /* entrega o 3D para o preparo; quem recebe destrói no fim */
+    entrega() { if (!view || !view.preparar || matchMedia('(prefers-reduced-motion: reduce)').matches) return null; const v = view; view = null; disposed = true; return v; },
   };
+}
+/* Fogo, embalagem e voo até a sacola. O item já está salvo: a animação é
+   só enfeite, e um toque pula. */
+async function animarPreparo(v) {
+  const el = document.createElement('div'); el.className = 'preparo'; el.innerHTML = '<div class="preparo-area"></div><p class="preparo-texto" role="status"></p><button type="button" class="preparo-pula">Pular</button>'; document.body.append(el);
+  const texto = el.querySelector('.preparo-texto'); const css = getComputedStyle(document.documentElement); el.onclick = () => { if (v.pular) v.pular(); };
+  try {
+    await Promise.race([v.preparar({
+      area: el.querySelector('.preparo-area'), marca: state.store ? state.store.name : '', tinta: css.getPropertyValue('--accent').trim() || '#2f3bf0', papel: '#ffffff',
+      legenda: (t) => { texto.textContent = t; }, destino: () => document.getElementById('cartBar').getBoundingClientRect(), voando: () => el.classList.add('voando'),
+    }), new Promise((ok) => { setTimeout(ok, 12000); })]);
+  } catch (err) { console.error(err); }
+  v.destruir(); el.remove(); const bar = document.getElementById('cartBar'); if (bar) { bar.classList.remove('chegou'); void bar.offsetWidth; bar.classList.add('chegou'); }
 }
 function openProduct(productId) {
   const product = findProduct(productId);
@@ -983,6 +1019,8 @@ function openProduct(productId) {
       note: document.getElementById('itemNote').value.trim(),
     });
     saveCart();
+    const v = state.productView && state.productView.entrega ? state.productView.entrega() : null;
+    if (v) { state.productView = null; animarPreparo(v); }
     closeSheet();
     updateCartBar();
   });
@@ -990,7 +1028,14 @@ function openProduct(productId) {
 
   if (temMontagem) {
     const container = document.getElementById('visualRealista');
-    if (container) state.productView = mountMontagem(container, product, chosen, removidos, montagem);
+    if (container) state.productView = mountMontagem(container, product, chosen, removidos, montagem, {
+      /* "Tirar" na camada aberta faz o mesmo que os botões de baixo */
+      pode: (id) => id.startsWith('extra:') || ingredientesBase.includes(id.replace(/^base:/, '')),
+      tirar(id) {
+        if (id.startsWith('base:')) { const b = [...sheetContent.querySelectorAll('[data-base-ingrediente]')].find((x) => x.dataset.baseIngrediente === id.slice(5)); if (b && !b.classList.contains('removido')) b.click(); return; }
+        const k = id.slice(6); if (!chosen[k]) return; chosen[k] -= 1; if (montarPorEtapas) desenharMontador(); else desenharGradeSimples(); refresh();
+      },
+    });
   }
   /* abriu antes de as fotos dos ingredientes chegarem: redesenha uma vez */
   if (usaFotoDeIngrediente && !montador) {

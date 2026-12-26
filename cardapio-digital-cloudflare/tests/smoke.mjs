@@ -1237,6 +1237,18 @@ try {
   r = await req('GET', '/cliente/assets/smash.jpg');
   check('foto do cardápio servida como arquivo estático', r.status === 200);
   r = await req('GET', '/cliente/app.js');
+  {
+    const ler3d = (f) => readFileSync(path.join(root, 'public/cliente/3d', f), 'utf8');
+    const v = ler3d('vista.js'), pc = ler3d('pecas.js'), pr = ler3d('preparo.js'), cenas = readFileSync(path.join(root, 'public/cliente/cenas.js'), 'utf8');
+    check('3D: módulos no próprio site, sem CDN, com volta para a montagem em imagem',
+      ['base3d.js', 'comida.js', 'estudio.js', 'batatas.js'].every((f) => ler3d(f).length > 200) && ler3d('base3d.js').includes("import('./three-0.170.0.module.min.js')")
+      && r.text.includes('emImagem(m)') && r.text.includes('carregar3d()') && ![v, pc, pr].some((t) => /https?:\/\/(?!www\.w3\.org)/.test(t)));
+    const doCardapio = [...cenas.slice(cenas.indexOf('const PECAS = {'), cenas.indexOf('const SO_FRUTA')).matchAll(/(\w+): \{ n:/g)].map((m) => m[1]);
+    const porcoes = [...cenas.slice(cenas.indexOf('const PORCOES = {'), cenas.indexOf('const PROTEINA')).matchAll(/(\w+): \[/g)].map((m) => m[1]);
+    check('3D: todo ingrediente do cardápio tem modelo', doCardapio.length > 25 && doCardapio.every((k) => new RegExp(`\\b${k}: \\{ faz:`).test(pc)) && porcoes.every((k) => new RegExp(`\\b${k}: \\(\\) =>`).test(pc)), doCardapio.filter((k) => !new RegExp(`\\b${k}: \\{ faz:`).test(pc)).join() + porcoes.filter((k) => !new RegExp(`\\b${k}: \\(\\) =>`).test(pc)).join());
+    check('3D: preparo por comida, pular com um toque e item salvo antes da animação',
+      ['forno()', 'chapa()', 'fritadeira()', 'nevoa(', 'fazCaixa('].every((t) => pr.includes(t)) && r.text.includes('v.pular()') && r.text.indexOf('saveCart();\n    const v = state.productView') > 0);
+  }
   check('produto sem foto ganha o retrato montado; a foto da loja tem prioridade',
     r.text.includes('data-retrato') && r.text.includes('m.cenaDoProduto(') && r.text.includes("/^upload:/.test(product.image || '') ? imageUrl(product.image)") && r.text.includes('fotoDeExemplo'));
   {

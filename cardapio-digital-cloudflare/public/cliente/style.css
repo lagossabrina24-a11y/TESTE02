@@ -513,3 +513,31 @@ html, .sheet { scrollbar-color: rgba(43, 18, 51, 0.28) transparent; scrollbar-wi
   .monte-faixa .foto.retrato img { width: 122%; height: 90%; transform: translate(-48%, -52%); }
 }
 body { overflow-x: clip; }
+
+/* ---------- comida em 3D na tela do produto ---------- */
+.vr-3d { touch-action: none; cursor: grab; } .vr-3d:active { cursor: grabbing; }
+.vr-3d:focus-visible { outline: 3px solid var(--ink); outline-offset: -5px; }
+.produto-tela .visual-realista.vr-aberto { height: min(620px, 64vh); }
+.vr-aberto .vr-dica { display: none; }
+.vr-ui { position: absolute; inset: 0; pointer-events: none; color: var(--ink); }
+.vr-botoes { position: absolute; left: 14px; bottom: 8px; display: flex; flex-wrap: wrap; gap: 8px; }
+.vr-botoes button { pointer-events: auto; min-height: 44px; padding: 0 17px; border: 0; border-radius: 999px; background: var(--papel); color: var(--ink); font: inherit; font-size: 14.5px; font-weight: 700; cursor: pointer; }
+.vr-botoes button[aria-pressed="true"] { background: var(--ink); color: var(--papel); }
+.visual-realista .vr-dica { bottom: 18px; } .visual-realista.vr-3d .vr-dica { bottom: 60px; right: 14px; }
+.vr-rotulos, .vr-linhas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.2s; }
+.vr-linhas path { fill: none; stroke: currentColor; stroke-width: 1.5; opacity: 0.5; }
+.vr-aberto .vr-rotulos, .vr-aberto .vr-linhas { opacity: 1; }
+.vr-rot { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 700; line-height: 1.12; }
+.vr-rot button { pointer-events: auto; flex: none; min-height: 34px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--ink); color: var(--papel); font: inherit; font-size: 13.5px; cursor: pointer; position: relative; }
+.vr-rot button::after { content: ""; position: absolute; inset: -4px 0; }
+.visual-realista:not(.vr-aberto) .vr-rot button { visibility: hidden; }
+.vr-rot.apertado { font-size: 13.5px; } .vr-rot.apertado button { min-height: 27px; }
+.preparo { position: fixed; inset: 0; z-index: 80; overflow: hidden; background: #2b1233; color: #fff; cursor: pointer; transition: background-color 0.45s; animation: preparo-entra 0.25s; }
+.preparo.voando { background-color: transparent; pointer-events: none; }
+.preparo-area { position: absolute; inset: 0; } .preparo-area canvas { display: block; }
+.preparo-texto { position: absolute; left: 50%; translate: -50% 0; width: max-content; max-width: calc(100vw - 40px); padding: 11px 22px; border-radius: 999px; background: #2b1233; bottom: calc(92px + env(safe-area-inset-bottom)); margin: 0; text-align: center; font: 650 17px/1.25 "Titulo", sans-serif; }
+.preparo-texto:empty { display: none; }
+.preparo-pula { position: absolute; right: 16px; top: calc(14px + env(safe-area-inset-top)); min-height: 44px; padding: 0 20px; border: 0; border-radius: 999px; background: #fff; color: #2b1233; font: inherit; font-weight: 700; }
+.preparo.voando .preparo-pula { display: none; }
+@keyframes preparo-entra { from { background-color: transparent; } }
+.cart-bar.chegou { animation: sacola-chegou 0.45s cubic-bezier(.2,.9,.3,1.5); } @keyframes sacola-chegou { 40% { scale: 1.06; } }
