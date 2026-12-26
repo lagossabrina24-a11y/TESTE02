@@ -512,3 +512,4 @@ html, .sheet { scrollbar-color: rgba(43, 18, 51, 0.28) transparent; scrollbar-wi
   .monte-faixa .foto { width: 43%; }
   .monte-faixa .foto.retrato img { width: 122%; height: 90%; transform: translate(-48%, -52%); }
 }
+body { overflow-x: clip; }

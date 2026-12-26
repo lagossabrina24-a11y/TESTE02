@@ -28,6 +28,8 @@ function imageUrl(image) {
   if (m) return `/api/uploads/${m[1]}`;
   return `/cliente/assets/${image}`;
 }
+/* foto enviada pelo dono; as de exemplo só entram se não houver montagem */
+function fotoDoDono(p) { return /^upload:/.test(p.image || ''); }
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     method: opts.method || 'GET',
@@ -686,7 +688,7 @@ async function renderHome() {
   ownerApi('/categories').then(({ categories }) => {
     box.querySelectorAll('[data-nome-retrato]').forEach((el) => {
       const cat = categories.find((c) => c.products.some((p) => p.name === el.dataset.nomeRetrato)); if (!cat) return; const p = cat.products.find((x) => x.name === el.dataset.nomeRetrato);
-      if (p.image) el.innerHTML = `<img src="${esc(imageUrl(p.image))}" alt="">`; else { el.dataset.retrato = p.id; el.dataset.cat = cat.name; }
+      if (fotoDoDono(p)) el.innerHTML = `<img src="${esc(imageUrl(p.image))}" alt="">`; else { el.dataset.retrato = p.id; el.dataset.cat = cat.name; }
     });
     ligarRetratosDoPainel(box, categories);
   }).catch(() => {});
@@ -1005,8 +1007,8 @@ function ligarRetratosDoPainel(box, categories) {
       const chave = `${p.id}:${p.name}:${p.description}:${(p.baseIngredients || []).join()}`;
       if (retratosDoPainel.has(chave)) { pintar(el, retratosDoPainel.get(chave)); continue; }
       filaRetratos = filaRetratos.then(async () => {
-        const m = await import('/cliente/montagem.js?v=20261225g'); const cena = m.cenaDoProduto(p, formaDoItem(p, el.dataset.cat), { categoria: semAcento(el.dataset.cat) });
-        let url = '';
+        const m = await import('/cliente/montagem.js?v=20261225h'); const cena = m.cenaDoProduto(p, formaDoItem(p, el.dataset.cat), { categoria: semAcento(el.dataset.cat) });
+        let url = p.image ? imageUrl(p.image) : '';
         if (cena) { const tela = await m.retrato(cena, 300, 270); const blob = await new Promise((ok) => { tela.toBlob(ok, 'image/webp', 0.86); }); url = URL.createObjectURL(blob); }
         retratosDoPainel.set(chave, url); if (el.isConnected) pintar(el, url);
       }).catch(() => {});
@@ -1028,7 +1030,7 @@ async function renderProducts() {
           <div class="cat-head"><h3>${esc(cat.name)}</h3><button class="btn-ghost" type="button" data-new-product="${cat.id}">Novo produto</button></div>
           ${cat.products.length ? `<div class="produtos-grade">${cat.products.map((p) => `
             <article class="produto-item ${p.available ? '' : 'pausado'}" data-nome="${esc(semAcento(`${p.name} ${p.description} ${cat.name}`))}">
-              <button class="produto-foto" type="button" data-edit-product="${p.id}" aria-label="Editar ${esc(p.name)}" ${p.image ? '' : `data-retrato="${p.id}" data-cat="${esc(cat.name)}"`}>${p.image ? `<img src="${esc(imageUrl(p.image))}" alt="" loading="lazy">` : ''}</button>
+              <button class="produto-foto" type="button" data-edit-product="${p.id}" aria-label="Editar ${esc(p.name)}" ${fotoDoDono(p) ? '' : `data-retrato="${p.id}" data-cat="${esc(cat.name)}"`}>${fotoDoDono(p) ? `<img src="${esc(imageUrl(p.image))}" alt="" loading="lazy">` : ''}</button>
               <div class="produto-dados"><strong>${esc(p.name)}</strong><span class="produto-preco ${p.priceCents > 50000 ? 'low' : ''}">${money(p.priceCents)}</span>
                 <small>${p.addons.length ? `${p.addons.length} ${p.addons.length === 1 ? 'adicional' : 'adicionais'}` : 'Sem adicionais'}${p.priceCents > 50000 ? '. <span class="low">Confira este preço</span>' : ''}</small></div>
               <div class="produto-acoes">

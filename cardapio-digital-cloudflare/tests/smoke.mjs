@@ -1238,7 +1238,7 @@ try {
   check('foto do cardápio servida como arquivo estático', r.status === 200);
   r = await req('GET', '/cliente/app.js');
   check('produto sem foto ganha o retrato montado; a foto da loja tem prioridade',
-    r.text.includes('data-retrato') && r.text.includes('m.cenaDoProduto(') && r.text.includes('product && product.image ? imageUrl(product.image)'));
+    r.text.includes('data-retrato') && r.text.includes('m.cenaDoProduto(') && r.text.includes("/^upload:/.test(product.image || '') ? imageUrl(product.image)") && r.text.includes('fotoDeExemplo'));
   {
     const caixa = {}; caixa.window = caixa; vm.runInNewContext(readFileSync(path.join(root, 'public/painel/menu-parser.js'), 'utf8'), caixa);
     const ler = (t) => caixa.MenuParser.parseMenuText(t).categories;

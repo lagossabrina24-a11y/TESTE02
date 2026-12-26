@@ -44,8 +44,11 @@ function fotoDaLista(url) {
 /* Foto da loja, se houver. Produto sem foto ganha o retrato montado com
    os próprios ingredientes (montagem.js), feito aqui no aparelho. */
 function productImageUrl(product) {
-  return product && product.image ? imageUrl(product.image) : '';
+  return product && /^upload:/.test(product.image || '') ? imageUrl(product.image) : '';
 }
+/* Foto de banco que vem com a plataforma: só entra quando não há como
+   montar o prato, para todos os produtos da loja terem o mesmo padrão. */
+function fotoDeExemplo(product) { return product && product.image && !productImageUrl(product) ? imageUrl(product.image) : ''; }
 function categoryNameOf(productId) {
   for (const cat of (state.menu ? state.menu.categories : [])) {
     if (cat.products.some((p) => String(p.id) === String(productId))) return cat.name;
@@ -250,7 +253,7 @@ function drawMenu() {
 }
 /* Só a lista muda enquanto se digita: capa e busca ficam no lugar. */
 function miniDaCategoria(cat) {
-  const p = cat.products.find((x) => !x.image) || cat.products[0]; const url = productImageUrl(p);
+  const p = cat.products.find((x) => !productImageUrl(x)) || cat.products[0]; const url = productImageUrl(p);
   return url ? `<img src="${esc(fotoDaLista(url))}" alt="" class="cheia">` : `<span data-retrato="${esc(p.id)}"></span>`;
 }
 function desenharLista() {
@@ -293,7 +296,10 @@ function porRetrato(el) {
   filaDeRetratos = filaDeRetratos.then(async () => {
     const m = await carregarMontagem(); if (!m) { el.classList.add('sem-foto'); return; }
     const cena = m.cenaDoProduto(product, formaDoProduto(product, categoria), { categoria: plainText(categoria), nivel: product.builder ? 2 : undefined, extras: product.builder ? exemploDoMontador(product, categoria) : [] });
-    if (!cena) { el.classList.add('sem-foto'); return; }
+    if (!cena) {
+      const foto = fotoDeExemplo(product); if (!foto) { el.classList.add('sem-foto'); return; }
+      el.classList.remove('retrato'); colocarRetrato(el, fotoDaLista(foto)); return;
+    }
     const grande = product.builder || el.dataset.grande; const tela = await m.retrato(cena, grande ? 640 : 340, grande ? 560 : 300);
     const blob = await new Promise((ok) => { tela.toBlob(ok, 'image/webp', 0.86); });
     const url = URL.createObjectURL(blob); retratos.set(chave, url);
@@ -351,7 +357,7 @@ function iniciais(nome) {
   return String(nome || '').split(/\s+/).filter((p) => p.length > 2 || /[A-Z0-9]/.test(p)).slice(0, 2).map((p) => p[0].toUpperCase()).join('') || '•';
 }
 function produtoDeVitrine() {
-  const todos = (state.menu ? state.menu.categories : []).flatMap((c) => c.products); return todos.find((p) => p.builder) || todos.find((p) => !p.image && p.available) || todos[0];
+  const todos = (state.menu ? state.menu.categories : []).flatMap((c) => c.products); return todos.find((p) => p.builder) || todos.find((p) => !productImageUrl(p) && p.available) || todos[0];
 }
 function storeHero(s) {
   const slogan = (s.tagline || '').trim() || KIND_SLOGAN[s.kind] || KIND_SLOGAN.outro;
@@ -405,7 +411,7 @@ function updateCartBar() {
    montagem.js e cenas.js (baixados à parte) montam qualquer comida com
    imagens realistas: cada adicional tocado cai no lugar; tirado, sai.
    O que ainda não tem imagem aparece escrito, com o preço de sempre. */
-const VISUAL_VERSION = '20261225g';
+const VISUAL_VERSION = '20261225h';
 const FORMAS_DE_COMIDA = [
   ['bebida', /refrigerante|\bsucos?\b|\bagua\b|cerveja|\blata\b|guarana|coca|long neck|chopp|drink|caipirinha|\bcha\b|\bcafe\b/],
   ['hotdog', /hot ?dog|cachorro.?quente|dogao/],
@@ -612,8 +618,8 @@ function openProduct(productId) {
   /* bebida pronta e item que não dá para identificar ficam com a foto */
   const mostrarVisual = !!forma;
   /* foto da própria loja vale mais quando não há nada para montar */
-  const temMontagem = !!forma && !(product.image && !product.addons.length && !['lanche', 'pizza', 'tigela', 'prato', 'marmita', 'hotdog'].includes(forma));
-  const fotoPropria = productImageUrl(product);
+  const temMontagem = !!forma && !(productImageUrl(product) && !product.addons.length && !['lanche', 'pizza', 'tigela', 'prato', 'marmita', 'hotdog'].includes(forma));
+  const fotoPropria = productImageUrl(product) || (temMontagem ? '' : fotoDeExemplo(product));
   /* Montador passo a passo só onde há etapas e adicionais reais;
      bebida/sem visual mantém a lista simples de sempre. */
   const ehMontador = mostrarVisual && ehProdutoMontador(product);
