@@ -27,6 +27,7 @@ import { one, all, batch } from './db.js';
 import { nowIso, dayKey } from './util.js';
 import { waLink } from './whatsapp.js';
 import { hashPassword } from './auth.js';
+import { garantirPrevia } from './previa.js';
 
 export const SERVICE_FEE_CENTS = 99;
 export const DEMO_SLUG = 'teste-01';
@@ -319,7 +320,7 @@ export function ensureSeed(env) {
     seedPromise = (async () => {
       const mark = `${SCHEMA_MARK}|${env.PASSWORD_PEPPER ? 'p' : ''}`;
       const done = await one(env.DB, "SELECT value FROM app_meta WHERE key = 'schema'").catch(() => null);
-      if (done && done.value === mark) return false;
+      if (done && done.value === mark) { await garantirPrevia(env); return false; }
       const table = await one(env.DB, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'establishments'");
       if (!table) {
         await batch(env.DB, SCHEMA_STATEMENTS.map((sql) => [sql]));
@@ -334,6 +335,7 @@ export function ensureSeed(env) {
       await ensureDemoData(env);
       await batch(env.DB, INDEX_STATEMENTS.map((sql) => [sql]));
       await batch(env.DB, [["INSERT INTO app_meta (key, value) VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", mark]]);
+      await garantirPrevia(env);
       return seeded;
     })().catch((err) => { seedPromise = null; throw err; });
   }

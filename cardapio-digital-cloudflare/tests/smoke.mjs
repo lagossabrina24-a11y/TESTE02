@@ -1181,6 +1181,10 @@ try {
   check('painel com quadro de pedidos, lançamento manual e IA financeira',
     r.text.includes('Novos') && r.text.includes('AREAS') && r.text.includes('Prontos e a caminho') && r.text.includes('Lançar pedido')
     && r.text.includes('Pergunte ao financeiro') && r.text.includes('Taxa de serviço'));
+  {
+    const toml = readFileSync(path.join(root, 'wrangler.toml'), 'utf8'); const real = toml.split('[previews.vars]')[0];
+    check('pizzaria de exemplo só na prévia: o site real não tem PREVIA nem a loja', !/PREVIA/.test(real) && /PREVIA = "true"/.test(toml) && (await req('GET', '/api/stores')).text.includes('bella-massa') === false);
+  }
   check('troca de etapa: muda no toque, trava repetição, desfaz e envia ao sair',
     r.text.includes('if (!o || trocas.has(id)) return;') && r.text.includes('desfazerTroca') && r.text.includes("addEventListener('pagehide'")
     && r.text.includes('keepalive: true') && r.text.includes('voltou para onde estava'));

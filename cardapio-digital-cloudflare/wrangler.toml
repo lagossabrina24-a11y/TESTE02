@@ -63,6 +63,8 @@ enabled = true
 # pedidos de teste nunca se misturarem com os do site real. O Worker cria
 # as tabelas e as lojas de exemplo sozinho na primeira visita.
 [previews.vars]
+# Só a prévia tem esta variável: cria a pizzaria de exemplo (src/previa.js).
+PREVIA = "true"
 PUBLIC_TEST = "true"
 SERVICE_MODE = "single"
 TZ_NAME = "America/Sao_Paulo"

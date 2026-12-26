@@ -419,7 +419,7 @@ function updateCartBar() {
    montagem.js e cenas.js (baixados à parte) montam qualquer comida com
    imagens realistas: cada adicional tocado cai no lugar; tirado, sai.
    O que ainda não tem imagem aparece escrito, com o preço de sempre. */
-const VISUAL_VERSION = '20261226a';
+const VISUAL_VERSION = '20261226b';
 const FORMAS_DE_COMIDA = [
   ['bebida', /refrigerante|\bsucos?\b|\bagua\b|cerveja|\blata\b|guarana|coca|long neck|chopp|drink|caipirinha|\bcha\b|\bcafe\b/],
   ['hotdog', /hot ?dog|cachorro.?quente|dogao/],
@@ -540,6 +540,8 @@ function etapasDoProduto(segmento, product, montador) {
       indice,
       itens: product.addons.filter((a) => etapaDoAdicional(segmento, a.name) === etapa.id),
     }))
+    /* pizza doce: morango e banana não são "Vegetais" */
+    .map((etapa) => (etapa.itens.length && etapa.itens.some((x) => /morango|banana|confete|condensado|chocolate|coco|nutella/.test(plainText(x.name))) && segmento === 'pizzaria' ? { ...etapa, titulo: 'Coberturas', dica: 'Toque para colocar na pizza' } : etapa))
     /* Montador estilo reel: Molho e Queijo existem sempre (ja vem
        incluido; o toque espalha/cai na pizza), mesmo sem adicional
        cadastrado. Tamanho vira pilulas P/M/G no topo da tela. */
