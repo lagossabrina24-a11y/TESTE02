@@ -444,7 +444,7 @@ function updateCartBar() {
    montagem.js e cenas.js (baixados à parte) montam qualquer comida com
    imagens realistas: cada adicional tocado cai no lugar; tirado, sai.
    O que ainda não tem imagem aparece escrito, com o preço de sempre. */
-const VISUAL_VERSION = '20261226c';
+const VISUAL_VERSION = '20261226d';
 const FORMAS_DE_COMIDA = [
   ['bebida', /refrigerante|\bsucos?\b|\bagua\b|cerveja|\blata\b|guarana|coca|long neck|chopp|drink|caipirinha|\bcha\b|\bcafe\b/],
   ['hotdog', /hot ?dog|cachorro.?quente|dogao/],
@@ -648,8 +648,10 @@ function mountMontagem(container, product, chosen, removidos, montagem, acoes) {
       tres = true; const c = m3 ? cena() : null;
       if (m3 && m3.temModelo(c)) {
         try {
-          const v = m3.vista3d(); v.liga(container, m, acoes); v.aplicar(c, true); view = v; mostrarSelos();
-          v.aoMorrer = () => { v.destruir(); view = null; if (!disposed) emImagem(m).catch(semVisual); }; return;
+          const v = m3.vista3d(); await v.prepara(c); if (disposed || !container.isConnected) return; v.liga(container, m, acoes); v.aplicar(cena(), true); view = v; mostrarSelos();
+          v.aoMorrer = () => { v.destruir(); view = null; if (!disposed) emImagem(m).catch(semVisual); };
+          /* as fotos dos adicionais descem antes do toque */
+          const todos = m.cenaDoProduto(product, formaDoProduto(product, categoryNameOf(product.id)), { extras: product.addons.map((a) => ({ id: a.id, nome: a.name, qtd: 1 })) }); setTimeout(() => { if (!disposed) { v.prepara(todos); if (montagem && todos) for (const base of ['pz_molho', 'pz_mussarela']) if (/^pz_/.test(todos.base)) v.prepara({ base, itens: [] }); } }, 700); return;
         } catch (err) { console.error(err); }
       }
       await emImagem(m);
@@ -716,17 +718,18 @@ function openProduct(productId) {
     return esc(partes.join(' '));
   }
   openSheet(`
-    <div class="produto-tela bloco-${product.builder ? 'manga' : blocoDoProduto(product.id)}">
+    <div class="produto-tela ${montarPorEtapas ? 'com-etapas' : ''} bloco-${product.builder ? 'manga' : blocoDoProduto(product.id)}">
     <div class="produto-topo">
     <h2 class="produto-titulo">${tituloDoProduto(ehMontador ? TITULO_MONTADOR[segmento] : product.name)}</h2>
     <p class="produto-sub">${esc(product.description)}</p>
-    ${itensTamanho.length ? '<div class="tam-topo" id="tamTopo" aria-label="Tamanho"></div>' : ''}
+    ${itensTamanho.length && !temMontagem ? '<div class="tam-topo" id="tamTopo" aria-label="Tamanho"></div>' : ''}
     ${temMontagem ? `
     <div class="visual-realista" id="visualRealista" role="img" aria-label="Montagem: ${esc(product.name)}">
       <div class="vr-canvas" aria-hidden="true"></div>
       ${fotoPropria ? `<img class="vr-fallback" src="${esc(fotoPropria)}" alt="" draggable="false">` : ''}
       <div class="vr-selos" aria-hidden="true"></div>
       <div class="vr-dica">Imagem ilustrativa</div>
+      ${itensTamanho.length ? '<div class="tam-topo" id="tamTopo" aria-label="Tamanho"></div>' : ''}
     </div>` : fotoPropria ? `<img class="product-photo" src="${esc(fotoPropria)}" alt="${esc(product.name)}">` : ''}
     </div><div class="produto-folha">
     ${montarPorEtapas ? '<div class="montador" id="montador"></div>' : `
