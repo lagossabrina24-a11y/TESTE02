@@ -1336,8 +1336,8 @@ try {
     && r.text.includes('pilulaTamanho') && r.text.includes('data-tamanho')
     && r.text.includes('produto-rodape'));
   r = await req('GET', '/cliente/style.css');
-  check('montador: página gelo com blocos de cor, grade de circulos, botao grande',
-    r.text.includes('--fundo: #eef1fb') && r.text.includes('.bloco-goiaba') && !r.text.includes('#0a1430') && r.text.includes('.ing-grade')
+  check('montador: página escura com tom por categoria, grade de circulos, botao grande',
+    r.text.includes('--fundo: #101013') && r.text.includes('.bloco-goiaba') && !r.text.includes('#0a1430') && r.text.includes('.ing-grade')
     && r.text.includes('.tam-pilula') && r.text.includes('.produto-add')
     && !r.text.includes('#e7e7ea'));
   r = await req('GET', '/cliente/app.js');

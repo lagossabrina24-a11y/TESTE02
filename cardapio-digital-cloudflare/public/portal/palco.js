@@ -1,6 +1,6 @@
 /* Palco da página inicial: o mesmo motor do cardápio montando, em
    sequência, um lanche, uma pizza, um açaí e um prato. */
-import { montar, cenaDoProduto } from '/cliente/montagem.js?v=20261226b';
+import { montar, cenaDoProduto } from '/cliente/montagem.js?v=20261226c';
 
 const PRATOS = [
   ['lanche', 'Hambúrguer da casa', 'carne, cheddar, bacon, tomate, alface'],

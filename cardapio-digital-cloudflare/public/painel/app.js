@@ -1008,7 +1008,7 @@ function ligarRetratosDoPainel(box, categories) {
       if (retratosDoPainel.has(chave)) { pintar(el, retratosDoPainel.get(chave)); continue; }
       const fila = vezRetrato++ % 4;
       filasRetratos[fila] = filasRetratos[fila].then(async () => {
-        const m = await import('/cliente/montagem.js?v=20261226b'); const cena = m.cenaDoProduto(p, formaDoItem(p, el.dataset.cat), { categoria: semAcento(el.dataset.cat) });
+        const m = await import('/cliente/montagem.js?v=20261226c'); const cena = m.cenaDoProduto(p, formaDoItem(p, el.dataset.cat), { categoria: semAcento(el.dataset.cat) });
         let url = p.image ? imageUrl(p.image) : '';
         if (cena) { const tela = await m.retrato(cena, 300, 270); const blob = await new Promise((ok) => { tela.toBlob(ok, 'image/webp', 0.86); }); url = URL.createObjectURL(blob); }
         retratosDoPainel.set(chave, url); if (el.isConnected) pintar(el, url);

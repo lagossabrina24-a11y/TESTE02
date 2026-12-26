@@ -104,7 +104,7 @@ function closeSheet() {
 }
 document.getElementById('sheetClose').addEventListener('click', closeSheet);
 sheetBackdrop.addEventListener('click', (e) => { if (e.target === sheetBackdrop) closeSheet(); });
-document.getElementById('trackOpen').addEventListener('click', () => openTrackForm());
+document.getElementById('trackOpen').addEventListener('click', () => openTrackForm(ultimoPedido()));
 
 /* ---------- roteamento ---------- */
 function route() {
@@ -118,6 +118,7 @@ function route() {
 
 /* ---------- lista de lojas ---------- */
 async function renderStoreList() {
+  document.body.classList.remove('na-loja');
   applyStoreTheme(null);
   footer.textContent = 'Cardápio Digital';
   app.innerHTML = '<div class="loading">Carregando lojas…</div>';
@@ -201,6 +202,9 @@ function saveCart() {
 }
 
 const ICONE = {
+  casa: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 11 8-7 8 7v8a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/></svg>',
+  nota: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9.5 8h5M9.5 12h5"/></svg>',
+  etiqueta: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12V4h8l8 8-8 8z"/><circle cx="8.5" cy="8.5" r="1"/></svg>',
   busca: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>',
   relogio: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   moto: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M9 17h6l-3-8H9m3 0h4l2 5M4 11h4"/></svg>',
@@ -237,12 +241,25 @@ function drawMenu() {
   app.innerHTML = `
     ${storeHero(s)}
     ${s.isOpen ? '' : '<div class="closed-banner" role="status"><strong>A loja está fechada agora.</strong> Pode olhar o cardápio à vontade; os pedidos voltam quando ela abrir.</div>'}
-    <div class="barra-cardapio">
-      <label class="busca">${ICONE.busca}<input id="search" type="search" placeholder="Buscar no cardápio" aria-label="Buscar no cardápio" value="${esc(state.search)}"></label>
-      <nav class="cat-abas" id="catAbas" aria-label="Categorias"></nav>
-    </div>
+    <label class="busca">${ICONE.busca}<input id="search" type="search" placeholder="${{ hamburgueria: 'Buscar lanche, combo, batata…', pizzaria: 'Buscar sabor, bebida…', restaurante: 'Buscar prato, marmita…' }[s.kind] || 'Buscar no cardápio'}" aria-label="Buscar no cardápio" value="${esc(state.search)}"></label>
+    <nav class="circulos" id="catCirculos" aria-label="Categorias"></nav>
+    <nav class="cat-abas" id="catAbas" aria-label="Categorias, atalho"></nav>
     <div id="listaCardapio"></div>
-    <button class="cart-bar" id="cartBar" type="button" hidden></button>`;
+    <button class="cart-bar" id="cartBar" type="button" hidden></button>
+    <nav class="nav-baixo" aria-label="Menu">
+      <button type="button" class="ativa" data-ir="inicio"><i>${ICONE.casa}</i>Início</button><button type="button" data-ir="buscar"><i>${ICONE.busca}</i>Buscar</button>
+      <button type="button" data-ir="pedidos"><i>${ICONE.nota}</i>Pedidos</button><button type="button" data-ir="sacola" id="navSacola"><i>${ICONE.sacola}</i><span>Sacola</span></button>
+    </nav>`;
+  document.body.classList.add('na-loja');
+  app.querySelector('.nav-baixo').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ir]'); if (!b) return; const ir = b.dataset.ir; const campo = document.getElementById('search');
+    if (ir === 'inicio') { if (state.search) { state.search = ''; campo.value = ''; desenharLista(); } window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    else if (ir === 'buscar') { campo.focus({ preventScroll: true }); window.scrollTo({ top: campo.getBoundingClientRect().top + window.scrollY - 14, behavior: 'smooth' }); }
+    else if (ir === 'pedidos') openTrackForm(ultimoPedido());
+    else if (cartCount() && state.store.isOpen) openCheckout();
+    else openSheet(`<h2>Sua sacola</h2><p class="desc">${state.store.isOpen ? 'Ainda está vazia. Escolha um item do cardápio e toque em Adicionar.' : 'A loja está fechada agora. Os pedidos voltam quando ela abrir.'}</p><button class="primary-btn" type="button" id="voltarAoCardapio">Ver o cardápio</button>`);
+    const v = document.getElementById('voltarAoCardapio'); if (v) v.addEventListener('click', closeSheet);
+  });
   const search = document.getElementById('search');
   search.addEventListener('input', () => { state.search = search.value; desenharLista(); });
   document.getElementById('listaCardapio').addEventListener('click', (e) => {
@@ -262,8 +279,9 @@ function desenharLista() {
     ...cat, products: cat.products.filter((p) => !q || plainText(`${p.name} ${p.description} ${cat.name}`).includes(q)),
   })).filter((cat) => cat.products.length);
   const abas = document.getElementById('catAbas'); const comAbas = cats.filter((c) => !c.products[0].builder);
-  abas.hidden = comAbas.length < 2;
-  abas.innerHTML = comAbas.map((cat, i) => `<button type="button" class="cat-aba ${i ? '' : 'ativa'}" data-cat="${cats.indexOf(cat)}"><span class="aba-foto bloco-${blocoDoProduto(cat.products[0].id)}">${miniDaCategoria(cat)}</span>${esc(cat.name)}</button>`).join('');
+  const circulos = document.getElementById('catCirculos'); abas.hidden = circulos.hidden = comAbas.length < 2;
+  abas.innerHTML = comAbas.map((cat, i) => `<button type="button" class="cat-aba ${i ? '' : 'ativa'}" data-cat="${cats.indexOf(cat)}">${esc(cat.name)}</button>`).join('');
+  circulos.innerHTML = comAbas.map((cat) => `<button type="button" class="circulo" data-cat="${cats.indexOf(cat)}"><span class="aba-foto bloco-${blocoDoProduto(cat.products[0].id)}">${miniDaCategoria(cat)}</span>${esc(cat.name)}</button>`).join('');
   document.getElementById('listaCardapio').innerHTML = cats.length ? cats.map((cat, i) => `
       <section class="categoria">
       ${cat.products[0].builder && cat.products.length === 1 ? '' : `<h2 class="cat-title" id="cat-${i}">${esc(cat.name)}</h2>`}
@@ -320,7 +338,7 @@ function exemploDoMontador(product, categoria) {
   return bons ? product.addons.filter((a) => bons.test(plainText(a.name))).slice(0, 4).map((a) => ({ id: a.id, nome: a.name, qtd: 1 })) : [];
 }
 /* Abas de categoria: tocar rola até ela; rolar acende a aba certa. */
-let observadorCategorias = null;
+let observadorCategorias = null; let observadorCirculos = null;
 function ligarAbasDeCategoria() {
   if (observadorCategorias) observadorCategorias.disconnect();
   const barra = document.getElementById('catAbas');
@@ -331,18 +349,22 @@ function ligarAbasDeCategoria() {
     const aba = barra.querySelector('.ativa');
     if (aba) barra.scrollTo({ left: aba.offsetLeft - barra.clientWidth / 2 + aba.clientWidth / 2, behavior: 'smooth' });
   };
-  barra.addEventListener('click', (e) => {
+  const circulos = document.getElementById('catCirculos');
+  barra.onclick = circulos.onclick = (e) => {
     const b = e.target.closest('[data-cat]');
     if (!b) return;
     travaAte = Date.now() + 900;
     acender(b.dataset.cat);
     document.getElementById(`cat-${b.dataset.cat}`).scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
+  };
+  /* círculos saíram por cima: entra a barra fina */
+  if (observadorCirculos) observadorCirculos.disconnect();
+  observadorCirculos = new IntersectionObserver(([k]) => barra.classList.toggle('presa', !k.isIntersecting && k.boundingClientRect.top < 0)); observadorCirculos.observe(circulos);
   observadorCategorias = new IntersectionObserver((itens) => {
     if (Date.now() < travaAte) return;
     const visivel = itens.find((k) => k.isIntersecting);
     if (visivel) acender(visivel.target.id.slice(4));
-  }, { rootMargin: '-140px 0px -65% 0px' });
+  }, { rootMargin: '-70px 0px -65% 0px' });
   app.querySelectorAll('.cat-title').forEach((t) => observadorCategorias.observe(t));
 }
 
@@ -364,29 +386,30 @@ function capaDaLoja(s) {
 function iniciais(nome) {
   return String(nome || '').split(/\s+/).filter((p) => p.length > 2 || /[A-Z0-9]/.test(p)).slice(0, 2).map((p) => p[0].toUpperCase()).join('') || '•';
 }
-function produtoDeVitrine() {
-  const todos = (state.menu ? state.menu.categories : []).flatMap((c) => c.products); return todos.find((p) => p.builder) || todos.find((p) => !productImageUrl(p) && p.available) || todos[0];
-}
 function storeHero(s) {
   const slogan = (s.tagline || '').trim() || KIND_SLOGAN[s.kind] || KIND_SLOGAN.outro;
-  const hours = (s.openingHours || '').trim(); const call = (s.heroCall || '').trim(); const estrela = produtoDeVitrine();
+  const hours = (s.openingHours || '').trim(); const call = (s.heroCall || '').trim(); const reais = (c) => money(c).replace(/,00$/, '');
+  const terceiro = s.rating.count ? [`<span class="estrela" aria-hidden="true">★</span> ${s.rating.average.toFixed(1).replace('.', ',')}`, `${s.rating.count} ${s.rating.count === 1 ? 'avaliação' : 'avaliações'}`] : ['Grátis', 'retirar no balcão'];
   return `
-    <section class="store-hero ${s.coverUrl ? 'com-capa' : 'sem-capa'}">
-      ${s.coverUrl ? `<img class="hero-cover" src="${esc(s.coverUrl)}" alt="" fetchpriority="high" decoding="async">` : estrela ? `<span class="hero-comida" data-retrato="${esc(estrela.id)}" data-grande="1"></span>` : ''}
+    <section class="store-hero">
+      <img class="hero-cover" src="${esc(capaDaLoja(s))}" alt="" fetchpriority="high" decoding="async">
       <div class="hero-body">
-        ${s.logoUrl ? `<img class="hero-logo" src="${esc(s.logoUrl)}" alt="Logo de ${esc(s.name)}">` : ''}
-        <h1 class="hero-name">${esc(s.name)}</h1>
+        ${s.logoUrl ? `<img class="hero-logo" src="${esc(s.logoUrl)}" alt="Logo de ${esc(s.name)}">` : `<span class="hero-logo iniciais" aria-hidden="true">${esc(iniciais(s.name))}</span>`}
+        <div><h1 class="hero-name">${esc(s.name)}</h1>
+        <p class="hero-status"><i class="luz ${s.isOpen ? 'aberta' : 'fechada'}" aria-hidden="true"></i><span>${s.isOpen ? 'Aberta agora' : 'Fechada agora'}${hours ? `, ${esc(hours)}` : ''}</span></p></div>
         <p class="hero-slogan">${esc(slogan)}</p>
-        ${call ? `<p class="hero-call">${esc(call)}</p>` : ''}
       </div>
     </section>
-      <ul class="hero-info">
-        <li><i class="luz ${s.isOpen ? 'aberta' : 'fechada'}" aria-hidden="true"></i><span><strong>${s.isOpen ? 'Aberta agora' : 'Fechada'}</strong>${hours ? `<small>${esc(hours)}</small>` : ''}</span></li>
-        <li>${ICONE.moto}<span><strong>${s.etaMin} a ${s.etaMax} min</strong><small>${s.deliveryFeeCents ? `Entrega ${money(s.deliveryFeeCents)}` : 'Entrega grátis'}</small></span></li>
-        ${s.deliveryFeeCents && s.freeAboveCents ? `<li>${ICONE.sacola}<span><strong>Entrega grátis</strong><small>acima de ${money(s.freeAboveCents)}</small></span></li>` : ''}
-        ${s.rating.count ? `<li><b class="estrela" aria-hidden="true">★</b><span><strong>${s.rating.average.toFixed(1).replace('.', ',')}</strong><small>${s.rating.count} ${s.rating.count === 1 ? 'avaliação' : 'avaliações'}</small></span></li>` : ''}
-        ${s.address ? `<li class="hero-endereco">${ICONE.local}<span><small>${esc(s.address)}</small></span></li>` : ''}
-      </ul>`;
+    <dl class="numeros">
+      <div><dt>min de entrega</dt><dd>${s.etaMin} a ${s.etaMax}</dd></div>
+      <div><dt>taxa de entrega</dt><dd>${s.deliveryFeeCents ? reais(s.deliveryFeeCents) : 'Grátis'}</dd></div>
+      <div><dt>${terceiro[1]}</dt><dd>${terceiro[0]}</dd></div>
+    </dl>
+    <ul class="hero-linhas">
+      ${s.deliveryFeeCents && s.freeAboveCents ? `<li>${ICONE.moto}Entrega grátis acima de ${money(s.freeAboveCents)}</li>` : ''}
+      ${s.address ? `<li class="hero-endereco">${ICONE.local}${esc(s.address)}</li>` : ''}
+    </ul>
+    ${call ? `<p class="hero-call">${ICONE.etiqueta}<span>${esc(call).replace(/R\$ /g, 'R$\u00a0')}</span></p>` : ''}`;
 }
 
 function findProduct(id) {
@@ -409,6 +432,8 @@ function updateCartBar() {
   const bar = document.getElementById('cartBar');
   if (!bar) return;
   const count = cartCount();
+  const nav = document.getElementById('navSacola'); const vale = count && state.store && state.store.isOpen;
+  if (nav) { nav.classList.toggle('cheia', !!vale); nav.innerHTML = `<i>${ICONE.sacola}</i>${vale ? `<b>${count}</b>` : ''}<span>${vale ? money(cartSubtotal() + deliveryFee() + SERVICE_FEE_CENTS) : 'Sacola'}</span>`; nav.setAttribute('aria-label', vale ? `Sacola, ${count} ${count === 1 ? 'item' : 'itens'}` : 'Sacola vazia'); }
   if (!count || (state.store && !state.store.isOpen)) { bar.hidden = true; return; }
   bar.hidden = false;
   bar.innerHTML = `<span class="cart-qtd">${ICONE.sacola}<b>${count}</b></span><span class="cart-rotulo">Ver pedido</span><strong>${money(cartSubtotal() + deliveryFee() + SERVICE_FEE_CENTS)}</strong>`;
@@ -419,7 +444,7 @@ function updateCartBar() {
    montagem.js e cenas.js (baixados à parte) montam qualquer comida com
    imagens realistas: cada adicional tocado cai no lugar; tirado, sai.
    O que ainda não tem imagem aparece escrito, com o preço de sempre. */
-const VISUAL_VERSION = '20261226b';
+const VISUAL_VERSION = '20261226c';
 const FORMAS_DE_COMIDA = [
   ['bebida', /refrigerante|\bsucos?\b|\bagua\b|cerveja|\blata\b|guarana|coca|long neck|chopp|drink|caipirinha|\bcha\b|\bcafe\b/],
   ['hotdog', /hot ?dog|cachorro.?quente|dogao/],
@@ -639,16 +664,18 @@ function mountMontagem(container, product, chosen, removidos, montagem, acoes) {
 }
 /* Fogo, embalagem e voo até a sacola. O item já está salvo: a animação é
    só enfeite, e um toque pula. */
+/* no celular a sacola fica na barra de baixo; no computador, na barra flutuante */
+function alvoDaSacola() { const n = document.getElementById('navSacola'); return n && n.offsetParent !== null && n.getBoundingClientRect().width ? n : document.getElementById('cartBar'); }
 async function animarPreparo(v) {
   const el = document.createElement('div'); el.className = 'preparo'; el.innerHTML = '<div class="preparo-area"></div><p class="preparo-texto" role="status"></p><button type="button" class="preparo-pula">Pular</button>'; document.body.append(el);
   const texto = el.querySelector('.preparo-texto'); const css = getComputedStyle(document.documentElement); el.onclick = () => { if (v.pular) v.pular(); };
   try {
     await Promise.race([v.preparar({
       area: el.querySelector('.preparo-area'), marca: state.store ? state.store.name : '', tinta: css.getPropertyValue('--accent').trim() || '#2f3bf0', papel: '#ffffff',
-      legenda: (t) => { texto.textContent = t; }, destino: () => document.getElementById('cartBar').getBoundingClientRect(), voando: () => el.classList.add('voando'),
+      legenda: (t) => { texto.textContent = t; }, destino: () => alvoDaSacola().getBoundingClientRect(), voando: () => el.classList.add('voando'),
     }), new Promise((ok) => { setTimeout(ok, 12000); })]);
   } catch (err) { console.error(err); }
-  v.destruir(); el.remove(); const bar = document.getElementById('cartBar'); if (bar) { bar.classList.remove('chegou'); void bar.offsetWidth; bar.classList.add('chegou'); }
+  v.destruir(); el.remove(); const bar = alvoDaSacola(); if (bar) { bar.classList.remove('chegou'); void bar.offsetWidth; bar.classList.add('chegou'); }
 }
 function openProduct(productId) {
   const product = findProduct(productId);
@@ -1221,6 +1248,7 @@ function paymentLabel(order) {
 }
 
 /* ---------- acompanhamento ---------- */
+function ultimoPedido() { try { return localStorage.getItem('ultimo-pedido') || ''; } catch { return ''; } }
 function openTrackForm(prefill = '') {
   openSheet(`
     <h2>Acompanhar pedido</h2>
@@ -1252,6 +1280,7 @@ async function startTracking(code, box, errBox) {
   async function load() {
     try {
       const data = await api(`/api/orders/track?code=${encodeURIComponent(code)}`);
+      try { localStorage.setItem('ultimo-pedido', code); } catch { /* ok */ }
       if (errBox) errBox.innerHTML = '';
       box.innerHTML = trackHtml(data);
       const reviewBtn = box.querySelector('[data-review]');
