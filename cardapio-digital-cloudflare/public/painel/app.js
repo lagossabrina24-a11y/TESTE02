@@ -987,7 +987,7 @@ async function renderManualOrderForm() {
 /* ---------- cardápio ---------- */
 function semAcento(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
 /* Produto sem foto mostra aqui a mesma imagem montada que o cliente vê. */
-const retratosDoPainel = new Map(); let filaRetratos = Promise.resolve();
+const retratosDoPainel = new Map(); const filasRetratos = [0, 1, 2, 3].map(() => Promise.resolve()); let vezRetrato = 0;
 const FORMA_SIMPLES = [
   ['bebida', /refrigerante|\bsucos?\b|\bagua\b|cerveja|\blata\b|guarana|coca|chopp/], ['hotdog', /hot ?dog|cachorro.?quente/], ['copo', /milk.?shake|acai.*(copo|\d{3} ?ml)|sorvete/], ['tigela', /acai/],
   ['pizza', /pizza/], ['sushi', /sushi|temaki|uramaki|hot roll|combinado|japones/], ['lanche', /burger|hamburg|smash|lanche|sanduiche|\bx[- ]/],
@@ -1006,8 +1006,9 @@ function ligarRetratosDoPainel(box, categories) {
       obs.unobserve(it.target); const el = it.target; const p = categories.flatMap((c) => c.products).find((x) => String(x.id) === el.dataset.retrato);
       const chave = `${p.id}:${p.name}:${p.description}:${(p.baseIngredients || []).join()}`;
       if (retratosDoPainel.has(chave)) { pintar(el, retratosDoPainel.get(chave)); continue; }
-      filaRetratos = filaRetratos.then(async () => {
-        const m = await import('/cliente/montagem.js?v=20261225h'); const cena = m.cenaDoProduto(p, formaDoItem(p, el.dataset.cat), { categoria: semAcento(el.dataset.cat) });
+      const fila = vezRetrato++ % 4;
+      filasRetratos[fila] = filasRetratos[fila].then(async () => {
+        const m = await import('/cliente/montagem.js?v=20261225i'); const cena = m.cenaDoProduto(p, formaDoItem(p, el.dataset.cat), { categoria: semAcento(el.dataset.cat) });
         let url = p.image ? imageUrl(p.image) : '';
         if (cena) { const tela = await m.retrato(cena, 300, 270); const blob = await new Promise((ok) => { tela.toBlob(ok, 'image/webp', 0.86); }); url = URL.createObjectURL(blob); }
         retratosDoPainel.set(chave, url); if (el.isConnected) pintar(el, url);

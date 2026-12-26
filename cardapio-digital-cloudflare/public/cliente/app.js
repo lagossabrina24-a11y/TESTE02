@@ -278,33 +278,41 @@ function desenharLista() {
 /* ---------- retratos ----------
    Desenhados quando o cartão chega perto da tela, um por vez, e
    guardados: rolar e buscar não refaz nada. */
-const retratos = new Map(); let filaDeRetratos = Promise.resolve(); let observadorRetratos = null;
+const retratos = new Map(); let observadorRetratos = null;
 function ligarRetratos() {
   if (observadorRetratos) observadorRetratos.disconnect();
   observadorRetratos = new IntersectionObserver((itens) => {
     for (const it of itens) if (it.isIntersecting) { observadorRetratos.unobserve(it.target); porRetrato(it.target); }
   }, { rootMargin: '500px 0px' });
   app.querySelectorAll('[data-retrato]').forEach((el) => {
-    const pronto = retratos.get(`${state.store.slug}:${el.dataset.retrato}`);
+    const pronto = retratos.get(chaveDoRetrato(el));
     if (pronto) colocarRetrato(el, pronto); else observadorRetratos.observe(el);
   });
 }
 function colocarRetrato(el, url) { el.innerHTML = `<img src="${url}" alt="" decoding="async">`; el.classList.add('pronto'); }
+/* Quatro por vez: uma imagem lenta não segura as outras. O mesmo prato
+   (topo, aba e lista) é montado uma vez só. */
+const pistas = Array.from({ length: 4 }, () => Promise.resolve()); let proximaPista = 0; const montando = new Map();
+function chaveDoRetrato(el) { const p = findProduct(el.dataset.retrato); return `${state.store.slug}:${el.dataset.retrato}${p && (p.builder || el.dataset.grande) ? ':g' : ''}`; }
 function porRetrato(el) {
-  const product = findProduct(el.dataset.retrato); const chave = `${state.store.slug}:${el.dataset.retrato}`; if (!product) return;
-  const categoria = categoryNameOf(product.id);
-  filaDeRetratos = filaDeRetratos.then(async () => {
-    const m = await carregarMontagem(); if (!m) { el.classList.add('sem-foto'); return; }
-    const cena = m.cenaDoProduto(product, formaDoProduto(product, categoria), { categoria: plainText(categoria), nivel: product.builder ? 2 : undefined, extras: product.builder ? exemploDoMontador(product, categoria) : [] });
-    if (!cena) {
-      const foto = fotoDeExemplo(product); if (!foto) { el.classList.add('sem-foto'); return; }
-      el.classList.remove('retrato'); colocarRetrato(el, fotoDaLista(foto)); return;
-    }
-    const grande = product.builder || el.dataset.grande; const tela = await m.retrato(cena, grande ? 640 : 340, grande ? 560 : 300);
-    const blob = await new Promise((ok) => { tela.toBlob(ok, 'image/webp', 0.86); });
-    const url = URL.createObjectURL(blob); retratos.set(chave, url);
-    if (el.isConnected) colocarRetrato(el, url);
-  }).catch(() => { el.classList.add('sem-foto'); });
+  const product = findProduct(el.dataset.retrato); if (!product) return; const chave = chaveDoRetrato(el);
+  if (!montando.has(chave)) {
+    const i = proximaPista++ % pistas.length; const categoria = categoryNameOf(product.id); const grande = chave.endsWith(':g');
+    const feito = pistas[i].then(async () => {
+      const m = await carregarMontagem(); if (!m) return '';
+      const cena = m.cenaDoProduto(product, formaDoProduto(product, categoria), { categoria: plainText(categoria), nivel: product.builder ? 2 : undefined, extras: product.builder ? exemploDoMontador(product, categoria) : [] });
+      if (!cena) return '';
+      const tela = await m.retrato(cena, grande ? 640 : 340, grande ? 560 : 300);
+      const blob = await new Promise((ok) => { tela.toBlob(ok, 'image/webp', 0.86); });
+      const url = URL.createObjectURL(blob); retratos.set(chave, url); return url;
+    }).catch(() => '');
+    pistas[i] = feito; montando.set(chave, feito); feito.then((url) => { if (!url) montando.delete(chave); });
+  }
+  montando.get(chave).then((url) => {
+    if (url) { colocarRetrato(el, url); return; }
+    const foto = fotoDeExemplo(product); if (!foto) { el.classList.add('sem-foto'); return; }
+    el.classList.remove('retrato'); colocarRetrato(el, fotoDaLista(foto));
+  });
 }
 /* A chamada do "Monte" mostra um exemplo com adicionais da própria loja. */
 function exemploDoMontador(product, categoria) {
@@ -411,7 +419,7 @@ function updateCartBar() {
    montagem.js e cenas.js (baixados à parte) montam qualquer comida com
    imagens realistas: cada adicional tocado cai no lugar; tirado, sai.
    O que ainda não tem imagem aparece escrito, com o preço de sempre. */
-const VISUAL_VERSION = '20261225h';
+const VISUAL_VERSION = '20261225i';
 const FORMAS_DE_COMIDA = [
   ['bebida', /refrigerante|\bsucos?\b|\bagua\b|cerveja|\blata\b|guarana|coca|long neck|chopp|drink|caipirinha|\bcha\b|\bcafe\b/],
   ['hotdog', /hot ?dog|cachorro.?quente|dogao/],
