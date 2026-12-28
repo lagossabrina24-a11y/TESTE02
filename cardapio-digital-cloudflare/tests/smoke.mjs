@@ -227,6 +227,15 @@ try {
   const code = order.trackingCode;
 
   /* acompanhamento */
+  {
+    const chave = 'teste-reenvio-0123456789'; const corpo = { ...orderBody, customerCpfCnpj: VALID_CPF, clientKey: chave };
+    const a = await req('POST', '/api/stores/teste-01/orders', { body: corpo }); const b = await req('POST', '/api/stores/teste-01/orders', { body: corpo });
+    check('reenviar o mesmo pedido não cria outro', a.status === 201 && b.status === 200 && a.data.order.id === b.data.order.id && b.data.repeated === true && !!b.data.whatsapp.storeWaLink);
+    const dois = await Promise.all([1, 2].map(() => req('POST', '/api/stores/teste-01/orders', { body: { ...corpo, clientKey: `${chave}-junto` } })));
+    check('dois envios juntos viram um pedido só', dois.every((x) => x.status < 300) && dois[0].data.order.id === dois[1].data.order.id, dois.map((x) => x.status).join());
+    const c = await req('POST', '/api/stores/teste-01/orders', { body: { ...corpo, clientKey: `${chave}-outro` } });
+    check('chave diferente cria pedido novo', c.status === 201 && c.data.order.id !== a.data.order.id);
+  }
   r = await req('GET', '/api/orders/track');
   check('acompanhamento sem código é recusado', r.status === 400);
   r = await req('GET', '/api/orders/track?code=XXXX-XXXX');

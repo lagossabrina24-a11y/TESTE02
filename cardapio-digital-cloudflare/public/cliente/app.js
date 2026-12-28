@@ -80,14 +80,18 @@ function applyStoreTheme(store) {
   document.documentElement.dataset.theme = (store && store.theme) || 'atual';
 }
 async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    method: opts.method || 'GET',
-    headers: { 'Content-Type': 'application/json' },
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Algo deu errado. Tente de novo.');
-  return data;
+  /* semResposta: não dá para saber se o servidor recebeu (rede caiu, demorou
+     demais ou erro interno). É diferente de um pedido recusado. */
+  const corte = new AbortController(); const prazo = setTimeout(() => corte.abort(), opts.prazo || 25000);
+  try {
+    let res; let data;
+    try {
+      res = await fetch(path, { method: opts.method || 'GET', headers: { 'Content-Type': 'application/json' }, body: opts.body ? JSON.stringify(opts.body) : undefined, signal: corte.signal });
+      data = await res.json().catch((e) => { if (res.ok) throw e; return {}; });
+    } catch { throw Object.assign(new Error('Sem conexão no momento. Confira a internet e tente de novo.'), { semResposta: true }); }
+    if (!res.ok) throw Object.assign(new Error(data.error || 'Algo deu errado. Tente de novo.'), { code: data.code, status: res.status, semResposta: res.status >= 500 });
+    return data;
+  } finally { clearTimeout(prazo); }
 }
 function openSheet(html) {
   sheetContent.innerHTML = html;
@@ -202,6 +206,8 @@ function saveCart() {
 }
 
 const ICONE = {
+  lixo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>',
+  certo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
   casa: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 11 8-7 8 7v8a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/></svg>',
   nota: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9.5 8h5M9.5 12h5"/></svg>',
   etiqueta: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12V4h8l8 8-8 8z"/><circle cx="8.5" cy="8.5" r="1"/></svg>',
@@ -437,14 +443,14 @@ function updateCartBar() {
   if (!count || (state.store && !state.store.isOpen)) { bar.hidden = true; return; }
   bar.hidden = false;
   bar.innerHTML = `<span class="cart-qtd">${ICONE.sacola}<b>${count}</b></span><span class="cart-rotulo">Ver pedido</span><strong>${money(cartSubtotal() + deliveryFee() + SERVICE_FEE_CENTS)}</strong>`;
-  bar.onclick = openCheckout;
+  bar.onclick = () => openCheckout();
 }
 
 /* ---------- montagem do pedido ----------
    montagem.js e cenas.js (baixados à parte) montam qualquer comida com
    imagens realistas: cada adicional tocado cai no lugar; tirado, sai.
    O que ainda não tem imagem aparece escrito, com o preço de sempre. */
-const VISUAL_VERSION = '20261226d';
+const VISUAL_VERSION = '20261228a';
 const FORMAS_DE_COMIDA = [
   ['bebida', /refrigerante|\bsucos?\b|\bagua\b|cerveja|\blata\b|guarana|coca|long neck|chopp|drink|caipirinha|\bcha\b|\bcafe\b/],
   ['hotdog', /hot ?dog|cachorro.?quente|dogao/],
@@ -1079,128 +1085,186 @@ function openProduct(productId) {
 }
 
 /* ---------- checkout ---------- */
-function openCheckout() {
+/* Pedido enviado que ficou sem resposta. Fica guardado no aparelho com a
+   mesma chave: reenviar nunca cria um segundo pedido. */
+const chavePendente = () => `pedido-pendente:${state.store.slug}`;
+function pedidoPendente() { try { return JSON.parse(localStorage.getItem(chavePendente())); } catch { return null; } }
+function guardarPendente(p) { try { if (p) localStorage.setItem(chavePendente(), JSON.stringify(p)); else localStorage.removeItem(chavePendente()); } catch { /* segue só nesta tela */ } }
+const novaChave = () => (crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''));
+
+async function enviarPedido(body, aoEsperar) {
+  guardarPendente(body);
+  for (let vez = 0; ; vez++) {
+    try {
+      const r = await api(`/api/stores/${encodeURIComponent(state.store.slug)}/orders`, { method: 'POST', body, prazo: 20000 });
+      guardarPendente(null); return r;
+    } catch (err) {
+      if (!err.semResposta) { guardarPendente(null); throw err; }
+      if (vez >= 2) throw err;
+      aoEsperar(); await new Promise((ok) => { setTimeout(ok, 1500 * (vez + 1)); });
+    }
+  }
+}
+function pedidoFeito(result) { state.cart = []; saveCart(); updateCartBar(); showOrderSuccess(result); }
+
+function abrirPendente(body) {
+  openSheet(`
+    <h2>Seu pedido ficou sem resposta</h2>
+    <p class="desc">A internet falhou bem na hora do envio, então ainda não sabemos se a loja recebeu. Toque para conferir: se ele já chegou, não será enviado de novo.</p>
+    <div id="checkoutError" role="alert"></div>
+    <button class="primary-btn" id="conferirPedido" type="button">Conferir e enviar</button>
+    <button class="secondary-btn" id="outroPedido" type="button">Começar outro pedido</button>
+    <p class="dica-campo">Se começar outro, a loja pode receber os dois.</p>`);
+  const b = document.getElementById('conferirPedido');
+  b.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = 'Conferindo…'; document.getElementById('checkoutError').innerHTML = '';
+    try { pedidoFeito(await enviarPedido(body, () => { b.textContent = 'Internet lenta, tentando de novo…'; })); }
+    catch (err) { if (!b.isConnected) return; if (!err.semResposta) { openCheckout(err.message); return; } document.getElementById('checkoutError').innerHTML = `<div class="error-box">${esc(err.message)}</div>`; b.disabled = false; b.textContent = 'Conferir e enviar'; }
+  });
+  document.getElementById('outroPedido').addEventListener('click', () => { guardarPendente(null); openCheckout(); });
+}
+
+const formataFone = (v) => { const d = v.replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, ''); return d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d.length === 10 ? `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}` : v; };
+
+function openCheckout(avisoInicial = '') {
   const s = state.store;
+  const pendente = pedidoPendente(); if (pendente) { abrirPendente(pendente); return; }
   let fulfillment = 'entrega';
   let payment = 'pix';
+  let tirado = null; /* último item removido, para desfazer */
   const pixNeedsCpf = !!(state.config && state.config.payments && state.config.payments.pixRequiresCpf);
+  const el = (id) => document.getElementById(id);
+  const taxa = () => (fulfillment === 'retirada' ? 0 : deliveryFee());
+  const total = () => cartSubtotal() + taxa() + SERVICE_FEE_CENTS;
 
-  function totalsHtml() {
-    const sub = cartSubtotal();
-    const fee = fulfillment === 'retirada' ? 0 : deliveryFee();
-    return `
-      <div class="row"><span>Subtotal</span><span>${money(sub)}</span></div>
-      <div class="row"><span>${fulfillment === 'retirada' ? 'Retirada no balcão' : 'Taxa de entrega'}</span><span>${fee ? money(fee) : 'Grátis'}</span></div>
-      <div class="row"><span>Taxa de serviço</span><span>${money(SERVICE_FEE_CENTS)}</span></div>
-      <div class="row total"><span>Total</span><span>${money(sub + fee + SERVICE_FEE_CENTS)}</span></div>`;
-  }
-
-  openSheet(`
-    <h2>Seu pedido</h2>
-    <div id="cartItems">
-      ${state.cart.map((item, idx) => `
+  const linhaTirada = () => `<div class="cart-tirado" role="status"><span>${esc(tirado.item.product.name)} saiu da sacola</span><button type="button" data-desfazer>Desfazer</button></div>`;
+  function desenharItens() {
+    const linhas = state.cart.map((item, idx) => `
         <div class="cart-item">
           <div class="head">
-            <strong>${item.qty}x ${esc(item.product.name)}</strong>
+            <strong>${esc(item.product.name)}</strong>
             <span>${money((item.product.priceCents + item.addons.reduce((a, x) => a + x.addon.priceCents * x.qty, 0)) * item.qty)}</span>
           </div>
           ${item.addons.length ? `<div class="addons">${item.addons.map((x) => `+ ${x.qty}x ${esc(x.addon.name)}`).join('<br>')}</div>` : ''}
           ${(item.removedIngredients || []).length ? `<div class="addons">Sem: ${item.removedIngredients.map(esc).join(', ')}</div>` : ''}
           ${item.note ? `<div class="addons">Obs.: ${esc(item.note)}</div>` : ''}
-          <button class="remove" type="button" data-remove="${idx}">Remover</button>
-        </div>`).join('')}
-    </div>
-    <div class="totals" id="totals">${totalsHtml()}</div>
+          <div class="stepper"><button type="button" data-menos="${idx}" aria-label="${item.qty > 1 ? 'Diminuir' : 'Tirar'} ${esc(item.product.name)}">${item.qty > 1 ? '−' : ICONE.lixo}</button><span class="qty" aria-live="polite">${item.qty}</span><button type="button" data-mais="${idx}" aria-label="Mais um ${esc(item.product.name)}" ${item.qty >= 50 ? 'disabled' : ''}>+</button></div>
+        </div>`);
+    if (tirado) linhas.splice(tirado.idx, 0, linhaTirada());
+    el('cartItems').innerHTML = linhas.join('') + (state.cart.length ? '' : '<p class="desc">Sua sacola ficou vazia.</p>');
+    el('restoPedido').hidden = !state.cart.length;
+    desenharTotal();
+  }
+  function desenharTotal() {
+    const fee = taxa(); const falta = s.freeAboveCents - cartSubtotal();
+    el('totals').innerHTML = `
+      <div class="row"><span>Subtotal</span><span>${money(cartSubtotal())}</span></div>
+      <div class="row"><span>${fulfillment === 'retirada' ? 'Retirada no balcão' : 'Taxa de entrega'}</span><span>${fee ? money(fee) : 'Grátis'}</span></div>
+      <div class="row"><span>Taxa de serviço</span><span>${money(SERVICE_FEE_CENTS)}</span></div>
+      <div class="row total"><span>Total</span><span>${money(total())}</span></div>
+      ${fee && s.freeAboveCents && falta > 0 ? `<p class="falta">Faltam ${money(falta)} para a entrega grátis.</p>` : ''}`;
+    const b = el('confirmOrder'); if (b && !b.disabled) b.innerHTML = `<span>Confirmar pedido</span><span>${money(total())}</span>`;
+  }
 
-    <h2 style="margin-top:22px">Como você quer receber?</h2>
+  const campo = (id, rotulo, attrs, extra = '') => `<div class="field" id="campo-${id}" ${extra}><label for="${id}">${rotulo}</label><input id="${id}" ${attrs} aria-describedby="erro-${id}"><p class="erro-campo" id="erro-${id}" role="alert"></p></div>`;
+  openSheet(`
+    <h2>Seu pedido</h2>
+    <div id="cartItems"></div>
+    <button class="secondary-btn" id="maisItens" type="button">Adicionar mais itens</button>
+    <div id="restoPedido">
+    <h2 class="secao">Como você quer receber?</h2>
     <div class="radio-row" id="fulfillmentRow">
-      <button class="radio-pill active" type="button" data-ful="entrega">Entrega</button>
-      <button class="radio-pill" type="button" data-ful="retirada">Retirada no balcão</button>
+      <button class="radio-pill active" type="button" aria-pressed="true" data-ful="entrega">Entrega</button>
+      <button class="radio-pill" type="button" aria-pressed="false" data-ful="retirada">Retirada no balcão</button>
     </div>
 
-    <h2 style="margin-top:22px">Seus dados</h2>
-    <div class="field"><label for="coName">Nome</label><input id="coName" type="text" maxlength="80" autocomplete="name"></div>
-    <div class="field"><label for="coWhats">Seu WhatsApp (com DDD)</label><input id="coWhats" type="tel" maxlength="30" autocomplete="tel" placeholder="(11) 99999-9999"></div>
-    <div class="field" id="addressField"><label for="coAddress">Endereço de entrega</label><input id="coAddress" type="text" maxlength="300" autocomplete="street-address" placeholder="Rua, número, bairro, complemento"></div>
-    <div class="field"><label for="coNote">Observações do pedido</label><input id="coNote" type="text" maxlength="300" placeholder="Opcional"></div>
+    <h2 class="secao">Seus dados</h2>
+    ${campo('coName', 'Nome', 'type="text" maxlength="80" autocomplete="name"')}
+    ${campo('coWhats', 'WhatsApp com DDD', 'type="tel" maxlength="30" autocomplete="tel" placeholder="(11) 99999-9999"')}
+    ${campo('coAddress', 'Endereço de entrega', 'type="text" maxlength="300" autocomplete="street-address" placeholder="Rua, número, bairro, complemento"')}
+    ${campo('coNote', 'Observações do pedido (opcional)', 'type="text" maxlength="300"')}
 
-    <h2 style="margin-top:22px">Pagamento</h2>
+    <h2 class="secao">Pagamento</h2>
     <div class="radio-row" id="paymentRow">
-      <button class="radio-pill active" type="button" data-pay="pix">Pix</button>
-      <button class="radio-pill" type="button" data-pay="cartao">Cartão</button>
-      <button class="radio-pill" type="button" data-pay="dinheiro">Dinheiro na entrega</button>
+      <button class="radio-pill active" type="button" aria-pressed="true" data-pay="pix">Pix</button>
+      <button class="radio-pill" type="button" aria-pressed="false" data-pay="cartao">Cartão</button>
+      <button class="radio-pill" type="button" aria-pressed="false" data-pay="dinheiro">Dinheiro</button>
     </div>
-    <div class="field" id="cpfField" ${pixNeedsCpf ? '' : 'hidden'}>
-      <label for="coCpf">CPF ou CNPJ (para gerar a cobrança Pix)</label>
-      <input id="coCpf" type="text" maxlength="18" inputmode="numeric" placeholder="Somente números">
-    </div>
-    <div class="notice-box" id="payNotice"></div>
-    <div id="checkoutError"></div>
-    <button class="primary-btn" id="confirmOrder" type="button">Confirmar pedido</button>`);
+    ${campo('coCpf', 'CPF ou CNPJ (para gerar a cobrança Pix)', 'type="text" maxlength="18" inputmode="numeric" placeholder="Somente números"', pixNeedsCpf ? '' : 'hidden')}
+    <p class="dica-campo" id="payNotice"></p>
+    <div class="totals" id="totals"></div>
+    <div id="checkoutError" role="alert">${avisoInicial ? `<div class="error-box">${esc(avisoInicial)}</div>` : ''}</div>
+    <button class="primary-btn dividido" id="confirmOrder" type="button"></button>
+    </div>`);
+  desenharItens();
 
-  const payNotice = document.getElementById('payNotice');
   function refreshPayNotice() {
     const configured = state.config && state.config.payments && state.config.payments.asaasConfigured;
-    if (payment === 'dinheiro') payNotice.textContent = 'Você paga em dinheiro ao receber o pedido.';
-    else if (configured) payNotice.textContent = 'Após confirmar, você recebe o QR Code do Pix para pagar aqui mesmo. O pedido é confirmado quando o pagamento cai.';
-    else payNotice.textContent = 'O pagamento online ainda não está ativo nesta loja. Ao confirmar, o pedido vai para o WhatsApp da loja e o pagamento é combinado por lá.';
-    document.getElementById('cpfField').hidden = !(pixNeedsCpf && payment !== 'dinheiro');
+    if (payment === 'dinheiro') el('payNotice').textContent = `Você paga em dinheiro ao ${fulfillment === 'retirada' ? 'retirar' : 'receber'} o pedido.`;
+    else if (configured) el('payNotice').textContent = 'Após confirmar, você recebe o QR Code do Pix para pagar aqui mesmo. O pedido é confirmado quando o pagamento cai.';
+    else el('payNotice').textContent = 'O pagamento online ainda não está ativo nesta loja. Ao confirmar, o pedido vai para o WhatsApp da loja e o pagamento é combinado por lá.';
+    el('campo-coCpf').hidden = !(pixNeedsCpf && payment !== 'dinheiro');
   }
   refreshPayNotice();
 
-  sheetContent.querySelectorAll('[data-remove]').forEach((btn) => btn.addEventListener('click', () => {
-    state.cart.splice(Number(btn.dataset.remove), 1);
-    saveCart();
-    if (!state.cart.length) { closeSheet(); updateCartBar(); return; }
-    openCheckout();
-    updateCartBar();
-  }));
+  /* erros junto do campo: só depois da primeira tentativa, nunca durante a digitação */
+  const REGRAS = {
+    coName: (v) => (v ? '' : 'Escreva seu nome para a loja chamar você.'),
+    coWhats: (v) => { const n = v.replace(/\D/g, '').length; return !n ? 'Escreva seu WhatsApp com DDD.' : n < 10 ? 'Faltam números. Confira o DDD, como em (11) 99999-9999.' : ''; },
+    coAddress: (v) => (fulfillment === 'retirada' || v ? '' : 'Escreva a rua, o número e o bairro.'),
+    coCpf: (v) => { if (el('campo-coCpf').hidden) return ''; const n = v.replace(/\D/g, '').length; return n === 11 || n === 14 ? '' : 'O CPF tem 11 números e o CNPJ tem 14.'; },
+  };
+  let tentou = false;
+  const mostrarErro = (id, texto) => { el(`erro-${id}`).textContent = texto; el(`campo-${id}`).classList.toggle('com-erro', !!texto); el(id).setAttribute('aria-invalid', texto ? 'true' : 'false'); };
+  const conferir = (id) => { const t = REGRAS[id](el(id).value.trim()); mostrarErro(id, t); return !t; };
+  for (const id of Object.keys(REGRAS)) {
+    el(id).addEventListener('blur', () => { if (id === 'coWhats') el(id).value = formataFone(el(id).value); if (tentou) conferir(id); });
+    el(id).addEventListener('input', () => { if (el(`erro-${id}`).textContent && !REGRAS[id](el(id).value.trim())) mostrarErro(id, ''); });
+  }
+
+  el('cartItems').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b || (el('confirmOrder') && el('confirmOrder').disabled)) return;
+    if (b.dataset.mais !== undefined) { state.cart[+b.dataset.mais].qty += 1; tirado = null; }
+    else if (b.dataset.menos !== undefined) { const i = +b.dataset.menos; tirado = null; if (state.cart[i].qty > 1) state.cart[i].qty -= 1; else tirado = { item: state.cart.splice(i, 1)[0], idx: i }; }
+    else if (b.dataset.desfazer !== undefined) { state.cart.splice(tirado.idx, 0, tirado.item); tirado = null; }
+    else return;
+    const foco = b.dataset.mais !== undefined ? `[data-mais="${b.dataset.mais}"]` : b.dataset.menos !== undefined ? (tirado ? '[data-desfazer]' : `[data-menos="${b.dataset.menos}"]`) : '';
+    saveCart(); desenharItens(); updateCartBar(); if (foco) el('cartItems').querySelector(foco)?.focus({ preventScroll: true });
+  });
+  el('maisItens').addEventListener('click', closeSheet);
+  const escolher = (sel, btn) => sheetContent.querySelectorAll(sel).forEach((b) => { b.classList.toggle('active', b === btn); b.setAttribute('aria-pressed', b === btn); });
   sheetContent.querySelectorAll('[data-ful]').forEach((btn) => btn.addEventListener('click', () => {
-    fulfillment = btn.dataset.ful;
-    sheetContent.querySelectorAll('[data-ful]').forEach((b) => b.classList.toggle('active', b === btn));
-    document.getElementById('addressField').hidden = fulfillment === 'retirada';
-    document.getElementById('totals').innerHTML = totalsHtml();
+    fulfillment = btn.dataset.ful; escolher('[data-ful]', btn);
+    el('campo-coAddress').hidden = fulfillment === 'retirada'; desenharTotal(); refreshPayNotice();
   }));
   sheetContent.querySelectorAll('[data-pay]').forEach((btn) => btn.addEventListener('click', () => {
-    payment = btn.dataset.pay;
-    sheetContent.querySelectorAll('[data-pay]').forEach((b) => b.classList.toggle('active', b === btn));
-    refreshPayNotice();
+    payment = btn.dataset.pay; escolher('[data-pay]', btn); refreshPayNotice();
   }));
 
-  document.getElementById('confirmOrder').addEventListener('click', async () => {
-    const btn = document.getElementById('confirmOrder');
-    const errBox = document.getElementById('checkoutError');
-    errBox.innerHTML = '';
-    btn.disabled = true;
-    btn.textContent = 'Enviando pedido…';
-    try {
-      const result = await api(`/api/stores/${encodeURIComponent(s.slug)}/orders`, {
-        method: 'POST',
-        body: {
-          customerName: document.getElementById('coName').value.trim(),
-          customerWhatsapp: document.getElementById('coWhats').value.trim(),
-          fulfillment,
-          address: document.getElementById('coAddress').value.trim(),
-          note: document.getElementById('coNote').value.trim(),
-          paymentMethod: payment,
-          customerCpfCnpj: document.getElementById('coCpf').value.trim(),
-          items: state.cart.map((item) => ({
-            productId: item.product.id,
-            qty: item.qty,
-            note: item.note || '',
-            removedIngredients: item.removedIngredients || [],
-            addons: item.addons.map((x) => ({ addonId: x.addon.id, qty: x.qty })),
-          })),
-        },
-      });
-      state.cart = [];
-      saveCart();
-      updateCartBar();
-      showOrderSuccess(result);
-    } catch (err) {
+  el('confirmOrder').addEventListener('click', async () => {
+    const btn = el('confirmOrder'); const errBox = el('checkoutError');
+    errBox.innerHTML = ''; tentou = true;
+    const ruins = Object.keys(REGRAS).filter((id) => !conferir(id));
+    if (ruins.length) { el(ruins[0]).focus({ preventScroll: true }); el(`campo-${ruins[0]}`).scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
+    btn.disabled = true; btn.textContent = 'Enviando pedido…'; el('restoPedido').inert = true;
+    const body = {
+      clientKey: novaChave(),
+      customerName: el('coName').value.trim(), customerWhatsapp: el('coWhats').value.trim(), fulfillment,
+      address: el('coAddress').value.trim(), note: el('coNote').value.trim(),
+      paymentMethod: payment, customerCpfCnpj: el('coCpf').value.trim(),
+      items: state.cart.map((item) => ({
+        productId: item.product.id, qty: item.qty, note: item.note || '',
+        removedIngredients: item.removedIngredients || [],
+        addons: item.addons.map((x) => ({ addonId: x.addon.id, qty: x.qty })),
+      })),
+    };
+    try { pedidoFeito(await enviarPedido(body, () => { btn.textContent = 'Internet lenta, tentando de novo…'; })); }
+    catch (err) {
+      if (err.semResposta) { if (btn.isConnected) abrirPendente(body); return; }
+      if (!btn.isConnected) return;
+      btn.disabled = false; el('restoPedido').inert = false; desenharTotal();
+      if (err.code === 'cpf_required') { mostrarErro('coCpf', 'Esse CPF ou CNPJ não é válido. Confira os números.'); el('coCpf').focus(); return; }
       errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
-      btn.disabled = false;
-      btn.textContent = 'Confirmar pedido';
     }
   });
 }
@@ -1213,11 +1277,11 @@ function showOrderSuccess(result) {
       ${order.pixQrImage ? `<img class="pix-qr" src="data:image/png;base64,${esc(order.pixQrImage)}" alt="QR Code do Pix">` : ''}
       <div class="field"><label>Código copia-e-cola</label><input id="pixPayload" type="text" readonly value="${esc(order.pixPayload)}"></div>
       <button class="secondary-btn" id="copyPix" type="button">Copiar código Pix</button>
-      <p style="color:var(--ink-dim);font-size:13px">Assim que o pagamento for confirmado, o status do pedido atualiza sozinho aqui.</p>
+      <p class="dica-campo">Assim que o pagamento for confirmado, o status do pedido atualiza sozinho aqui.</p>
     </div>` : '';
   openSheet(`
-    <h2>Pedido #${order.id} confirmado</h2>
-    <p class="desc">Guarde seu código de acompanhamento:</p>
+    <div class="pedido-ok"><i>${ICONE.certo}</i><h2>Pedido #${order.id} enviado</h2></div>
+    <p class="desc">Acompanhe aqui ou pelo botão Pedidos, com este código:</p>
     <div class="code-big">${esc(order.trackingCode)}</div>
     <div class="totals">
       <div class="row"><span>Subtotal</span><span>${money(order.subtotalCents)}</span></div>
@@ -1229,7 +1293,7 @@ function showOrderSuccess(result) {
     ${pixHtml}
     ${wa && wa.storeChannel !== 'whatsapp_api' ? `
       <a class="whats-btn" href="${esc(wa.storeWaLink)}" target="_blank" rel="noopener">Enviar pedido para o WhatsApp da loja</a>
-      <p style="color:var(--ink-dim);font-size:13px;text-align:center">Toque no botão para a loja receber seu pedido com todos os detalhes.</p>` : `
+      <p class="dica-campo">Toque no botão para a loja receber seu pedido com todos os detalhes.</p>` : `
       <div class="notice-box">Seu pedido já foi enviado para o WhatsApp da loja. Você recebe os avisos de preparo e entrega por lá.</div>`}
     <div id="trackBox"></div>`);
   const copyBtn = document.getElementById('copyPix');
@@ -1237,8 +1301,9 @@ function showOrderSuccess(result) {
     const input = document.getElementById('pixPayload');
     try { await navigator.clipboard.writeText(input.value); copyBtn.textContent = 'Código copiado'; }
     catch { input.select(); document.execCommand('copy'); copyBtn.textContent = 'Código copiado'; }
+    setTimeout(() => { copyBtn.textContent = 'Copiar código Pix'; }, 2500);
   });
-  startTracking(order.trackingCode, document.getElementById('trackBox'));
+  startTracking(order.trackingCode, document.getElementById('trackBox'), null, true);
 }
 
 function paymentLabel(order) {
@@ -1278,18 +1343,22 @@ function statusIndex(status) {
   return idx === -1 ? 0 : idx;
 }
 
-async function startTracking(code, box, errBox) {
+async function startTracking(code, box, errBox, curto = false) {
   if (state.trackTimer) clearInterval(state.trackTimer);
+  let ultima = null;
   async function load() {
     try {
       const data = await api(`/api/orders/track?code=${encodeURIComponent(code)}`);
       try { localStorage.setItem('ultimo-pedido', code); } catch { /* ok */ }
       if (errBox) errBox.innerHTML = '';
-      box.innerHTML = trackHtml(data);
+      box.innerHTML = trackHtml(data, curto); ultima = new Date();
       const reviewBtn = box.querySelector('[data-review]');
       if (reviewBtn) reviewBtn.addEventListener('click', () => { location.href = data.review.reviewPath; });
     } catch (err) {
+      /* sem internet: mantém o que já aparece, diz de quando é e segue tentando */
+      if (err.semResposta && ultima) { let a = box.querySelector('.sem-rede'); if (!a) { a = document.createElement('p'); a.className = 'sem-rede'; a.setAttribute('role', 'status'); box.prepend(a); } a.textContent = `Sem conexão. Mostrando a situação das ${ultima.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.`; return; }
       if (errBox) errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+      if (err.semResposta) return;
       if (state.trackTimer) { clearInterval(state.trackTimer); state.trackTimer = null; }
     }
   }
@@ -1297,17 +1366,18 @@ async function startTracking(code, box, errBox) {
   state.trackTimer = setInterval(load, 15000);
 }
 
-function trackHtml(data) {
+function trackHtml(data, curto = false) {
   const { order, store, notifications, review } = data;
   const idx = statusIndex(order.status);
   const cancelled = order.status === 'cancelado';
   return `
     <div class="glass" style="margin-top:14px">
-      <h3 style="margin-top:0">Pedido #${order.id} · ${esc(store.name)}</h3>
+      <h3 style="margin-top:0">${curto ? 'Situação do pedido' : `Pedido #${order.id} na ${esc(store.name)}`}</h3>
       ${cancelled
         ? '<div class="error-box">Este pedido foi cancelado.</div>'
-        : `<div class="status-steps">${STATUS_STEPS.map(([s, label], i) => `<div class="step ${i <= idx ? 'done' : ''}">${label}</div>`).join('')}</div>`}
-      <div class="totals">
+        : `<div class="status-steps">${STATUS_STEPS.map(([s, label], i) => `<div class="step ${i <= idx ? 'done' : ''} ${i === idx ? 'agora' : ''}" ${i === idx ? 'aria-current="step"' : ''}>${label}</div>`).join('')}</div>`}
+      <p class="dica-campo">Tempo estimado: ${store.etaMin} a ${store.etaMax} minutos.</p>
+      ${curto ? '' : `<div class="totals">
         ${order.items.map((it) => `
           <div class="row"><span>${it.qty}x ${esc(it.productName)}</span><span>${money(it.lineTotalCents)}</span></div>
           ${it.addons.map((a) => `<div class="row" style="color:var(--ink-dim);font-size:13px"><span>&nbsp;&nbsp;+ ${a.qty}x ${esc(a.name)}</span><span>${money(a.priceCents * a.qty)}</span></div>`).join('')}`).join('')}
@@ -1316,14 +1386,13 @@ function trackHtml(data) {
         ${order.serviceFeeCents ? `<div class="row"><span>Taxa de serviço</span><span>${money(order.serviceFeeCents)}</span></div>` : ''}
         <div class="row total"><span>Total</span><span>${money(order.totalCents)}</span></div>
         <div class="row"><span>Pagamento</span><span>${esc(paymentLabel(order))}</span></div>
-        <div class="row"><span>Tempo estimado</span><span>${store.etaMin}–${store.etaMax} min</span></div>
-      </div>
-      ${order.pixPayload && order.paymentStatus === 'aguardando_pagamento' ? `
+      </div>`}
+      ${!curto && order.pixPayload && order.paymentStatus === 'aguardando_pagamento' ? `
         ${order.pixQrImage ? `<img class="pix-qr" src="data:image/png;base64,${esc(order.pixQrImage)}" alt="QR Code do Pix">` : ''}
         <div class="field"><label>Código Pix copia-e-cola</label><input type="text" readonly value="${esc(order.pixPayload)}" onclick="this.select()"></div>` : ''}
       ${review.canReview ? '<button class="primary-btn" type="button" data-review>Avalie a loja</button>' : ''}
       ${review.reviewed ? `<div class="notice-box">Você avaliou com ${'★'.repeat(review.stars)}${'☆'.repeat(5 - review.stars)}. Obrigado!</div>` : ''}
-      ${notifications.length ? `<h3>Avisos</h3>${notifications.map((n) => `<div class="notif">${esc(n.message)}<time>${new Date(n.created_at).toLocaleString('pt-BR')}</time></div>`).join('')}` : ''}
+      ${notifications.length ? `<h3>Avisos</h3>${notifications.map((n) => `<div class="notif">${esc(n.message)}<time>${new Date(n.created_at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</time></div>`).join('')}` : ''}
     </div>`;
 }
 

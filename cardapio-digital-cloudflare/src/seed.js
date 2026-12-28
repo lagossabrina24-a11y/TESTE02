@@ -50,6 +50,7 @@ const COLUMN_UPGRADES = {
     ['service_fee_cents', 'INTEGER NOT NULL DEFAULT 0'],
     ['source', "TEXT NOT NULL DEFAULT 'cliente'"],
     ['channel', "TEXT NOT NULL DEFAULT 'cardapio'"],
+    ['client_key', "TEXT NOT NULL DEFAULT ''"],
   ],
   shopping_items: [
     ['estimated_price_cents', 'INTEGER NOT NULL DEFAULT 0'],
@@ -298,7 +299,7 @@ export async function ensureDemoData(env) {
    conferidos nesta versão. Sem ela, todo Worker que "acorda" repetia
    mais de uma dúzia de consultas antes de responder ao primeiro clique.
    Mudou tabela/coluna/índice? Aumente o número. */
-const SCHEMA_MARK = '2026-12-25.1';
+const SCHEMA_MARK = '2026-12-28.1';
 const INDEX_STATEMENTS = [
   'CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
   'CREATE INDEX IF NOT EXISTS idx_categories_est ON categories(establishment_id, sort)',
@@ -307,6 +308,7 @@ const INDEX_STATEMENTS = [
   'CREATE INDEX IF NOT EXISTS idx_addons_product ON addons(product_id)',
   'CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id)',
   'CREATE INDEX IF NOT EXISTS idx_tab_items_tab ON tab_items(tab_id)',
+  "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_client_key ON orders(establishment_id, client_key) WHERE client_key <> ''",
 ];
 let seedPromise = null;
 /**

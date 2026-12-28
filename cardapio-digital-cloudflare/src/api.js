@@ -653,12 +653,12 @@ function deliveryFeeFor(store, fulfillment, subtotal) {
 async function insertOrder(db, store, fields) {
   let trackingCode = auth.randomTrackingCode();
   while (await one(db, 'SELECT id FROM orders WHERE tracking_code = ?', trackingCode)) trackingCode = auth.randomTrackingCode();
-  const info = await run(db, `INSERT INTO orders (establishment_id, tracking_code, customer_name, customer_whatsapp, fulfillment, address, payment_method, payment_status, status, subtotal_cents, delivery_fee_cents, service_fee_cents, source, channel, total_cents, note, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'novo', ?, ?, ?, ?, ?, ?, ?, ?)`,
+  const info = await run(db, `INSERT INTO orders (establishment_id, tracking_code, customer_name, customer_whatsapp, fulfillment, address, payment_method, payment_status, status, subtotal_cents, delivery_fee_cents, service_fee_cents, source, channel, total_cents, note, created_at, client_key)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'novo', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     store.id, trackingCode, fields.customerName, fields.customerWhatsapp, fields.fulfillment,
     fields.address || '', fields.paymentMethod, fields.paymentStatus,
     fields.subtotal, fields.deliveryFee, fields.serviceFee, fields.source, fields.channel,
-    fields.subtotal + fields.deliveryFee + fields.serviceFee, fields.note || '', nowIso());
+    fields.subtotal + fields.deliveryFee + fields.serviceFee, fields.note || '', nowIso(), fields.clientKey || '');
   const orderId = lastId(info);
   const itemResults = await batch(db, fields.lines.map((line) => [
     'INSERT INTO order_items (order_id, product_id, product_name, unit_price_cents, qty, line_total_cents, note, removed_ingredients) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -1535,6 +1535,21 @@ export async function handleApi(env, request, url) {
     const store = await getStoreBySlug(db, seg[2]);
     if (!store) return fail(404, 'Loja não encontrada.', 'not_found');
     if (store.suspended) return storeSuspended();
+    /* Reenvio do mesmo pedido (a resposta se perdeu no caminho): devolve o
+       que já existe, sem criar outro nem avisar a loja de novo. */
+    const clientKey = /^[\w-]{16,64}$/.test(String(body.clientKey || '')) ? String(body.clientKey) : '';
+    const jaEnviado = async () => {
+      const repetido = clientKey && await one(db, 'SELECT * FROM orders WHERE establishment_id = ? AND client_key = ?', store.id, clientKey);
+      if (!repetido) return null;
+      const aviso = await one(db, "SELECT channel FROM notifications WHERE order_id = ? AND recipient = 'loja' ORDER BY id LIMIT 1", repetido.id);
+      const form = await whatsapp.buildOrderForm(db, repetido, store);
+      return json(200, {
+        order: await orderView(db, repetido, { includePixImage: true }), repeated: true,
+        whatsapp: { storeForm: form, storeWaLink: whatsapp.waLink(store.whatsapp, form), storeChannel: aviso ? aviso.channel : 'manual_wa_me' },
+      });
+    };
+    const anterior = await jaEnviado();
+    if (anterior) return anterior;
     if (!store.is_open) return fail(409, 'A loja está fechada no momento.', 'store_closed');
     const customerName = str(body.customerName, 80);
     const customerWhatsapp = str(body.customerWhatsapp, 30);
@@ -1560,8 +1575,12 @@ export async function handleApi(env, request, url) {
       customerName, customerWhatsapp, fulfillment, address: str(body.address, 300),
       paymentMethod, paymentStatus: 'aguardando_pagamento',
       subtotal, deliveryFee: fee, serviceFee: SERVICE_FEE_CENTS,
-      source: 'cliente', channel: 'cardapio', note: str(body.note, 300), lines,
+      source: 'cliente', channel: 'cardapio', note: str(body.note, 300), lines, clientKey,
+    }).catch(async (err) => {
+      /* dois envios iguais ao mesmo tempo: o índice único barra o segundo */
+      const r = await jaEnviado(); if (r) return { repetido: r }; throw err;
     });
+    if (inserted.repetido) return inserted.repetido;
     const orderId = inserted.id;
     let order = await one(db, 'SELECT * FROM orders WHERE id = ?', orderId);
     try {

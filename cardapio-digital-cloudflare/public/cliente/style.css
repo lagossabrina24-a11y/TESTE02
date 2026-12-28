@@ -580,3 +580,24 @@ body { overflow-x: clip; }
 @media (max-width: 760px) { .sheet:has(.produto-tela) .sheet-close { float: none; display: block; margin: 0 12px -54px auto; top: 12px; background: #2b2b32; } }
 .produto-tela .montador-continuar { background: color-mix(in srgb, var(--accent) 26%, var(--papel)); color: var(--ink); }
 .sheet-close { width: 44px; height: 44px; }
+
+/* ---------- fechamento do pedido ---------- */
+.sheet h2.secao { margin: 32px 0 12px; }
+.radio-pill { min-height: 48px; } .radio-pill.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.radio-row + .field { margin-top: 16px; }
+.cart-item .stepper { margin-top: 12px; } .cart-item .stepper button { display: grid; place-items: center; } .cart-item .stepper svg { width: 19px; height: 19px; }
+.stepper button { width: 44px; height: 44px; transition: transform 0.12s, background 0.12s; } .stepper button:active, .radio-pill:active, .primary-btn:active, .secondary-btn:active, .product-card:active { transform: scale(0.97); }
+.cart-tirado { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); color: var(--ink-dim); font-size: 15px; }
+.cart-tirado button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--papel); color: var(--ink); font-size: 15px; font-weight: 700; cursor: pointer; flex: none; }
+.falta { margin: 12px 0 0; color: var(--ink); font-size: 14.5px; font-weight: 600; }
+.dica-campo { margin: 12px 0; color: var(--ink-dim); font-size: 14px; line-height: 1.5; } .sem-rede { margin: 14px 0 0; padding: 11px 14px; border-radius: 14px; background: #33290f; color: #ffe2a3; font-size: 14px; font-weight: 600; }
+.erro-campo { margin: 6px 0 0; color: var(--danger); font-size: 14px; font-weight: 600; line-height: 1.4; } .erro-campo:empty { display: none; }
+.field.com-erro input { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+.primary-btn.dividido:not(:disabled) { display: flex; justify-content: space-between; padding-inline: 26px; font-variant-numeric: tabular-nums; }
+.whats-btn { color: #04210e; background: #2ec56b; }
+.pedido-ok { display: flex; align-items: center; gap: 12px; padding-right: 56px; } .pedido-ok h2 { margin: 0; }
+.pedido-ok i { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--ok); color: #04210e; } .pedido-ok svg { width: 24px; height: 24px; }
+.pedido-ok path { stroke-dasharray: 24; animation: risca 0.45s 0.12s ease-out backwards; } @keyframes risca { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+.status-steps .step { font-size: 13px; line-height: 1.25; } .status-steps .step.agora { color: var(--ink); font-weight: 750; } .status-steps .step.done:not(.agora) { color: var(--ink-dim); }
+.notif time { font-size: 13px; } .visual-realista .vr-dica { font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .pedido-ok path { animation: none; } .stepper button:active, .radio-pill:active, .primary-btn:active, .secondary-btn:active, .product-card:active { transform: none; } }

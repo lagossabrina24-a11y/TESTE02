@@ -11,6 +11,8 @@ const state = {
   pendingProductId: null, visita: 0,
 };
 
+/* "1 item", "2 itens" */
+const qtos = (n, um, varios = `${um}s`) => `${n} ${Number(n) === 1 ? um : varios}`;
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -31,13 +33,19 @@ function imageUrl(image) {
 /* foto enviada pelo dono; as de exemplo só entram se não houver montagem */
 function fotoDoDono(p) { return /^upload:/.test(p.image || ''); }
 async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    method: opts.method || 'GET',
-    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
-    credentials: 'same-origin',
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-    signal: opts.signal,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method: opts.method || 'GET',
+      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+      credentials: 'same-origin',
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      signal: opts.signal,
+    });
+  } catch (err) {
+    if (err.name === 'AbortError') throw err;
+    throw new Error('Sem conexão no momento. Confira a internet e tente de novo.');
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data.error || 'Algo deu errado. Tente de novo.');
@@ -374,7 +382,7 @@ function renderPanel() {
       </aside>
       <div class="content">
         <header class="topbar principal">
-          <div><h1 id="tituloTela">${esc(tituloDaTela())}</h1><p class="data-hoje">${new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
+          <div><h1 id="tituloTela">${esc(tituloDaTela())}</h1><p class="data-hoje">${new Date().toLocaleDateString('pt-BR', { weekday: 'long' }).replace('-feira', '')}, ${new Date().toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' })}</p></div>
           <label class="open-toggle" title="Abrir ou fechar a loja para pedidos do cliente">
             <span id="openLabel" class="${open ? 'is-open' : 'is-closed'}">${open ? 'Loja aberta' : 'Loja fechada'}</span>
             <input type="checkbox" id="openSwitch" ${open ? 'checked' : ''} aria-label="Loja aberta para pedidos">
@@ -675,7 +683,7 @@ async function renderHome() {
       <section class="card bloco-semana">
         <h2>Últimos 7 dias</h2>
         <div class="semana" role="img" aria-label="${esc(dias.map((x) => `${nomeDia(x.date, true)} ${money(x.totalCents)}`).join(', '))}">
-          ${dias.map((x, i) => `<div class="dia ${i === dias.length - 1 ? 'hoje' : ''}" title="${esc(`${nomeDia(x.date, true)}: ${money(x.totalCents)}, ${x.sales} venda(s)`)}"><small>${x.totalCents ? curto(x.totalCents) : ''}</small><span style="height:${Math.max(2, Math.round((x.totalCents / maior) * 100))}%"></span><em>${i === dias.length - 1 ? 'hoje' : esc(nomeDia(x.date))}</em></div>`).join('')}
+          ${dias.map((x, i) => `<div class="dia ${i === dias.length - 1 ? 'hoje' : ''}" title="${esc(`${nomeDia(x.date, true)}: ${money(x.totalCents)}, ${qtos(x.sales, 'venda')}`)}"><small>${x.totalCents ? curto(x.totalCents) : ''}</small><span style="height:${Math.max(2, Math.round((x.totalCents / maior) * 100))}%"></span><em>${i === dias.length - 1 ? 'hoje' : esc(nomeDia(x.date))}</em></div>`).join('')}
         </div>
       </section>
       <section class="bloco-lado">
@@ -1008,7 +1016,7 @@ function ligarRetratosDoPainel(box, categories) {
       if (retratosDoPainel.has(chave)) { pintar(el, retratosDoPainel.get(chave)); continue; }
       const fila = vezRetrato++ % 4;
       filasRetratos[fila] = filasRetratos[fila].then(async () => {
-        const m = await import('/cliente/montagem.js?v=20261226d'); const cena = m.cenaDoProduto(p, formaDoItem(p, el.dataset.cat), { categoria: semAcento(el.dataset.cat) });
+        const m = await import('/cliente/montagem.js?v=20261228a'); const cena = m.cenaDoProduto(p, formaDoItem(p, el.dataset.cat), { categoria: semAcento(el.dataset.cat) });
         let url = p.image ? imageUrl(p.image) : '';
         if (cena) { const tela = await m.retrato(cena, 300, 270); const blob = await new Promise((ok) => { tela.toBlob(ok, 'image/webp', 0.86); }); url = URL.createObjectURL(blob); }
         retratosDoPainel.set(chave, url); if (el.isConnected) pintar(el, url);
@@ -1103,7 +1111,7 @@ async function renderCategories() {
         ${categories.map((cat) => `
           <div class="product-row">
             <div class="grow"><strong>${esc(cat.name)}</strong><br>
-              <small class="dim">${cat.products.length} produto(s)</small></div>
+              <small class="dim">${qtos(cat.products.length, 'produto')}</small></div>
             <button class="icon-btn" type="button" data-rename-cat="${cat.id}">Renomear</button>
             <button class="icon-btn" type="button" data-delete-cat="${cat.id}">Excluir</button>
           </div>`).join('') || '<p><small class="dim">Nenhuma categoria ainda.</small></p>'}
@@ -1365,7 +1373,7 @@ async function renderSalao() {
           <div class="order-head"><span class="big-name">${esc(t.name)}</span>
           <span class="state ${t.occupied ? 'busy' : 'free'}">${t.occupied ? 'Ocupada' : 'Desocupada'}</span></div>
           <p><small class="dim">${t.seats ? `${t.seats} lugares · ` : ''}${t.hasOpenTab
-            ? `${t.openTabs} comanda(s) · ${money(t.openTotalCents)} em aberto`
+            ? `${qtos(t.openTabs, 'comanda')} · ${money(t.openTotalCents)} em aberto`
             : (t.occupied ? 'Ocupada, sem comanda aberta ainda' : 'Nenhuma comanda aberta')}</small></p>
           <label class="open-toggle table-occupied-toggle">
             <span>${t.occupied ? 'Mesa ocupada' : 'Mesa desocupada'}</span>
@@ -1399,7 +1407,7 @@ async function renderSalao() {
         <div class="order-head"><strong>Comanda #${t.id} · ${esc(t.tableName || 'Balcão')}${t.customerName ? ` · ${esc(t.customerName)}` : ''}</strong>
         <span class="status-chip" data-since="${esc(t.openedAt)}" data-prefix="aberta há " data-alert-after="120">aberta há ${elapsedLabel(t.openedAt)}</span></div>
         <p class="table-times">${t.hasOrdered
-          ? `<span data-since="${esc(t.lastItemAt || '')}" data-prefix="último pedido há ">último pedido há ${elapsedLabel(t.lastItemAt)}</span> · ${t.itemsCount} item(ns)`
+          ? `<span data-since="${esc(t.lastItemAt || '')}" data-prefix="último pedido há ">último pedido há ${elapsedLabel(t.lastItemAt)}</span> · ${qtos(t.itemsCount, 'item', 'itens')}`
           : `<span class="late" data-since="${esc(t.openedAt)}" data-prefix="sem pedido ainda · " data-alert-after="15">sem pedido ainda · ${elapsedLabel(t.openedAt)}</span>`}
         ${(Date.now() - new Date(t.openedAt).getTime()) > 2 * 3600 * 1000 ? ' · <strong class="late">comanda aberta há mais de 2h</strong>' : ''}</p>
         ${t.items.length ? `<div class="order-items">${t.items.map((i) => `
@@ -1675,7 +1683,7 @@ async function renderFinance() {
         <div class="stat"><div class="label">Últimos 7 dias</div><div class="value">${money(f.weekCents)}</div><small class="dim">${f.weekOrders} vendas</small></div>
         <div class="stat"><div class="label">Últimos 30 dias</div><div class="value">${money(f.monthCents)}</div><small class="dim">${f.monthOrders} vendas</small></div>
       </div>
-      ${f.salonTodayCount ? `<div class="notice-box">Salão hoje: ${money(f.salonTodayCents)} em ${f.salonTodayCount} comanda(s) fechada(s) — já incluído nos totais acima.</div>` : ''}
+      ${f.salonTodayCount ? `<div class="notice-box">Salão hoje: ${money(f.salonTodayCents)} em ${qtos(f.salonTodayCount, 'comanda fechada', 'comandas fechadas')} — já incluído nos totais acima.</div>` : ''}
       <div class="card">
         <h2>Últimos 7 dias</h2>
         <div class="bars">${f.daily.map((d) => `<div class="bar-wrap"><div class="bar" style="height:${Math.max(3, Math.round((d.totalCents / maxDaily) * 110))}px"></div>${esc(d.day)}<br>${money(d.totalCents)}</div>`).join('')}</div>
@@ -1792,14 +1800,14 @@ async function renderInventory() {
     box.innerHTML = `
       <div class="card">
         <h2 class="so-leitor">Estoque</h2>
-        ${lowCount ? `<div class="notice-box">${lowCount} item(ns) no nível mínimo ou abaixo dele.
+        ${lowCount ? `<div class="notice-box">${qtos(lowCount, 'item', 'itens')} no nível mínimo ou abaixo.
           <button class="btn-ghost" id="invToList" type="button">Enviar itens em falta para a lista de mercado</button></div>` : ''}
-        <div class="row-actions">
-          <input class="mini-input" id="invName" type="text" maxlength="80" placeholder="Item" style="width:200px">
-          <input class="mini-input" id="invQty" type="number" step="any" placeholder="Qtd">
-          <input class="mini-input" id="invUnit" type="text" maxlength="10" placeholder="un" style="width:70px">
-          <input class="mini-input" id="invMin" type="number" step="any" placeholder="Mínimo">
-          <input class="mini-input" id="invCost" type="text" inputmode="decimal" placeholder="Custo un. R$" style="width:110px">
+        <div class="row-actions form-itens">
+          <label class="mini-campo largo"><span>Item</span><input class="mini-input" id="invName" type="text" maxlength="80" placeholder="Ex.: Mussarela"></label>
+          <label class="mini-campo"><span>Quantidade</span><input class="mini-input" id="invQty" type="number" step="any" placeholder="0"></label>
+          <label class="mini-campo"><span>Unidade</span><input class="mini-input" id="invUnit" type="text" maxlength="10" placeholder="kg"></label>
+          <label class="mini-campo"><span>Mínimo</span><input class="mini-input" id="invMin" type="number" step="any" placeholder="0"></label>
+          <label class="mini-campo"><span>Custo por unidade</span><input class="mini-input" id="invCost" type="text" inputmode="decimal" placeholder="0,00"></label>
           <button class="btn" id="invAdd" type="button">Adicionar</button>
         </div>
         <div id="invError"></div>
@@ -1834,7 +1842,7 @@ async function renderInventory() {
     const toList = document.getElementById('invToList');
     if (toList) toList.addEventListener('click', async () => {
       const result = await ownerApi('/shopping/from-low-stock', { method: 'POST' });
-      await avisoModal(result.added ? `${result.added} item(ns) adicionado(s) à lista de mercado.` : 'Os itens em falta já estão na lista.');
+      await avisoModal(result.added ? `${qtos(result.added, 'item adicionado', 'itens adicionados')} à lista de mercado.` : 'Os itens em falta já estão na lista.');
     });
     box.querySelectorAll('[data-adjust]').forEach((btn) => btn.addEventListener('click', async () => {
       const [id, delta] = btn.dataset.adjust.split(':');
@@ -1869,14 +1877,14 @@ async function renderShopping() {
       <div class="card">
         <h2 class="so-leitor">Lista de mercado</h2>
         <div class="stat-grid">
-          <div class="stat"><div class="label">Estimado (a comprar)</div><div class="value">${money(estimatedTotal)}</div><small class="dim">${pending.length} item(ns)</small></div>
-          <div class="stat"><div class="label">Pago (comprado)</div><div class="value">${money(paidTotal)}</div><small class="dim">${bought.length} item(ns)</small></div>
+          <div class="stat"><div class="label">Estimado (a comprar)</div><div class="value">${money(estimatedTotal)}</div><small class="dim">${qtos(pending.length, 'item', 'itens')}</small></div>
+          <div class="stat"><div class="label">Pago (comprado)</div><div class="value">${money(paidTotal)}</div><small class="dim">${qtos(bought.length, 'item', 'itens')}</small></div>
         </div>
-        <div class="row-actions">
-          <input class="mini-input" id="shopName" type="text" maxlength="80" placeholder="Item" style="width:200px">
-          <input class="mini-input" id="shopQty" type="number" step="any" placeholder="Qtd">
-          <input class="mini-input" id="shopUnit" type="text" maxlength="10" placeholder="un" style="width:70px">
-          <input class="mini-input" id="shopEstimated" type="text" inputmode="decimal" placeholder="Estimado R$" style="width:110px">
+        <div class="row-actions form-itens">
+          <label class="mini-campo largo"><span>Item</span><input class="mini-input" id="shopName" type="text" maxlength="80" placeholder="Ex.: Tomate"></label>
+          <label class="mini-campo"><span>Quantidade</span><input class="mini-input" id="shopQty" type="number" step="any" placeholder="0"></label>
+          <label class="mini-campo"><span>Unidade</span><input class="mini-input" id="shopUnit" type="text" maxlength="10" placeholder="kg"></label>
+          <label class="mini-campo"><span>Preço estimado</span><input class="mini-input" id="shopEstimated" type="text" inputmode="decimal" placeholder="0,00"></label>
           <button class="btn" id="shopAdd" type="button">Adicionar</button>
           <button class="btn-ghost" id="shopFromStock" type="button">Adicionar itens em falta do estoque</button>
         </div>
@@ -1918,7 +1926,7 @@ async function renderShopping() {
     });
     document.getElementById('shopFromStock').addEventListener('click', async () => {
       const result = await ownerApi('/shopping/from-low-stock', { method: 'POST' });
-      await avisoModal(result.added ? `${result.added} item(ns) adicionado(s) à lista.` : 'Nenhum item em falta no estoque.');
+      await avisoModal(result.added ? `${qtos(result.added, 'item adicionado', 'itens adicionados')} à lista.` : 'Nenhum item em falta no estoque.');
       renderShopping();
     });
     box.querySelectorAll('[data-buy]').forEach((btn) => btn.addEventListener('click', async () => {
@@ -2337,8 +2345,8 @@ async function renderImport() {
     document.getElementById('importReview').innerHTML = `
       <div class="card import-done">
         <h2>Cardápio digital pronto</h2>
-        <p>Subiram para a sua loja: <strong>${created.categories} categoria(s) nova(s)</strong>${result.reusedCategories ? ` (+ ${result.reusedCategories} reaproveitada(s))` : ''},
-        <strong>${created.products} produto(s)</strong> e <strong>${created.addons} adicional(is)</strong>.</p>
+        <p>Subiram para a sua loja: <strong>${qtos(created.categories, 'categoria nova', 'categorias novas')}</strong>${result.reusedCategories ? ` (+ ${qtos(result.reusedCategories, 'reaproveitada')})` : ''},
+        <strong>${qtos(created.products, 'produto')}</strong> e <strong>${qtos(created.addons, 'adicional', 'adicionais')}</strong>.</p>
         ${noPrice.length ? `
           <div class="notice-box"><strong>Não subiu por falta de preço</strong> (nenhum preço foi inventado):
             <ul style="margin:8px 0 0;padding-left:18px">
@@ -2396,7 +2404,7 @@ async function renderImport() {
       <div class="card">
         <h2>A leitura dessa foto não ficou confiável, nada foi publicado</h2>
         <p>Para não subir item bugado para o seu cardápio, a publicação automática foi barrada.
-        Leitura: <strong>${q.valid ?? 0} produto(s) válido(s) com preço</strong> de ${q.total ?? 0} lido(s)${q.noPrice ? `, ${q.noPrice} sem preço` : ''}${q.broken ? `, ${q.broken} com nome quebrado` : ''}.</p>
+        Leitura: <strong>${qtos(q.valid ?? 0, 'produto válido', 'produtos válidos')} com preço</strong> de ${q.total ?? 0} lido(s)${q.noPrice ? `, ${q.noPrice} sem preço` : ''}${q.broken ? `, ${q.broken} com nome quebrado` : ''}.</p>
         ${(q.reasons || []).length ? `<div class="notice-box"><strong>Por que barrou:</strong>
           <ul style="margin:8px 0 0;padding-left:18px">${q.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
         <p><small class="dim">Foto em duas colunas, com fundo muito desenhado ou texto pequeno costuma ler assim na leitura simples.

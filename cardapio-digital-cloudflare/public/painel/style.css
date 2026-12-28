@@ -482,3 +482,12 @@ small.dim { color: var(--ink-dim); }
 .stat-grid .stat-grid, .card .stat { background: var(--surface-soft); box-shadow: none; }
 html { scrollbar-color: var(--chip) transparent; scrollbar-width: thin; }
 small { font-size: 13.5px; }
+
+/* ---------- toque confortável e formulários com nome em cada campo ---------- */
+.btn-whats { background: #2ec56b; color: #04210e; min-height: 46px; padding: 13px 18px; }
+.icon-btn, .table-card .btn-danger { min-height: 44px; min-width: 44px; } .order-detalhe summary { min-height: 44px; padding: 12px 0; font-size: 14.5px; }
+input[type="file"] { min-height: 46px; } input[type="checkbox"] { min-width: 22px; min-height: 22px; }
+.form-itens { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 18px; } .form-itens .mini-campo { flex: 1 1 110px; } .form-itens .largo { flex: 3 1 220px; }
+.mini-campo { display: block; min-width: 0; } .mini-campo span { display: block; margin-bottom: 6px; color: var(--ink-dim); font-size: 13.5px; font-weight: 600; } .mini-campo .mini-input { width: 100%; min-height: 46px; }
+@media (max-width: 760px) { .form-itens { display: grid; grid-template-columns: 1fr 1fr; } .form-itens .largo, .form-itens button { grid-column: 1 / -1; } }
+button:active:not(:disabled) { transform: scale(0.98); } @media (prefers-reduced-motion: reduce) { button:active:not(:disabled) { transform: none; } }
